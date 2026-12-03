@@ -1,0 +1,277 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import Testing
+@testable import ScanSnapCore
+@testable import ScanSnapImaging
+
+/// A synthetic frame at 100 dpi: a letter sheet (850 x 1100 px) on the gray
+/// backing, turned by `theta`, sheared by the scanner's `shear` (text angle
+/// minus side angle), and stretched by `feedScale` along the feed, with a
+/// shadow line around it. The sheet carries a dark mark at its top-left
+/// corner, so that orientation can be checked.
+private func frame(theta: Double, shear: Double = 0, feedScale: Double = 1, side: Side = .front,
+                   width: Int = 900, height: Int = 1250, leadIn: Double = 60) -> RasterPage {
+    let sheetW = 850.0, sheetH = 1100.0
+    let phi = -shear * .pi / 180
+    let map = Matrix2(a: 1, b: 0, c: 0, d: feedScale) * Matrix2(a: 1, b: -tan(phi), c: 0, d: 1) * Matrix2.rotation(degrees: theta)
+    let inverse = map.inverse
+    // The sheet's center in the frame: the back frame starts at the sheet.
+    let top = side == .front ? leadIn : 2
+    let center = SIMD2(Double(width) / 2, top + sheetH * feedScale / 2)
+    var pixels = [UInt8](repeating: 0, count: width * height * 3)
+    // Each pixel averages four samples down its height, so that edges
+    // carry partial coverage as in a scan, not a hard staircase.
+    func sample(_ x: Double, _ y: Double) -> Double {
+        let q = inverse * (SIMD2(x, y) - center) + SIMD2(sheetW / 2, sheetH / 2)
+        let outside = max(-q.x, q.x - sheetW, -q.y, q.y - sheetH)
+        if outside > 2 { return 180 }
+        if outside > 0 { return 110 } // shadow
+        // A mark near the top-left corner and a band of "text" lines.
+        if q.x > 60 && q.x < 160 && q.y > 60 && q.y < 100 { return 40 }
+        if q.y > 300 && q.y < 800 && q.x > 100 && q.x < 750 && q.y.truncatingRemainder(dividingBy: 30) < 6 { return 50 }
+        return 230
+    }
+    for y in 0..<height {
+        for x in 0..<width {
+            let sum = (0..<4).reduce(0.0) { $0 + sample(Double(x) + 0.5, Double(y) + (Double($1) + 0.5) / 4) }
+            let value = UInt8((sum / 4).rounded())
+            let i = (y * width + x) * 3
+            pixels[i] = value
+            pixels[i + 1] = value
+            pixels[i + 2] = value
+        }
+    }
+    return RasterPage(kind: .rgb, width: width, height: height, resolution: 100, pixels: pixels)
+}
+
+private func pageSettings(_ changes: (inout Settings.Page) -> Void = { _ in }) throws -> Settings.Page {
+    var page = try defaultPage()
+    page.rotate = .degrees(0)
+    page.rotateBack = .degrees(0)
+    changes(&page)
+    return page
+}
+
+@Suite struct SheetDetection {
+    @Test func findsTheEdgesAndTheirAngles() throws {
+        let page = frame(theta: 0.8)
+        let outline = try #require(SheetDetector.detect(page, side: .front))
+        #expect(abs(outline.backing - 180) < 2)
+        for edge in SheetOutline.Edge.allCases {
+            let angle = try #require(outline.angle(edge), "\(edge)")
+            #expect(abs(angle - 0.8) < 0.05, "\(edge): \(angle)")
+        }
+    }
+
+    @Test func theBackHasNoTopEdge() throws {
+        let outline = try #require(SheetDetector.detect(frame(theta: 0, side: .back), side: .back))
+        #expect(outline.edges[.top] == nil)
+        #expect(outline.edges[.bottom] != nil)
+    }
+
+    @Test func aFrameWithoutBackingHasNoOutline() {
+        let white = RasterPage(kind: .gray, width: 200, height: 200, resolution: 100, pixels: [UInt8](repeating: 230, count: 200 * 200))
+        #expect(SheetDetector.detect(white, side: .front) == nil)
+    }
+
+    /// Side edges show θ + φ, horizontal lines θ (φ = -shear).
+    @Test func shearTiltsOnlyTheSides() throws {
+        let outline = try #require(SheetDetector.detect(frame(theta: 0.3, shear: 0.5), side: .front))
+        #expect(abs(outline.angle(.left)! - (0.3 - 0.5)) < 0.05)
+        #expect(abs(outline.angle(.bottom)! - 0.3) < 0.05)
+    }
+}
+
+@Suite struct GeometryPlanning {
+    @Test func snapsALetterSheetAndUndoesRotationShearAndFeedScale() throws {
+        let raw = frame(theta: 0.6, shear: 0.3, feedScale: 1.012)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
+                                            settings: try pageSettings(), resolution: 100,
+                                            calibration: GeometryCalibration(shearFront: 0.3))
+        #expect(geometry.snapped == "letter")
+        #expect(geometry.width == 850 && geometry.height == 1100)
+        #expect(abs(geometry.angle - 0.6) < 0.05)
+        #expect(abs(geometry.feedScale - 1.012) < 0.003)
+        // The text band comes out level, and the mark at its place.
+        let out = Resampler.resample(raw, geometry)
+        #expect(abs(try #require(TextSkew.angle(out))) < 0.05)
+        let mark = Luminance(out)[110, 80], paper = Luminance(out)[400, 200]
+        #expect(mark < 80 && paper > 200)
+    }
+
+    @Test func withoutTheShearConstantTheTextStaysTilted() throws {
+        let raw = frame(theta: 0, shear: 0.3)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
+                                            settings: try pageSettings(), resolution: 100, calibration: .none)
+        let text = try #require(TextSkew.angle(Resampler.resample(raw, geometry)))
+        #expect(abs(text - 0.3) < 0.06, "text \(text)")
+    }
+
+    @Test func theBackTakesTheFrontsSize() throws {
+        let raw = frame(theta: -0.4, feedScale: 1.01, side: .back)
+        let outline = try #require(SheetDetector.detect(raw, side: .back))
+        let front = SheetSize(width: 850, height: 1100, feedScale: 1.01)
+        let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .back,
+                                            settings: try pageSettings(), resolution: 100, calibration: .none, front: front)
+        #expect(geometry.width == 850 && geometry.height == 1100)
+        #expect(geometry.feedScale == 1.01)
+        let out = Resampler.resample(raw, geometry)
+        #expect(Luminance(out)[110, 80] < 80)
+    }
+
+    @Test func anOddSizeKeepsItsMeasuredSize() throws {
+        let raw = frame(theta: 0)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
+                                            settings: try pageSettings { $0.snap = [] }, resolution: 100, calibration: .none)
+        #expect(geometry.snapped == nil)
+        #expect(abs(geometry.width - 850) <= 3 && abs(geometry.height - 1100) <= 3)
+    }
+
+    @Test func crookedEstimatesAreNotTrusted() throws {
+        let raw = frame(theta: 7)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
+                                            settings: try pageSettings(), resolution: 100, calibration: .none)
+        #expect(geometry.angle == 0)
+        #expect(geometry.notes.contains { $0.contains("too large to trust") })
+    }
+
+    @Test func quarterTurnsSwapTheSidesAndMoveTheMark() throws {
+        let raw = frame(theta: 0)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        func plan(_ rotation: Int) throws -> RasterPage {
+            Resampler.resample(raw, GeometryPlanner.plan(
+                outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
+                settings: try pageSettings(), resolution: 100, calibration: .none, rotation: rotation))
+        }
+        let quarter = try plan(90)
+        #expect(quarter.width == 1100 && quarter.height == 850)
+        // Turned clockwise, the top-left mark is at the top right.
+        #expect(Luminance(quarter)[1100 - 80, 110] < 80)
+        let half = try plan(180)
+        #expect(Luminance(half)[850 - 110, 1100 - 80] < 80)
+        let three = try plan(270)
+        #expect(Luminance(three)[80, 850 - 110] < 80)
+    }
+
+    @Test func noCropNoDeskewIsTheFrameItself() throws {
+        let raw = frame(theta: 0.5)
+        let processor = PageProcessor(page: try pageSettings { $0.crop = false; $0.deskew = .off; $0.blank = .keep },
+                                      calibration: .none, orientation: nil)
+        let result = processor.process(raw, side: .front)
+        #expect(result.unchanged)
+        #expect(result.page.pixels == raw.pixels)
+    }
+}
+
+@Suite struct Calibration {
+    @Test func readsTheGeometryFile() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "scansnap-geometry-\(UUID().uuidString).toml")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("shear_front_deg = 0.1\nshear_back_deg = -0.07\nnote = \"by hand\"\n".utf8).write(to: url)
+        let calibration = try GeometryCalibration.load(url)
+        #expect(calibration == GeometryCalibration(shearFront: 0.1, shearBack: -0.07))
+        try Data("shear = 1\n".utf8).write(to: url)
+        #expect(throws: GeometryCalibration.LoadError.self) { try GeometryCalibration.load(url) }
+        #expect(try GeometryCalibration.load(url.appending(path: "missing")) == .none)
+    }
+}
+
+@Suite struct BlankPages {
+    @Test func inkFractionSeparatesBlankFromText() throws {
+        let raw = frame(theta: 0)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let page = Resampler.resample(raw, GeometryPlanner.plan(
+            outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
+            settings: try pageSettings(), resolution: 100, calibration: .none))
+        #expect(BlankDetector.inkFraction(page) > 0.05)
+        var plain = [UInt8](repeating: 228, count: 850 * 1100)
+        // A few specks and a faint shade: still blank.
+        for i in stride(from: 5000, to: plain.count, by: 97_001) { plain[i] = 0 }
+        for i in 300_000..<340_000 { plain[i] = 200 }
+        let blank = RasterPage(kind: .gray, width: 850, height: 1100, resolution: 100, pixels: plain)
+        #expect(BlankDetector.inkFraction(blank) < 0.0015)
+    }
+}
+
+/// The text angle is the instrument of the deskew check, so it is checked
+/// itself, on known angles near and away from 0.
+@Suite struct TextSkewAccuracy {
+    @Test(arguments: [-0.7, -0.1, 0.0, 0.05, 0.1, 0.3, 0.6, 1.0])
+    func measures(_ theta: Double) throws {
+        let t = try #require(TextSkew.angle(frame(theta: theta)))
+        // At 100 dpi the text band is 650 px wide, so 0.05° moves its ends
+        // by half a pixel; 0.04° is about what the page resolves.
+        #expect(abs(t - theta) < 0.04, "theta \(theta) measured \(t)")
+    }
+}
+
+@Suite struct BlankDecisions {
+    private func pages(_ blanks: [(Bool, Bool)]) -> [BlankDecision.Page] {
+        blanks.enumerated().flatMap { index, pair in
+            [BlankDecision.Page(sheet: index + 1, side: .front, blank: pair.0),
+             BlankDecision.Page(sheet: index + 1, side: .back, blank: pair.1)]
+        }
+    }
+
+    @Test func singleSidedLosesItsBacks() {
+        let (drop, report) = BlankDecision.decide(pages([(false, true), (true, true), (false, true)]), mode: .auto, sides: .duplex)
+        #expect(drop == [1, 3, 5])
+        #expect(report == "single-sided: dropped 3 blank backs")
+    }
+
+    @Test func oneBackWithContentKeepsEveryPage() {
+        let (drop, report) = BlankDecision.decide(pages([(false, true), (false, false), (true, true)]), mode: .auto, sides: .duplex)
+        #expect(drop.isEmpty)
+        #expect(report == "double-sided (back of sheet 2 has content): kept 3 blank pages")
+    }
+
+    @Test func aStackLoadedTheOtherWayUpLosesItsFronts() {
+        let (drop, _) = BlankDecision.decide(pages([(true, false), (true, true)]), mode: .auto, sides: .duplex)
+        #expect(drop == [0, 2])
+    }
+
+    @Test func dropAndKeepAndOneSide() {
+        let all = pages([(false, true), (false, false), (true, false)])
+        #expect(BlankDecision.decide(all, mode: .drop, sides: .duplex).drop == [1, 4])
+        #expect(BlankDecision.decide(all, mode: .keep, sides: .duplex).drop.isEmpty)
+        let fronts = [BlankDecision.Page(sheet: 1, side: .front, blank: true)]
+        #expect(BlankDecision.decide(fronts, mode: .auto, sides: .front).drop.isEmpty)
+    }
+}
+
+@Suite struct MixedSizes {
+    private let snap = ["letter", "legal", "a5"].map { PaperSize.named($0)! }
+
+    @Test func twoLettersOverlappingAreFlaggedOnlyBeyondTheLongestSizeOfTheirWidth() {
+        let tolerance = Length(millimeters: 10), snapTolerance = Length(millimeters: 4)
+        #expect(PageProcessor.multifeed(width: 216, length: 380, snap: snap, snapTolerance: snapTolerance, tolerance: tolerance) != nil)
+        // Up to legal plus the tolerance, a letter-wide sheet is fine.
+        #expect(PageProcessor.multifeed(width: 216, length: 360, snap: snap, snapTolerance: snapTolerance, tolerance: tolerance) == nil)
+        // Other widths are never flagged: a receipt, a check.
+        #expect(PageProcessor.multifeed(width: 80, length: 500, snap: snap, snapTolerance: snapTolerance, tolerance: tolerance) == nil)
+        // An A5 sheet fed sideways is 210 mm wide, longer than 158 mm is suspect.
+        let sideways = PageProcessor.multifeed(width: 210, length: 175, snap: snap, snapTolerance: snapTolerance, tolerance: tolerance)
+        #expect(sideways?.contains("a5 sideways") == true)
+    }
+
+    @Test func aSheetFedSidewaysSnapsToItsSize() throws {
+        // A 2.75 x 6 in check fed sideways: 2.75 in along the feed.
+        let page = try pageSettings { $0.snap = [PaperSize(custom: "2.75in x 6in")!] }
+        let width = 600.0, length = 275.0 * 1.008
+        var pixels = [UInt8](repeating: 180, count: 700 * 400)
+        for y in 40..<(40 + Int(length)) { for x in 50..<(50 + Int(width)) { pixels[y * 700 + x] = 230 } }
+        let raw = RasterPage(kind: .gray, width: 700, height: 400, resolution: 100, pixels: pixels)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
+                                            settings: page, resolution: 100, calibration: .none)
+        #expect(geometry.snapped?.hasSuffix(" sideways") == true, "\(geometry.snapped ?? "nil")")
+        #expect(geometry.width == 600 && geometry.height == 275)
+        #expect(abs(geometry.feedScale - 1.008) < 0.005)
+    }
+}

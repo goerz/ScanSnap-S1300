@@ -14,7 +14,7 @@ public struct Settings: Equatable, Sendable {
         case auto
         case degrees(Int)
     }
-    public enum Blank: String, Sendable { case keep, drop }
+    public enum Blank: String, Sendable { case auto, keep, drop }
     public enum Mode: String, Sendable { case auto, color, gray, mono }
     public enum Background: String, Sendable { case white, keep }
     public enum Binarize: String, Sendable { case adaptive, fixed }
@@ -163,7 +163,7 @@ public struct Settings: Equatable, Sendable {
         }
         func sizes(_ p: String) -> [PaperSize] {
             guard case let .array(items) = v[p]! else { fatalError(p) }
-            return items.map { if case let .string(s) = $0 { PaperSize.named(s)! } else { fatalError(p) } }
+            return items.map { if case let .string(s) = $0 { PaperSize.named(s) ?? PaperSize(custom: s)! } else { fatalError(p) } }
         }
 
         description = str("description")

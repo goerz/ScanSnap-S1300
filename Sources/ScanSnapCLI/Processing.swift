@@ -1,0 +1,181 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ScanSnapCore
+import ScanSnapImaging
+
+/// Processes sheets in the background as they arrive, front before back
+/// (the back takes the front's size), and keeps the results in the session
+/// folder's `processed/` folder until the save.
+final class ProcessingQueue: @unchecked Sendable {
+    struct Entry: Sendable {
+        let sheet: Int
+        let side: Side
+        /// The page to save: the processed file, or the raw one when
+        /// processing changed nothing.
+        let file: URL
+        let resolution: Int
+        let blank: Bool
+        var record: [String: TOMLValue]
+    }
+
+    static let folderName = "processed"
+
+    private let processor: PageProcessor
+    private let folder: URL
+    private let console: Console
+    /// Blocks until the raw pages queued so far are on disk.
+    private let waitForFiles: @Sendable () -> Void
+    private let operations: OperationQueue
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    init(processor: PageProcessor, folder: URL, console: Console, waitForFiles: @escaping @Sendable () -> Void = {}) {
+        self.processor = processor
+        self.folder = folder
+        self.console = console
+        self.waitForFiles = waitForFiles
+        operations = OperationQueue()
+        // The resampler spreads each page over the cores already; two sheets
+        // at a time keep them busy without starving the USB thread.
+        operations.maxConcurrentOperationCount = 2
+        operations.qualityOfService = .utility
+        try? FileManager.default.removeItem(at: folder.appending(path: Self.folderName))
+    }
+
+    /// Queues one sheet's raw pages.
+    func submit(sheet: Int, pages: [(side: Side, file: URL, resolution: Int)]) {
+        operations.addOperation { [self] in
+            waitForFiles()
+            var front: SheetSize?
+            for page in pages.sorted(by: { ($0.side == .front ? 0 : 1) < ($1.side == .front ? 0 : 1) }) {
+                let entry = process(sheet: sheet, side: page.side, file: page.file, resolution: page.resolution, front: front)
+                if page.side == .front { front = entry.size }
+                lock.withLock { entries.append(entry.entry) }
+            }
+        }
+    }
+
+    /// Queues every page of a session record, for `--reprocess`.
+    func submit(_ record: SessionRecord) {
+        let sheets = Dictionary(grouping: record.pages, by: \.sheet)
+        for sheet in sheets.keys.sorted() {
+            submit(sheet: sheet, pages: sheets[sheet]!.map { ($0.side, $0.file, $0.resolution) })
+        }
+    }
+
+    /// Waits for the queue; returns the pages in reading order without the
+    /// ones `page.blank` leaves out, and writes `processing.toml` in the
+    /// session folder.
+    func finish(order: Settings.DuplexOrder, blank: Settings.Blank, sides: Settings.Sides) async -> [Entry] {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let operations = self.operations
+            DispatchQueue.global(qos: .userInitiated).async {
+                operations.waitUntilAllOperationsAreFinished()
+                done.resume()
+            }
+        }
+        let all = lock.withLock { entries }.sorted { a, b in
+            let rank: (Side) -> Int = { side in (side == .front) == (order == .normal) ? 0 : 1 }
+            return (a.sheet, rank(a.side)) < (b.sheet, rank(b.side))
+        }
+        let decision = BlankDecision.decide(all.map { BlankDecision.Page(sheet: $0.sheet, side: $0.side, blank: $0.blank) },
+                                            mode: blank, sides: sides)
+        if let report = decision.report { console.status(report) }
+        writeRecord(all.enumerated().map { index, entry in
+            var entry = entry
+            entry.record["left_out"] = .bool(decision.drop.contains(index))
+            return entry
+        })
+        return all.indices.filter { !decision.drop.contains($0) }.map { all[$0] }
+    }
+
+    private func process(sheet: Int, side: Side, file: URL, resolution: Int,
+                         front: SheetSize?) -> (entry: Entry, size: SheetSize?) {
+        let name = "sheet \(sheet) \(side.rawValue)"
+        let raw: RasterPage
+        do {
+            raw = try RasterPage.readPPM(file, resolution: resolution)
+        } catch {
+            console.warning("\(name): \(error.message); saved as scanned")
+            return (Entry(sheet: sheet, side: side, file: file, resolution: resolution, blank: false,
+                          record: ["sheet": .integer(Int64(sheet)), "side": .string(side.rawValue), "error": .string(error.message)]), nil)
+        }
+        let result = processor.process(raw, side: side, front: front)
+        for note in result.notes { console.status("\(name): \(note)") }
+        let g = result.geometry
+        console.detail("\(name): " + String(format: "%+.2f° from %@", g.angle, g.angleSource)
+            + ", \(result.page.width) x \(result.page.height)" + (g.snapped.map { " (\($0))" } ?? "")
+            + String(format: ", feed scale %.4f", g.feedScale)
+            + (result.rotation != 0 ? ", turned \(result.rotation)°" : "")
+            + String(format: ", ink %.4f", result.inkFraction))
+        if let multifeed = result.multifeed {
+            console.warning("\(name) may be two sheets fed together (\(multifeed)); the page is kept")
+        }
+
+        var output = file
+        if !result.unchanged {
+            let directory = folder.appending(path: Self.folderName)
+            output = directory.appending(path: file.lastPathComponent)
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try Self.writePPM(result.page, to: output)
+            } catch {
+                console.warning("\(name): cannot write the processed page (\(error.localizedDescription)); saved as scanned")
+                output = file
+            }
+        }
+        var record: [String: TOMLValue] = [
+            "sheet": .integer(Int64(sheet)),
+            "side": .string(side.rawValue),
+            "angle_deg": .float(round(g.angle * 1000) / 1000),
+            "angle_source": .string(g.angleSource),
+            "shear_deg": .float(processor.calibration.shear(side)),
+            "feed_scale": .float(round(g.feedScale * 100000) / 100000),
+            "width": .integer(Int64(result.page.width)),
+            "height": .integer(Int64(result.page.height)),
+            "rotation": .integer(Int64(result.rotation)),
+            "ink": .float(round(result.inkFraction * 100000) / 100000),
+            "blank": .bool(result.blank),
+        ]
+        if let snapped = g.snapped { record["snapped"] = .string(snapped) }
+        if let measured = g.measured {
+            record["measured_width_mm"] = .float((measured.width * 10).rounded() / 10)
+            record["measured_length_mm"] = .float((measured.length * 10).rounded() / 10)
+        }
+        if let multifeed = result.multifeed { record["multifeed"] = .string(multifeed) }
+        let entry = Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank, record: record)
+        return (entry, g.sheetSize)
+    }
+
+    /// What was measured and done, per side; rewritten on every run, while
+    /// session.toml keeps the acquisition.
+    private func writeRecord(_ entries: [Entry]) {
+        var lines = ["# Written by the page processing; replaced by every --reprocess.", "",
+                     "[calibration]",
+                     "shear_front_deg = \(TOMLValue.float(processor.calibration.shearFront).tomlLiteral)",
+                     "shear_back_deg = \(TOMLValue.float(processor.calibration.shearBack).tomlLiteral)"]
+        if let scale = processor.calibration.feedScale { lines.append("feed_scale = \(TOMLValue.float(scale).tomlLiteral)") }
+        let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
+                     "measured_length_mm", "snapped", "multifeed", "width", "height", "rotation", "ink", "blank", "left_out"]
+        for entry in entries {
+            lines += ["", "[[side]]"]
+            let keys = order.filter { entry.record[$0] != nil } + entry.record.keys.filter { !order.contains($0) }.sorted()
+            for key in keys { lines.append("\(key) = \(entry.record[key]!.tomlLiteral)") }
+        }
+        try? Data((lines.joined(separator: "\n") + "\n").utf8).write(to: folder.appending(path: "processing.toml"))
+    }
+
+    /// Removes the processed pages, once saved.
+    static func removeProcessed(in folder: URL) {
+        try? FileManager.default.removeItem(at: folder.appending(path: folderName))
+    }
+
+    static func writePPM(_ page: RasterPage, to url: URL) throws {
+        let magic = page.kind == .rgb ? "P6" : "P5"
+        var data = Data("\(magic)\n\(page.width) \(page.height)\n255\n".utf8)
+        data.append(contentsOf: page.pixels)
+        try data.write(to: url)
+    }
+}

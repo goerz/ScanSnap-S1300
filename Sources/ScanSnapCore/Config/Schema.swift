@@ -43,7 +43,8 @@ public enum SettingKind: Sendable {
             return "\"auto\", " + PaperSize.names.map { "\"\($0)\"" }.joined(separator: ", ")
                 + ", or \"WIDTH x HEIGHT\" such as \"100mm x 148mm\""
         case .paperSizeList:
-            return "a list of size names: " + PaperSize.names.map { "\"\($0)\"" }.joined(separator: ", ")
+            return "a list of sizes, each a name (" + PaperSize.names.map { "\"\($0)\"" }.joined(separator: ", ")
+                + ") or \"WIDTH x HEIGHT\" such as \"6in x 2.75in\""
         case .rotation: return "\"auto\", 0, 90, 180, 270"
         case .ocrPages: return "\"all\", \"first\", or a page count from 1"
         case .languages: return "\"auto\" or a list of BCP 47 tags such as [\"en-US\", \"de-DE\"]"
@@ -53,6 +54,24 @@ public enum SettingKind: Sendable {
             return "a template using " + fields.map { "{\($0.rawValue)}" }.joined(separator: ", ")
         case .separator: return "a string without \"/\""
         }
+    }
+
+    /// What is wrong with a size name or a custom size, or nil. A sheet
+    /// snaps to a `page.snap` size fed either way round (`eitherWay`), so
+    /// there only its shorter side has to fit the scanner's width.
+    static func sizeProblem(_ s: String, eitherWay: Bool = false) -> String? {
+        if PaperSize.named(s) != nil { return nil }
+        guard var size = PaperSize(custom: s) else { return "invalid size \"\(s)\"" }
+        if eitherWay && size.width.millimeters > size.height.millimeters {
+            size = PaperSize(width: size.height, height: size.width)
+        }
+        if size.width.millimeters > PaperSize.maxWidth.millimeters + 0.05 {
+            return "\(size.width) is wider than the scanner's \(PaperSize.maxWidth)"
+        }
+        if size.height.millimeters > PaperSize.maxHeight.millimeters + 0.05 {
+            return "\(size.height) is longer than the scanner's \(PaperSize.maxHeight)"
+        }
+        return nil
     }
 
     /// Checks a value and returns it in normal form (an integer given for a
@@ -97,21 +116,14 @@ public enum SettingKind: Sendable {
             return Length(parsing: s) == nil ? bad() : .success(value)
         case .paperSize:
             guard case let .string(s) = value else { return wrongType() }
-            if s == "auto" || PaperSize.named(s) != nil { return .success(value) }
-            guard let size = PaperSize(custom: s) else { return bad() }
-            if size.width.millimeters > PaperSize.maxWidth.millimeters + 0.05 {
-                return bad("\(size.width) is wider than the scanner's \(PaperSize.maxWidth)")
-            }
-            if size.height.millimeters > PaperSize.maxHeight.millimeters + 0.05 {
-                return bad("\(size.height) is longer than the scanner's \(PaperSize.maxHeight)")
-            }
+            if s == "auto" { return .success(value) }
+            if let why = Self.sizeProblem(s) { return bad(why) }
             return .success(value)
         case .paperSizeList:
             guard case let .array(items) = value else { return wrongType() }
             for item in items {
-                guard case let .string(s) = item, PaperSize.named(s) != nil else {
-                    return bad("invalid size \(item.tomlLiteral) in the list")
-                }
+                guard case let .string(s) = item else { return bad("invalid size \(item.tomlLiteral) in the list") }
+                if let why = Self.sizeProblem(s, eitherWay: true) { return bad("\(why) in the list") }
             }
             return .success(value)
         case .rotation:
@@ -236,7 +248,7 @@ public enum Schema {
         key("page.dewarp", .bool, .bool(true)),
         key("page.rotate", .rotation, .string("auto")),
         SettingKey(path: "page.rotate_back", kind: .rotation, defaultValue: .follows("page.rotate")),
-        key("page.blank", .choice(["keep", "drop"]), .string("drop")),
+        key("page.blank", .choice(["auto", "keep", "drop"]), .string("auto")),
         key("page.blank_threshold", .number(0...1), .float(0.0015)),
 
         key("image.mode", .choice(["auto", "color", "gray", "mono"]), .string("auto")),

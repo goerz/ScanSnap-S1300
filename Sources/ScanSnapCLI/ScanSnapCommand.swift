@@ -5,6 +5,7 @@ import ArgumentParser
 import Foundation
 import ScanSnapCore
 import ScanSnapFirmware
+import ScanSnapImaging
 import ScanSnapMac
 
 /// The `scansnap` command line.
@@ -53,10 +54,15 @@ public struct ScanSnapCommand: AsyncParsableCommand {
     }
 
     enum BlankFlag: String, EnumerableFlag {
-        case keepBlank, dropBlank
+        case autoBlank, keepBlank, dropBlank
         static func help(for value: Self) -> ArgumentHelp? {
-            value == .keepBlank ? "Keep blank pages (page.blank)." : "Drop blank pages (page.blank)."
+            switch value {
+            case .autoBlank: "Drop the blank backs of a single-sided stack, keep a double-sided one whole (page.blank)."
+            case .keepBlank: "Keep blank pages (page.blank)."
+            case .dropBlank: "Drop every blank page (page.blank)."
+            }
         }
+        var value: String { ["autoBlank": "auto", "keepBlank": "keep", "dropBlank": "drop"][rawValue]! }
     }
 
     @Option(name: [.short, .long], help: ArgumentHelp("Profile name, or a path to a TOML file. The last one counts.", valueName: "name"))
@@ -169,8 +175,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             result.append(Override(path: "page.rotate", value: value, option: "--rotate"))
         }
         if let blank {
-            result.append(Override(path: "page.blank", value: .string(blank == .keepBlank ? "keep" : "drop"),
-                                   option: blank == .keepBlank ? "--keep-blank" : "--drop-blank"))
+            result.append(Override(path: "page.blank", value: .string(blank.value), option: "--\(blank.value)-blank"))
         }
         if let ocr {
             result.append(Override(path: "ocr.enabled", value: .bool(ocr), option: ocr ? "--ocr" : "--no-ocr"))
@@ -214,8 +219,16 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         let root = SessionFolder.defaultRoot
 
         let cwd = URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
-        let finisher = Finisher(settings: settings, output: output, formatIsFixed: format != nil,
+        var finisher = Finisher(settings: settings, output: output, formatIsFixed: format != nil,
                                 workingDirectory: cwd, encoder: ImageIOEncoder())
+        let calibration: GeometryCalibration
+        do {
+            calibration = try GeometryCalibration.load(GeometryCalibration.url(configDirectory: store.configDirectory))
+        } catch {
+            throw ExitError(.usage, error.message)
+        }
+        finisher.processor = PageProcessor(page: settings.page, calibration: calibration, orientation: VisionOrientation(),
+                                           multifeedTolerance: settings.scan.multifeed == .length ? settings.scan.multifeedTolerance : nil)
 
         try finisher.checkDestination()
 
@@ -231,8 +244,10 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             guard !record.pages.isEmpty else {
                 throw ExitError(.error, "\(url.path) holds no pages, nothing saved")
             }
+            let pages = try await Self.processedPages(record, queue: nil, finisher: finisher, console: console)
             do {
-                try Self.save(record, typed: nil, finisher: finisher, console: console, stdout: StandardOutput.shared)
+                try Self.save(pages, folder: record.url, typed: nil, scanDate: record.scanDate, finisher: finisher,
+                              console: console, stdout: StandardOutput.shared)
             } catch {
                 throw Self.failure(error, folder: record.url)
             }
@@ -245,7 +260,8 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         options.noWait = noWait
         options.once = once
         options.folderRoot = root
-        options.proposal = { pages, date in finisher.proposal(pages: pages, scanDate: date) }
+        options.proposal = { [finisher] pages, date in finisher.proposal(pages: pages, scanDate: date) }
+        options.processor = finisher.processor
         let session = Session(settings: settings, console: console, options: options, settingsTOML: resolved.renderTOML())
         defer { session.detachTerminal() }
         let outcome = try await session.run()
@@ -270,10 +286,12 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             } catch {
                 throw ExitError(.error, "\(error.message); the raw pages are in \(folder.url.path)")
             }
+            let pages = try await processedPages(record, queue: session.processing, finisher: finisher, console: console)
             var typed = name
             while true {
                 do throws(Saver.SaveError) {
-                    try save(record, typed: typed, scanDate: session.scanDate, finisher: finisher, console: console, stdout: stdout)
+                    try save(pages, folder: folder.url, typed: typed, scanDate: session.scanDate ?? record.scanDate,
+                             finisher: finisher, console: console, stdout: stdout)
                     return
                 } catch where error.kind != .source && session.canAsk {
                     // Another name may work: ask again, with the pages safe in
@@ -314,17 +332,40 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             + "to save them: scansnap --reprocess \(shellQuoted(folder.path))")
     }
 
-    /// Saves the pages of a session folder, prints the files to stdout, and
-    /// removes the folder when `output.keep_raw` is "never".
-    static func save(_ record: SessionRecord, typed: String?, scanDate: Date? = nil, finisher: Finisher,
-                     console: Console, stdout: some TextSink) throws(Saver.SaveError) {
-        let pages = record.pages.map { (url: $0.file, resolution: $0.resolution) }
-        let written = try finisher.save(pages, scanDate: scanDate ?? record.scanDate ?? Date(), typed: typed)
+    /// The pages to save, in reading order: processed (waiting for the
+    /// session's background queue, or processing them now for
+    /// `--reprocess`), or as scanned when there is no processor.
+    static func processedPages(_ record: SessionRecord, queue: ProcessingQueue?, finisher: Finisher,
+                               console: Console) async throws -> [(url: URL, resolution: Int)] {
+        guard let processor = finisher.processor else {
+            return record.pages.map { (url: $0.file, resolution: $0.resolution) }
+        }
+        let queue = queue ?? {
+            let queue = ProcessingQueue(processor: processor, folder: record.url, console: console)
+            queue.submit(record)
+            return queue
+        }()
+        let scan = finisher.settings.scan
+        let entries = await queue.finish(order: scan.duplexOrder, blank: finisher.settings.page.blank, sides: scan.sides)
+        guard !entries.isEmpty else {
+            throw ExitError(.error, "every page is blank, nothing saved (--keep-blank keeps blank pages). "
+                + "The raw pages are in \(record.url.path)")
+        }
+        return entries.map { (url: $0.file, resolution: $0.resolution) }
+    }
+
+    /// Saves the pages, prints the files to stdout, removes the processed
+    /// pages, and removes the session folder when `output.keep_raw` is
+    /// "never".
+    static func save(_ pages: [(url: URL, resolution: Int)], folder: URL, typed: String?, scanDate: Date?,
+                     finisher: Finisher, console: Console, stdout: some TextSink) throws(Saver.SaveError) {
+        let written = try finisher.save(pages, scanDate: scanDate ?? Date(), typed: typed)
         for file in written { stdout.write(file.path + "\n") }
         let files = written.count == 1 ? "" : " in \(written.count) files"
         console.status("saved \(pages.count) page\(pages.count == 1 ? "" : "s")\(files)")
+        ProcessingQueue.removeProcessed(in: folder)
         if finisher.settings.output.keepRaw == .never {
-            try? FileManager.default.removeItem(at: record.url)
+            try? FileManager.default.removeItem(at: folder)
         }
     }
 

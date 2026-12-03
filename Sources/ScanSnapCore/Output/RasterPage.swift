@@ -50,18 +50,21 @@ public struct RasterPage: Sendable {
         public var description: String { message }
     }
 
-    /// Reads a binary PPM (P6, maxval 255), as the session folder holds them.
+    /// Reads a binary PPM (P6, maxval 255), as the session folder holds them,
+    /// or a binary PGM (P5), as the page processing may write them.
     public static func readPPM(_ url: URL, resolution: Int) throws(ReadError) -> RasterPage {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
             throw ReadError(message: "cannot read \(url.path)")
         }
-        // "P6", width, height, maxval, separated by whitespace, then one
-        // whitespace byte and the pixels.
+        // "P6" or "P5", width, height, maxval, separated by whitespace, then
+        // one whitespace byte and the pixels.
         var fields: [Int] = []
         var index = data.startIndex
-        guard data.count > 2, data[index] == UInt8(ascii: "P"), data[index + 1] == UInt8(ascii: "6") else {
+        guard data.count > 2, data[index] == UInt8(ascii: "P"),
+              data[index + 1] == UInt8(ascii: "6") || data[index + 1] == UInt8(ascii: "5") else {
             throw ReadError(message: "\(url.path) is not a binary PPM")
         }
+        let kind: Kind = data[index + 1] == UInt8(ascii: "6") ? .rgb : .gray
         index += 2
         while fields.count < 3 {
             while index < data.endIndex, data[index] == 0x20 || data[index] == 0x0a || data[index] == 0x0d || data[index] == 0x09 {
@@ -79,10 +82,10 @@ public struct RasterPage: Sendable {
         }
         index += 1
         let (width, height, maxval) = (fields[0], fields[1], fields[2])
-        guard maxval == 255, width > 0, height > 0, data.endIndex - index == width * height * 3 else {
-            throw ReadError(message: "\(url.path): expected \(width) x \(height) 8-bit RGB pixels")
+        guard maxval == 255, width > 0, height > 0, data.endIndex - index == width * height * (kind == .rgb ? 3 : 1) else {
+            throw ReadError(message: "\(url.path): expected \(width) x \(height) 8-bit \(kind == .rgb ? "RGB" : "gray") pixels")
         }
-        return RasterPage(kind: .rgb, width: width, height: height, resolution: resolution,
+        return RasterPage(kind: kind, width: width, height: height, resolution: resolution,
                           pixels: [UInt8](data[index...]))
     }
 

@@ -1,0 +1,330 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+//
+// The geometry of one side (processing.md §3 and §4). The scan is an affine
+// image of the sheet: p = K · S · R(θ) · q, where q is a point on the sheet,
+// R(θ) the sheet's rotation, S the scanner's shear (the feed is not quite
+// perpendicular to the sensor line), and K the feed scale, which stretches
+// the feed axis only. The output page is the inverse of that map, composed
+// with the crop, the snapped size, and the orientation into one affine
+// transform, so that the image is resampled once.
+
+import Foundation
+import ScanSnapCore
+
+/// Per-unit constants of the scanner's geometry, measured, never built in.
+public struct GeometryCalibration: Equatable, Sendable {
+    /// The text angle minus the side-edge angle, per head, in degrees: the
+    /// shear of the scan. The sign differs between the heads because the
+    /// back head sees the sheet mirrored.
+    public var shearFront: Double
+    public var shearBack: Double
+    /// Scanned length over true length along the feed, for sheets that do
+    /// not snap to a standard size.
+    public var feedScale: Double?
+
+    public init(shearFront: Double = 0, shearBack: Double = 0, feedScale: Double? = nil) {
+        self.shearFront = shearFront
+        self.shearBack = shearBack
+        self.feedScale = feedScale
+    }
+
+    public static let none = GeometryCalibration()
+
+    public func shear(_ side: Side) -> Double { side == .front ? shearFront : shearBack }
+
+    /// The file holding this unit's values, in the config folder.
+    public static func url(configDirectory: URL) -> URL {
+        configDirectory.appending(path: "calibration/geometry.toml")
+    }
+
+    public struct LoadError: Error, CustomStringConvertible, Sendable {
+        public let message: String
+        public var description: String { message }
+    }
+
+    /// Reads `geometry.toml`: `shear_front_deg`, `shear_back_deg`,
+    /// `feed_scale` (all optional), and `note`, a free-text account of how
+    /// and when the values were measured. A missing file gives zeros.
+    public static func load(_ url: URL) throws(LoadError) -> GeometryCalibration {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .none }
+        let values: [String: TOMLValue]
+        do {
+            values = try TOMLReader.parse(String(contentsOf: url, encoding: .utf8))
+        } catch {
+            throw LoadError(message: "\(url.path): \(error)")
+        }
+        func number(_ key: String, in range: ClosedRange<Double>) throws(LoadError) -> Double? {
+            switch values[key] {
+            case nil: return nil
+            case let .float(v)? where range.contains(v): return v
+            case let .integer(v)? where range.contains(Double(v)): return Double(v)
+            default: throw LoadError(message: "\(url.path): \(key) must be a number from \(range.lowerBound) to \(range.upperBound)")
+            }
+        }
+        let known: Set = ["shear_front_deg", "shear_back_deg", "feed_scale", "note"]
+        if let unknown = values.keys.sorted().first(where: { !known.contains($0) }) {
+            throw LoadError(message: "\(url.path): unknown key \(unknown)")
+        }
+        return GeometryCalibration(shearFront: try number("shear_front_deg", in: -2...2) ?? 0,
+                                   shearBack: try number("shear_back_deg", in: -2...2) ?? 0,
+                                   feedScale: try number("feed_scale", in: 0.9...1.1))
+    }
+}
+
+/// The size of the front of a sheet, which the back takes over.
+public struct SheetSize: Equatable, Sendable {
+    /// Output pixels.
+    public let width: Int
+    public let height: Int
+    /// The feed scale that the front's snapping found or assumed.
+    public let feedScale: Double
+}
+
+/// A 2 × 2 matrix acting on column vectors.
+struct Matrix2: Equatable {
+    var a, b, c, d: Double // [[a, b], [c, d]]
+
+    static let identity = Matrix2(a: 1, b: 0, c: 0, d: 1)
+    static func rotation(degrees: Double) -> Matrix2 {
+        let r = degrees * .pi / 180
+        return Matrix2(a: cos(r), b: -sin(r), c: sin(r), d: cos(r))
+    }
+
+    static func * (m: Matrix2, n: Matrix2) -> Matrix2 {
+        Matrix2(a: m.a * n.a + m.b * n.c, b: m.a * n.b + m.b * n.d,
+                c: m.c * n.a + m.d * n.c, d: m.c * n.b + m.d * n.d)
+    }
+
+    static func * (m: Matrix2, v: SIMD2<Double>) -> SIMD2<Double> {
+        SIMD2(m.a * v.x + m.b * v.y, m.c * v.x + m.d * v.y)
+    }
+
+    var inverse: Matrix2 {
+        let det = a * d - b * c
+        return Matrix2(a: d / det, b: -b / det, c: -c / det, d: a / det)
+    }
+}
+
+/// Where each output pixel comes from: `source = origin + x * dx + y * dy`
+/// for the output position `(x, y)` (pixel centers at `i + 0.5`). Output
+/// positions outside `sheet` are not on the sheet and come out white.
+public struct PageGeometry: Sendable {
+    public let width: Int
+    public let height: Int
+    public let origin: SIMD2<Double>
+    public let dx: SIMD2<Double>
+    public let dy: SIMD2<Double>
+    /// The part of the output that shows the sheet, in output pixels, or nil
+    /// for all of it.
+    public let sheet: (x0: Double, y0: Double, x1: Double, y1: Double)?
+
+    // What was measured and decided, for the report and session.toml.
+    /// The sheet's angle θ in degrees, and where it came from.
+    public let angle: Double
+    public let angleSource: String
+    public let feedScale: Double
+    /// The snapped size's name, if the sheet snapped.
+    public let snapped: String?
+    /// The size of the sheet as output, for the back of the same sheet.
+    public let sheetSize: SheetSize?
+    /// The sheet's measured width and length along the feed in millimeters
+    /// (the length corrected by the calibrated feed scale, if any), when
+    /// this side measured them; nil for a back that took its front's size,
+    /// or without a crop.
+    public var measured: (width: Double, length: Double)? = nil
+    /// Things worth saying on stderr (fallbacks).
+    public let notes: [String]
+
+    public func source(x: Double, y: Double) -> SIMD2<Double> { origin + x * dx + y * dy }
+}
+
+public enum GeometryPlanner {
+    /// Angles above this are taken as a failed estimate.
+    static let maxAngle = 5.0
+
+    /// Plans the output of one side.
+    /// - Parameters:
+    ///   - outline: the detected sheet, or nil when no backing was visible.
+    ///   - front: for a back side, the size of the front of the same sheet.
+    ///   - rotation: clockwise quarter turns in degrees (0, 90, 180, 270).
+    public static func plan(outline: SheetOutline?, frameWidth: Int, frameHeight: Int, side: Side,
+                            settings: Settings.Page, resolution: Int, calibration: GeometryCalibration,
+                            front: SheetSize? = nil, rotation: Int = 0) -> PageGeometry {
+        var notes: [String] = []
+        let w = Double(frameWidth), h = Double(frameHeight)
+        let pixelsPerMM = Double(resolution) / 25.4
+
+        // The angle θ and the shear.
+        var theta = 0.0
+        var shear = 0.0
+        var source = "none"
+        if settings.deskew != .off {
+            shear = calibration.shear(side)
+            let sides = [SheetOutline.Edge.left, .right].compactMap { outline?.angle($0) }
+            let ends = [SheetOutline.Edge.top, .bottom].compactMap { outline?.angle($0) }
+            if !sides.isEmpty {
+                // The side edges show θ + φ, where φ = -shear.
+                theta = median(sides) + shear
+                source = sides.count == 2 ? "side edges" : "one side edge"
+            } else if !ends.isEmpty {
+                theta = median(ends)
+                source = ends.count == 2 ? "top and bottom edges" : (outline?.edges[.top] != nil ? "top edge" : "bottom edge")
+            } else {
+                notes.append("no sheet edge found, so the page is not deskewed")
+            }
+            if abs(theta) > maxAngle {
+                notes.append(String(format: "the sheet edges give an angle of %.1f°, too large to trust; not deskewed", theta))
+                theta = 0
+                source = "none"
+            }
+        }
+        let rotate = Matrix2.rotation(degrees: theta)
+        let phi = -shear * .pi / 180
+        let shearMatrix = Matrix2(a: 1, b: -tan(phi), c: 0, d: 1)
+        let toImage = shearMatrix * rotate          // without the feed scale
+        let toSheet = toImage.inverse
+
+        // Crop off: the whole frame, deskewed about its center.
+        guard settings.crop, let outline else {
+            if settings.crop { notes.append("no backing visible around the sheet, so the page is not cropped") }
+            return finish(width: frameWidth, height: frameHeight, center: SIMD2(w / 2, h / 2), map: toImage,
+                          sheet: nil, rotation: rotation, angle: theta, angleSource: source, feedScale: 1,
+                          snapped: nil, sheetSize: nil, notes: notes)
+        }
+
+        // The sheet's extents in sheet coordinates (feed scale 1), from the
+        // fitted edges at the middle of the frame, or the frame border where
+        // an edge is not visible.
+        func sheetPoint(_ x: Double, _ y: Double) -> SIMD2<Double> { toSheet * SIMD2(x, y) }
+        let midY = h / 2, midX = w / 2
+        let left = sheetPoint(outline.edges[.left].map { $0.value(at: midY) } ?? 0, midY).x
+        let right = sheetPoint(outline.edges[.right].map { $0.value(at: midY) + 1 } ?? w, midY).x
+        let bottom = sheetPoint(midX, outline.edges[.bottom].map { $0.value(at: midX) + 1 } ?? h).y
+        var top: Double
+        if let line = outline.edges[.top] {
+            top = sheetPoint(midX, line.value(at: midX)).y
+        } else {
+            // The frame starts where the sheet's leading corner reaches the
+            // line: the higher top corner is at y = 0.
+            let corners = [left, right].map { u in (toImage * SIMD2(u, 0)).y }
+            top = -corners.min()! / toImage.d
+        }
+        let measuredWidth = right - left
+        var measuredLength = bottom - top
+        let centerU = (left + right) / 2
+
+        // Size and feed scale.
+        var outWidth = Int(measuredWidth.rounded())
+        var outHeight = Int(measuredLength.rounded())
+        var feedScale = calibration.feedScale ?? 1
+        var snapped: String?
+        var anchorBottom = false
+        if side == .back, let front {
+            // The back takes the front's size and feed scale, placed from its
+            // own bottom edge and sides.
+            outWidth = front.width
+            outHeight = front.height
+            feedScale = front.feedScale
+            measuredLength = Double(front.height) * feedScale
+            anchorBottom = true
+        } else {
+            switch settings.size {
+            case let .fixed(size):
+                outWidth = Int((size.width.millimeters * pixelsPerMM).rounded())
+                outHeight = Int((size.height.millimeters * pixelsPerMM).rounded())
+            case .auto:
+                let widthMM = measuredWidth / pixelsPerMM
+                let lengthMM = measuredLength / pixelsPerMM
+                // Each size either way round: a sheet fed sideways snaps
+                // too, and the feed scale stays along the feed.
+                let tolerance = settings.snapTolerance.millimeters
+                let candidates = settings.snap.flatMap { size in
+                    [(size: size, across: size.width.millimeters, along: size.height.millimeters, sideways: false),
+                     (size: size, across: size.height.millimeters, along: size.width.millimeters, sideways: true)]
+                }.filter { abs($0.across - widthMM) <= tolerance && abs($0.along - lengthMM) <= tolerance }
+                if let best = candidates.min(by: {
+                    abs($0.across - widthMM) + abs($0.along - lengthMM) < abs($1.across - widthMM) + abs($1.along - lengthMM)
+                }) {
+                    snapped = best.size.description + (best.sideways ? " sideways" : "")
+                    outWidth = Int((best.across * pixelsPerMM).rounded())
+                    outHeight = Int((best.along * pixelsPerMM).rounded())
+                    feedScale = measuredLength / Double(outHeight)
+                } else {
+                    outHeight = Int((measuredLength / feedScale).rounded())
+                }
+            }
+            if side == .back && outline.edges[.top] == nil {
+                anchorBottom = true
+            }
+        }
+
+        // The output's center in sheet coordinates (feed scale 1).
+        let centerV = anchorBottom ? bottom - Double(outHeight) * feedScale / 2 : (top + bottom) / 2
+        let center = toImage * SIMD2(centerU, centerV)
+        let scale = Matrix2(a: 1, b: 0, c: 0, d: feedScale)
+        let map = scale * toImage
+        // The sheet within the output, in output pixels before the rotation.
+        let sheetTop = anchorBottom ? Double(outHeight) - (bottom - top) / feedScale : (Double(outHeight) - measuredLength / feedScale) / 2
+        // Inset by a pixel, so that the interpolation does not reach the
+        // half-shadowed pixels at the edge.
+        let inset = 1.0
+        let sheetRect = (
+            x0: (Double(outWidth) - measuredWidth) / 2 + inset,
+            y0: max(0, sheetTop) + inset,
+            x1: (Double(outWidth) + measuredWidth) / 2 - inset,
+            y1: (anchorBottom ? Double(outHeight) : (Double(outHeight) + measuredLength / feedScale) / 2) - inset
+        )
+        var geometry = finish(width: outWidth, height: outHeight, center: center, map: map, sheet: sheetRect,
+                              rotation: rotation, angle: theta, angleSource: source, feedScale: feedScale, snapped: snapped,
+                              sheetSize: SheetSize(width: outWidth, height: outHeight, feedScale: feedScale), notes: notes)
+        if !(side == .back && front != nil) {
+            geometry.measured = (measuredWidth / pixelsPerMM, measuredLength / (calibration.feedScale ?? 1) / pixelsPerMM)
+        }
+        return geometry
+    }
+
+    /// Composes the map from upright output pixels to the frame: the
+    /// orientation, then the sheet's offset from the output center, then
+    /// `map` about `center`.
+    private static func finish(width: Int, height: Int, center: SIMD2<Double>, map: Matrix2,
+                               sheet: (x0: Double, y0: Double, x1: Double, y1: Double)?, rotation: Int,
+                               angle: Double, angleSource: String, feedScale: Double, snapped: String?,
+                               sheetSize: SheetSize?, notes: [String]) -> PageGeometry {
+        let w = Double(width), h = Double(height)
+        // From the rotated output (x, y) to the unrotated page (a, b):
+        // (a, b) = base + x * ex + y * ey.
+        let quarter = ((rotation % 360) + 360) % 360
+        let (base, ex, ey): (SIMD2<Double>, SIMD2<Double>, SIMD2<Double>) = switch quarter {
+        case 90: (SIMD2(0, h), SIMD2(0, -1), SIMD2(1, 0))
+        case 180: (SIMD2(w, h), SIMD2(-1, 0), SIMD2(0, -1))
+        case 270: (SIMD2(w, 0), SIMD2(0, 1), SIMD2(-1, 0))
+        default: (SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 1))
+        }
+        // The unrotated page position (a, b) maps to the frame at
+        // center + map * ((a, b) - (w/2, h/2)).
+        let origin = center + map * (base - SIMD2(w / 2, h / 2))
+        let dx = map * ex
+        let dy = map * ey
+        // The sheet rectangle in rotated output pixels.
+        var rotatedSheet: (x0: Double, y0: Double, x1: Double, y1: Double)?
+        if let sheet {
+            // Invert (a, b) = base + x ex + y ey for the two corners.
+            let inverse = Matrix2(a: ex.x, b: ey.x, c: ex.y, d: ey.y).inverse
+            let p = inverse * (SIMD2(sheet.x0, sheet.y0) - base)
+            let q = inverse * (SIMD2(sheet.x1, sheet.y1) - base)
+            rotatedSheet = (min(p.x, q.x), min(p.y, q.y), max(p.x, q.x), max(p.y, q.y))
+        }
+        let rotated = quarter == 90 || quarter == 270
+        return PageGeometry(width: rotated ? height : width, height: rotated ? width : height,
+                            origin: origin, dx: dx, dy: dy, sheet: rotatedSheet, angle: angle,
+                            angleSource: angleSource, feedScale: feedScale, snapped: snapped,
+                            sheetSize: sheetSize, notes: notes)
+    }
+
+    static func median(_ values: [Double]) -> Double {
+        let sorted = values.sorted()
+        let n = sorted.count
+        return n % 2 == 1 ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2
+    }
+}

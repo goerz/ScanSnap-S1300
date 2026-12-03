@@ -4,6 +4,7 @@
 import Foundation
 import IOKit
 import ScanSnapCore
+import ScanSnapImaging
 import ScanSnapFirmware
 import ScanSnapMac
 
@@ -91,6 +92,8 @@ final class Session: @unchecked Sendable {
         /// The proposed name for a page count and scan date, shown above the
         /// save prompt whenever it changes.
         var proposal: (@Sendable (_ pages: Int, _ scanDate: Date) -> String)?
+        /// Processes pages in the background as they arrive.
+        var processor: PageProcessor?
     }
 
     let settings: Settings
@@ -100,6 +103,8 @@ final class Session: @unchecked Sendable {
     let devices: DeviceEnvironment
     private let state = ScanState()
     private(set) var folder: SessionFolder?
+    /// The background processing, when `options.processor` is set.
+    private(set) var processing: ProcessingQueue?
     private var machine: SessionMachine
 
     private let inputs: AsyncStream<SessionInput>
@@ -154,6 +159,10 @@ final class Session: @unchecked Sendable {
         }
         do {
             folder = try SessionFolder.create(root: options.folderRoot, settingsTOML: settingsTOML)
+            if let processor = options.processor, let folder {
+                processing = ProcessingQueue(processor: processor, folder: folder.url, console: console,
+                                             waitForFiles: { _ = folder.waitUntilWritten() })
+            }
         } catch {
             throw ExitError(.error, "cannot create the session folder: \(error.localizedDescription)")
         }
@@ -255,6 +264,7 @@ final class Session: @unchecked Sendable {
         let state = self.state
         let feed = self.feed
         let folder = self.folder!
+        let processing = self.processing
         let resolution = settings.scan.resolution
         let sides: [Side] = switch settings.scan.sides {
         case .duplex: [.front, .back]
@@ -298,7 +308,11 @@ final class Session: @unchecked Sendable {
                         feed.yield(.event(.sheetStarted(number: number, pages: state.pageCount)))
                     },
                     sheetDone: { sheet in
-                        state.add(folder.add(sheet, batch: batch, resolution: resolution))
+                        let files = folder.add(sheet, batch: batch, resolution: resolution)
+                        state.add(files)
+                        processing?.submit(sheet: sheet.number, pages: zip(sheet.pages, files).map {
+                            (side: $0.0.side, file: $0.1, resolution: resolution)
+                        })
                     })
             } catch {
                 if error.isDisconnect { throw error }

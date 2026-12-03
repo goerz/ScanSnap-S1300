@@ -370,7 +370,10 @@ template = "{date}_Receipt_{sender}"
         #expect(error("[page]\nsize = \"8.5in x 20in\"") != nil)
         #expect(error("[page]\nsize = \"8.5in x 14in\"") == nil)
         #expect(error("[page]\nsize = \"tabloid\"") != nil)
-        #expect(error("[page]\nsnap = [\"100mm x 148mm\"]") != nil)
+        // Snap sizes may be custom, and either way round.
+        #expect(error("[page]\nsnap = [\"letter\", \"6in x 2.75in\", \"11in x 8.5in\"]") == nil)
+        #expect(error("[page]\nsnap = [\"11in x 17in\"]") != nil)
+        #expect(error("[page]\nsnap = [\"tabloid\"]") != nil)
     }
 
     @Test func templates() throws {

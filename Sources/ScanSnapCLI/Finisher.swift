@@ -3,6 +3,7 @@
 
 import Foundation
 import ScanSnapCore
+import ScanSnapImaging
 
 /// Names and saves the pages of a session, for a scan and for
 /// `--reprocess` alike.
@@ -14,6 +15,8 @@ struct Finisher: Sendable {
     let formatIsFixed: Bool
     let workingDirectory: URL
     let encoder: any ImageEncoder
+    /// The page processing; without it the raw pages are saved as scanned.
+    var processor: PageProcessor?
 
     func fields(pages: Int, scanDate: Date) -> NameFields {
         NameFields(scanDate: scanDate, pages: pages, profile: settings.profileName)

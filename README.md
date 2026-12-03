@@ -2,7 +2,7 @@
 
 A command-line replacement for ScanSnap Manager, for one scanner: the Fujitsu ScanSnap S1300 (USB `04c5:11ed`) on an Apple silicon Mac. It talks to the scanner directly over USB, cleans up the pages (crop, deskew, white paper, black-and-white where that suffices), adds a text layer with Apple's on-device OCR, and proposes a file name from the content with the on-device language model. Nothing leaves the machine, and it runs no external programs.
 
-**Status:** under construction. Profiles, settings, and `--show-config` work. Scanning sessions work (button, Enter, Ctrl+C, the chute, `--once`, `--reprocess`), and pages are saved as PDF, JPEG, TIFF, or PNG, named from the fallback template. Pages are saved as the scanner read them: cropping, deskewing, tone processing, OCR, and names from the content do not exist yet.
+**Status:** under construction. Profiles, settings, and `--show-config` work. Scanning sessions work (button, Enter, Ctrl+C, the chute, `--once`, `--reprocess`), and pages are saved as PDF, JPEG, TIFF, or PNG, named from the fallback template. Pages are cropped to the sheet, straightened, snapped to a standard size (fed either way round), and turned upright, in the background while the scanner feeds. Every sheet keeps its own size, so a letter and a check can share one PDF. When every back in a session is blank, the backs are left out; when any back has content, every page stays, so the fronts stay on odd pages (`--drop-blank` drops each blank page, `--keep-blank` none). A sheet longer than any `page.snap` size of its width gets a warning, since it may be two sheets fed together. Tone processing (white paper, black and white), OCR, and names from the content do not exist yet.
 
 ## Build and install
 
@@ -56,6 +56,19 @@ template = "{date}_{title}"
 ```
 
 `scansnap --show-config` is the complete reference: it prints every key with its value, where the value came from, and the values it allows, as a TOML file you can save and edit as a profile. `scansnap --list-profiles` lists the profiles. Any key can be set for one run with `-s SECTION.KEY=VALUE`, and the common ones have their own options (`--mono`, `-r 600`, `--simplex`, ...; see `scansnap --help`).
+
+## Geometry calibration
+
+A sheet-fed scanner moves the paper past its sensor in a direction that is not quite perpendicular to it, so the scan is slightly sheared as well as turned. The tool straightens each page by its side edges and corrects the shear with two constants for the scanner unit, one per sensor head. They differ between units, so they are not built in (the default is no correction). Put them in `~/.config/scansnap/calibration/geometry.toml`:
+
+```toml
+note = "measured on 2026-12-03 from text against side edges, 25 pages"
+shear_front_deg = 0.10   # text angle minus side-edge angle, front head
+shear_back_deg = -0.07   # the same for the back head
+# feed_scale = 1.004     # scanned over true length, for sheets that don't snap to a size
+```
+
+Each session folder gets a `processing.toml` with what was measured on every page (angle, feed scale, size, ink), which is where such values come from.
 
 ## Acknowledgments
 

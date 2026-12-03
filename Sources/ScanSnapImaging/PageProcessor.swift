@@ -1,0 +1,124 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ScanSnapCore
+
+/// Finds the upright orientation of a page from its text (processing.md §6).
+public protocol OrientationDetector: Sendable {
+    /// The clockwise quarter turn (0, 90, 180, or 270) that makes the text
+    /// upright, or nil without a clear majority.
+    func uprightRotation(_ page: RasterPage) -> Int?
+}
+
+/// One side, processed.
+public struct ProcessedSide: Sendable {
+    public let page: RasterPage
+    public let geometry: PageGeometry
+    /// Clockwise degrees applied.
+    public let rotation: Int
+    public let inkFraction: Double
+    /// The verdict: less ink than `page.blank_threshold`. Whether the page
+    /// is left out is decided for the whole session at the save.
+    public let blank: Bool
+    /// Why the sheet may be two sheets fed together, or nil.
+    public let multifeed: String?
+    public let notes: [String]
+    /// The page is the raw frame as it was (nothing to crop, turn, or
+    /// straighten).
+    public let unchanged: Bool
+}
+
+/// The geometry steps for one side: sheet detection, deskew, crop, size
+/// snapping, orientation, one resampling pass, and the blank test.
+public struct PageProcessor: Sendable {
+    public let page: Settings.Page
+    public let calibration: GeometryCalibration
+    public let orientation: (any OrientationDetector)?
+    /// `scan.multifeed_tolerance` when `scan.multifeed` is "length".
+    public let multifeedTolerance: Length?
+
+    /// The preview for the orientation is this tall.
+    static let previewHeight = 1400.0
+
+    public init(page: Settings.Page, calibration: GeometryCalibration, orientation: (any OrientationDetector)?,
+                multifeedTolerance: Length? = nil) {
+        self.page = page
+        self.calibration = calibration
+        self.orientation = orientation
+        self.multifeedTolerance = multifeedTolerance
+    }
+
+    /// Processes the side `raw` of a sheet; `front` is the front's size when
+    /// this is the back of a sheet whose front was processed.
+    public func process(_ raw: RasterPage, side: Side, front: SheetSize? = nil) -> ProcessedSide {
+        let outline = page.crop || page.deskew != .off ? SheetDetector.detect(raw, side: side) : nil
+        func plan(_ rotation: Int) -> PageGeometry {
+            GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: side,
+                                 settings: page, resolution: raw.resolution, calibration: calibration,
+                                 front: front, rotation: rotation)
+        }
+        var notes: [String] = []
+        let setting = side == .front ? page.rotate : page.rotateBack
+        var rotation = 0
+        var geometry = plan(0)
+        switch setting {
+        case let .degrees(degrees):
+            rotation = degrees
+        case .auto:
+            if let orientation {
+                let scale = Self.previewHeight / Double(max(geometry.width, geometry.height))
+                let preview = Resampler.resample(raw, geometry.scaled(by: min(1, scale)))
+                if let found = orientation.uprightRotation(preview) {
+                    rotation = found
+                } else {
+                    notes.append("orientation unclear, page left as scanned")
+                }
+            }
+        }
+        if rotation != 0 { geometry = plan(rotation) }
+        let unchanged = geometry.isIdentity(width: raw.width, height: raw.height)
+        let output = unchanged ? raw : Resampler.resample(raw, geometry)
+        let ink = BlankDetector.inkFraction(output)
+        let multifeed = multifeedTolerance.flatMap { tolerance in
+            geometry.measured.flatMap { Self.multifeed(width: $0.width, length: $0.length, snap: page.snap,
+                                                       snapTolerance: page.snapTolerance, tolerance: tolerance) }
+        }
+        return ProcessedSide(page: output, geometry: geometry, rotation: rotation, inkFraction: ink,
+                             blank: ink < page.blankThreshold, multifeed: multifeed, notes: notes + geometry.notes,
+                             unchanged: unchanged)
+    }
+
+    /// The multifeed rule of `scan.multifeed = "length"`: a sheet whose
+    /// width is that of a `page.snap` size (either way round), and which is
+    /// longer than every such size by more than `tolerance`, may be two
+    /// sheets overlapping. Sheets of other widths are never flagged, so that
+    /// a mixed stack does not warn on every odd size. Returns the reason,
+    /// or nil.
+    public static func multifeed(width: Double, length: Double, snap: [PaperSize], snapTolerance: Length,
+                                 tolerance: Length) -> String? {
+        let lengths = snap.flatMap { size in
+            [(size.width.millimeters, size.height.millimeters, size.description),
+             (size.height.millimeters, size.width.millimeters, size.description + " sideways")]
+        }.filter { abs($0.0 - width) <= snapTolerance.millimeters }
+        guard let longest = lengths.max(by: { $0.1 < $1.1 }), length > longest.1 + tolerance.millimeters else { return nil }
+        return String(format: "%.0f mm long, %.0f mm more than %@ at its width", length, length - longest.1, longest.2)
+    }
+}
+
+extension PageGeometry {
+    /// The same page at `factor` times the size.
+    func scaled(by factor: Double) -> PageGeometry {
+        PageGeometry(width: max(1, Int((Double(width) * factor).rounded())), height: max(1, Int((Double(height) * factor).rounded())),
+                     origin: origin, dx: dx / factor, dy: dy / factor,
+                     sheet: sheet.map { ($0.x0 * factor, $0.y0 * factor, $0.x1 * factor, $0.y1 * factor) },
+                     angle: angle, angleSource: angleSource, feedScale: feedScale, snapped: snapped,
+                     sheetSize: sheetSize, notes: notes)
+    }
+
+    /// Whether the output is the frame itself, pixel for pixel.
+    func isIdentity(width frameWidth: Int, height frameHeight: Int) -> Bool {
+        width == frameWidth && height == frameHeight && sheet == nil
+            && origin == SIMD2(0, 0) && dx == SIMD2(1, 0) && dy == SIMD2(0, 1)
+    }
+}
