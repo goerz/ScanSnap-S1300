@@ -92,6 +92,16 @@ public struct ResolvedSettings: Sendable {
         for (path, other) in follows where entries[path] == nil {
             entries[path] = Entry(value: entries[other]!.value, source: .follows(other))
         }
+        for key in Schema.keys where Schema.notImplemented.contains(key.path) {
+            guard case let .value(builtIn) = key.defaultValue, let entry = entries[key.path], entry.value != builtIn
+            else { continue }
+            let origin = switch entry.source {
+            case let .commandLine(option): option
+            default: profile.path ?? "profile \"\(profile.name)\""
+            }
+            throw SettingsError(origin: origin, key: key.path,
+                                message: "is not implemented yet; only \(builtIn.tomlLiteral) is accepted")
+        }
         let settings = Settings(values: entries.mapValues(\.value), profileName: profile.name)
         return ResolvedSettings(profile: profile, entries: entries, settings: settings)
     }
@@ -116,7 +126,8 @@ public struct ResolvedSettings: Sendable {
             let width = rendered.map(\.count).max() ?? 0
             for (k, text) in zip(keys, rendered) {
                 let pad = String(repeating: " ", count: width - text.count)
-                lines.append("\(text)\(pad)  # \(entries[k.path]!.source). Allowed: \(k.kind.allowed)")
+                let allowed = Schema.notImplemented.contains(k.path) ? "Not implemented yet" : "Allowed: \(k.kind.allowed)"
+                lines.append("\(text)\(pad)  # \(entries[k.path]!.source). \(allowed)")
             }
         }
         return lines.joined(separator: "\n") + "\n"

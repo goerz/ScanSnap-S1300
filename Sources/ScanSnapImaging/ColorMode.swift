@@ -41,6 +41,9 @@ public enum ColorMode {
     static let flatRange = 16.0
     /// The page is gray with this share of flat midtones (about 4 cm²).
     static let grayShare = 0.01
+    /// Automatic mode keeps a page in gray when black and white would lose
+    /// faint marks of its own over this share of it (`LostMarks`).
+    public static let lostLimit = 0.0001
 
     /// Decides the mode of `page` (after the background step, whose result
     /// is `background`).

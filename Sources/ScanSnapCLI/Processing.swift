@@ -5,9 +5,11 @@ import Foundation
 import ScanSnapCore
 import ScanSnapImaging
 
-/// Processes sheets in the background as they arrive, front before back
-/// (the back takes the front's size), and keeps the results in the session
-/// folder's `processed/` folder until the save.
+/// Processes sheets in the background as they arrive, and keeps the
+/// results in the session folder's `processed/` folder until the save. Both
+/// sides of a sheet are prepared first, front before back (the back takes
+/// the front's size), and then finished, each with the other's
+/// continuous-tone page for telling show-through from its own marks.
 final class ProcessingQueue: @unchecked Sendable {
     struct Entry: Sendable {
         let sheet: Int
@@ -51,12 +53,17 @@ final class ProcessingQueue: @unchecked Sendable {
         operations.addOperation { [self] in
             waitForFiles()
             var front: SheetSize?
-            var frontPage: RasterPage?
+            var prepared: [(side: Side, file: URL, resolution: Int, prepared: PreparedSide?)] = []
             for page in pages.sorted(by: { ($0.side == .front ? 0 : 1) < ($1.side == .front ? 0 : 1) }) {
-                let entry = process(sheet: sheet, side: page.side, file: page.file, resolution: page.resolution,
-                                    front: front, frontPage: frontPage)
-                if page.side == .front { (front, frontPage) = (entry.size, entry.page) }
-                lock.withLock { entries.append(entry.entry) }
+                let side = prepare(sheet: sheet, side: page.side, file: page.file, resolution: page.resolution, front: front)
+                if page.side == .front { front = side?.geometry.sheetSize }
+                prepared.append((page.side, page.file, page.resolution, side))
+            }
+            for (index, page) in prepared.enumerated() {
+                let other = prepared.indices.first { $0 != index }.flatMap { prepared[$0].prepared?.tones }
+                let entry = finish(sheet: sheet, side: page.side, file: page.file, resolution: page.resolution,
+                                   prepared: page.prepared, other: other)
+                lock.withLock { entries.append(entry) }
             }
         }
     }
@@ -96,18 +103,25 @@ final class ProcessingQueue: @unchecked Sendable {
         return all.indices.filter { !decision.drop.contains($0) }.map { all[$0] }
     }
 
-    private func process(sheet: Int, side: Side, file: URL, resolution: Int,
-                         front: SheetSize?, frontPage: RasterPage?) -> (entry: Entry, size: SheetSize?, page: RasterPage?) {
-        let name = "sheet \(sheet) \(side.rawValue)"
-        let raw: RasterPage
+    /// Reads and prepares one side; nil when the raw page cannot be read.
+    private func prepare(sheet: Int, side: Side, file: URL, resolution: Int, front: SheetSize?) -> PreparedSide? {
         do {
-            raw = try RasterPage.readPPM(file, resolution: resolution)
+            let raw = try RasterPage.readPPM(file, resolution: resolution)
+            return processor.prepare(raw, side: side, front: front)
         } catch {
-            console.warning("\(name): \(error.message); saved as scanned")
-            return (Entry(sheet: sheet, side: side, file: file, resolution: resolution, blank: false,
-                          record: ["sheet": .integer(Int64(sheet)), "side": .string(side.rawValue), "error": .string(error.message)]), nil, nil)
+            console.warning("sheet \(sheet) \(side.rawValue): \(error.message); saved as scanned")
+            return nil
         }
-        let result = processor.process(raw, side: side, front: front, frontPage: frontPage)
+    }
+
+    private func finish(sheet: Int, side: Side, file: URL, resolution: Int, prepared: PreparedSide?,
+                        other: RasterPage?) -> Entry {
+        let name = "sheet \(sheet) \(side.rawValue)"
+        guard let prepared else {
+            return Entry(sheet: sheet, side: side, file: file, resolution: resolution, blank: false,
+                         record: ["sheet": .integer(Int64(sheet)), "side": .string(side.rawValue), "error": .string("unreadable")])
+        }
+        let result = processor.finish(prepared, other: other)
         for note in result.notes { console.status("\(name): \(note)") }
         for detail in result.details { console.detail("\(name): \(detail)") }
         let g = result.geometry
@@ -170,6 +184,10 @@ final class ProcessingQueue: @unchecked Sendable {
             record["color_share"] = .float((mode.color * 1_000_000).rounded() / 1_000_000)
             record["gray_share"] = .float((mode.gray * 100_000).rounded() / 100_000)
         }
+        if let lost = result.lost {
+            record["faint_lost"] = .float((lost.fraction * 1_000_000).rounded() / 1_000_000)
+            record["faint_lost_marks"] = .integer(Int64(lost.marks))
+        }
         if let streaks = result.streaks, !streaks.columns.isEmpty || streaks.unconfirmed > 0 || streaks.wide > 0 {
             record["streak_columns"] = .array(streaks.columns.map { .integer(Int64($0)) })
             if streaks.unconfirmed > 0 { record["streak_backing_only"] = .integer(Int64(streaks.unconfirmed)) }
@@ -187,9 +205,8 @@ final class ProcessingQueue: @unchecked Sendable {
             }
             record["paper_coverage"] = .float((background.coverage * 100).rounded() / 100)
         }
-        let entry = Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank,
-                          faint: result.ink.faint > InkMeasure.faintFloor ? result.ink.faint : nil, record: record)
-        return (entry, g.sheetSize, result.tones)
+        return Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank,
+                     faint: result.ink.faint > InkMeasure.faintFloor ? result.ink.faint : nil, record: record)
     }
 
     /// What was measured and done, per side; rewritten on every run, while
@@ -203,7 +220,7 @@ final class ProcessingQueue: @unchecked Sendable {
         lines.append("cross_scale = \(TOMLValue.float(processor.calibration.crossScale).tomlLiteral)")
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
                      "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "band_guarded",
-                     "mode", "mode_reason", "color_share", "gray_share", "specks", "border_marks", "streak_columns", "streak_backing_only", "streaks_wide", "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
+                     "mode", "mode_reason", "color_share", "gray_share", "faint_lost", "faint_lost_marks", "specks", "border_marks", "streak_columns", "streak_backing_only", "streaks_wide", "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
                      "rotation", "ink", "ink_marks", "show_through_marks", "holes", "faint", "blank", "left_out"]
         for entry in entries {
             lines += ["", "[[side]]"]

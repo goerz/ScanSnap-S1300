@@ -357,6 +357,92 @@ private func colorPage(fringes: Bool = false, _ draw: (inout [UInt8], Int) -> Vo
     }
 }
 
+/// Print, and a pencil stroke at 0.75 of the paper, 3 px wide and 60 mm
+/// long.
+private func pencilNote() -> RasterPage {
+    var pixels = side(lines: 0...9).pixels
+    for y in 1150..<1153 {
+        for x in 200..<909 { pixels[y * 1200 + x] = 191 }
+    }
+    return RasterPage(kind: .gray, width: 1200, height: 1500, resolution: 300, pixels: pixels)
+}
+
+@Suite struct FaintMarks {
+    /// Automatic mode on a gray side; no geometry steps.
+    private func processor() throws -> PageProcessor {
+        let settings = try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: []).settings
+        var page = settings.page
+        page.crop = false
+        page.deskew = .off
+        page.rotate = .degrees(0)
+        page.rotateBack = .degrees(0)
+        return PageProcessor(page: page, calibration: .none, orientation: nil, image: settings.image)
+    }
+
+    @Test func aPencilNoteKeepsThePageGray() throws {
+        // The threshold leaves the stroke white.
+        let printed = pencilNote()
+        let result = try processor().process(printed, side: .front)
+        #expect(result.mode?.mode == .gray)
+        #expect(result.mode?.reason.hasPrefix("faint marks") == true)
+        #expect(try #require(result.lost).marks >= 1)
+        #expect(result.page.kind == .gray)
+    }
+
+    @Test func showThroughAndPlainPrintStayMono() throws {
+        let front = side(lines: 0...9)
+        let plain = try processor().process(front, side: .front)
+        #expect(plain.mode?.mode == .mono)
+        #expect(plain.lost?.marks == 0)
+        // The front's print, mirrored, at 0.8 of the paper.
+        let back = side(lines: 0...9, level: 204, mirrored: true)
+        let result = try processor().process(back, side: .back, frontPage: front)
+        #expect(result.mode?.mode == .mono, "\(result.mode?.reason ?? "")")
+        #expect(result.lost?.marks == 0)
+    }
+
+    @Test func anExplicitMonoBinarizesRegardless() throws {
+        let printed = pencilNote()
+        var p = try processor()
+        var image = try #require(p.image)
+        image.mode = .mono
+        p = PageProcessor(page: p.page, calibration: .none, orientation: nil, image: image)
+        let result = p.process(printed, side: .front)
+        #expect(result.page.kind == .mono)
+        #expect(result.lost == nil)
+    }
+}
+
+@Suite struct BrightnessAndGamma {
+    @Test func positiveBrightnessIsDarker() {
+        // A ramp of strokes from 120 to 230 on paper at 250.
+        let width = 600, height = 200
+        var pixels = [UInt8](repeating: 250, count: width * height)
+        for i in 0..<12 {
+            for y in 50..<150 {
+                for x in (40 + 45 * i)..<(43 + 45 * i) { pixels[y * width + x] = UInt8(120 + 10 * i) }
+            }
+        }
+        let page = RasterPage(kind: .gray, width: width, height: height, resolution: 300, pixels: pixels)
+        func black(_ b: Int, _ method: Settings.Binarize = .adaptive) -> Int {
+            let mono = page.binarized(method, threshold: 165, brightness: b)
+            return mono.pixels.reduce(0) { $0 + (8 - $1.nonzeroBitCount) }
+        }
+        let counts = [-5, 0, 5].map { black($0) }
+        #expect(counts[0] < counts[1] && counts[1] < counts[2], "\(counts)")
+        let fixed = [-5, 0, 5].map { black($0, .fixed) }
+        #expect(fixed[0] < fixed[1] && fixed[1] < fixed[2], "\(fixed)")
+    }
+
+    @Test func gammaIsALookupTable() {
+        let page = RasterPage(kind: .gray, width: 4, height: 1, resolution: 300, pixels: [0, 64, 128, 255])
+        #expect(page.applyingGamma(2).pixels == [0, 128, 181, 255])
+        #expect(page.applyingGamma(1).pixels == page.pixels)
+        let mono = RasterPage(kind: .mono, width: 8, height: 1, resolution: 300, pixels: [0x0f])
+        #expect(mono.applyingGamma(2).pixels == [0x0f])
+    }
+}
+
 @Suite struct DespeckleAndEdges {
     /// A white 300 dpi black-and-white page, 1200 x 1500, with black
     /// rectangles (x, y, width, height).
@@ -411,14 +497,14 @@ private func colorPage(fringes: Bool = false, _ draw: (inout [UInt8], Int) -> Vo
     /// A front frame: backing above row 150 and beside the sheet, paper
     /// with lines of text, and columns darkened by `streaks` (columns, the
     /// rows they cover).
-    private func frame(streaks: [(ClosedRange<Int>, Range<Int>)]) -> RasterPage {
+    private func frame(streaks: [(ClosedRange<Int>, Range<Int>)], delta: Double = -25) -> RasterPage {
         let width = 1000, height = 1300
         var pixels = [UInt8](repeating: 0, count: width * height * 3)
         for y in 0..<height {
             for x in 0..<width {
                 var v = (y < 150 || x < 40 || x >= 960) ? 182.0 : 232.0
                 if y >= 150 && x >= 40 && x < 960 && (y - 150) % 50 < 12 && (x / 13) % 3 != 2 && y > 300 { v = 30 }
-                for (columns, rows) in streaks where columns.contains(x) && rows.contains(y) { v -= 25 }
+                for (columns, rows) in streaks where columns.contains(x) && rows.contains(y) { v += delta }
                 for k in 0..<3 { pixels[(y * width + x) * 3 + k] = UInt8(v) }
             }
         }
@@ -430,6 +516,7 @@ private func colorPage(fringes: Bool = false, _ draw: (inout [UInt8], Int) -> Vo
         let outline = try #require(SheetDetector.detect(raw, side: .front))
         let (out, result) = Streaks.repair(raw, outline: outline, side: .front)
         #expect(result.columns == [400, 401])
+        #expect(result.light.isEmpty)
         #expect(result.unconfirmed == 1)
         #expect(result.wide == 1)
         // Paper and text in the repaired columns match their neighbors.
@@ -439,6 +526,14 @@ private func colorPage(fringes: Bool = false, _ draw: (inout [UInt8], Int) -> Vo
         // Everything else is untouched.
         #expect(out.pixels[(250 * 1000 + 600) * 3] == raw.pixels[(250 * 1000 + 600) * 3])
         #expect(out.pixels[(250 * 1000 + 802) * 3] == raw.pixels[(250 * 1000 + 802) * 3])
+    }
+
+    @Test func aLightStreakIsNamed() throws {
+        let raw = frame(streaks: [(500...500, 0..<1300)], delta: 20)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let result = Streaks.repair(raw, outline: outline, side: .front).result
+        #expect(result.columns == [500])
+        #expect(result.light == [500])
     }
 
     @Test func aCleanFrameIsLeftAlone() throws {

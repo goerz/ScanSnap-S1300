@@ -41,6 +41,19 @@ public struct InkMeasure: Sendable, Equatable {
     public static let faintFloor = 0.0005
 }
 
+/// What black and white loses of a page: faint marks of its own that the
+/// threshold left white.
+public struct LostMarks: Sendable {
+    /// Their area over the area inside the margin.
+    public let fraction: Double
+    public let marks: Int
+    /// Faint marks left out as show-through from the other side.
+    public let showThrough: Int
+    /// Faint marks left out because the other side has them too, mirrored:
+    /// a fold's crease, a stain through the paper.
+    public var throughSheet = 0
+}
+
 public enum BlankDetector {
     /// The margin left out on each side, in inches.
     static let inset = 0.3
@@ -69,6 +82,168 @@ public enum BlankDetector {
     static let rimAt300 = 8
     /// A hole has ink on at least this share of the pixels around it.
     static let rimShare = 0.1
+
+    /// A lost mark is darker than this share of the local paper ...
+    static let lostLevel = 0.88
+    /// ... at least this many pixels at 300 dpi ...
+    static let lostAt300 = 40.0
+    /// ... and this far, at 300 dpi, from black in the binarized page, so
+    /// that the grey rims of print are not counted.
+    static let lostClearanceAt300 = 2
+    /// Lost marks are strokes: paper lies within this distance, at 300 dpi.
+    static let strokeAt300 = 7
+
+    /// The largest luminance within `radius` (a square), per pixel of the
+    /// inset frame: separably, each pass by van Herk and Gil-Werman's
+    /// method, three comparisons per pixel whatever the radius.
+    static func localMaximum(_ image: Luminance, x0: Int, y0: Int, w: Int, h: Int, radius: Int) -> [Double] {
+        var rows = [Double](repeating: 0, count: w * h)
+        var line = [Double](repeating: 0, count: w)
+        for y in 0..<h {
+            for x in 0..<w { line[x] = image[x0 + x, y0 + y] }
+            let m = slidingMaximum(line, radius: radius)
+            for x in 0..<w { rows[y * w + x] = m[x] }
+        }
+        var out = [Double](repeating: 0, count: w * h)
+        var column = [Double](repeating: 0, count: h)
+        for x in 0..<w {
+            for y in 0..<h { column[y] = rows[y * w + x] }
+            let m = slidingMaximum(column, radius: radius)
+            for y in 0..<h { out[y * w + x] = m[y] }
+        }
+        return out
+    }
+
+    /// The maximum over `i - radius ... i + radius`, clipped to the array.
+    static func slidingMaximum(_ values: [Double], radius: Int) -> [Double] {
+        let n = values.count, k = 2 * radius + 1
+        guard n > 0 else { return [] }
+        // Prefix maxima within blocks of k from the left, suffix maxima
+        // from the right; a window spans at most two blocks.
+        var left = values, right = values
+        for i in 1..<n where i % k != 0 { left[i] = max(left[i - 1], values[i]) }
+        if n > 1 {
+            for i in stride(from: n - 2, through: 0, by: -1) where (i + 1) % k != 0 { right[i] = max(right[i + 1], values[i]) }
+        }
+        return (0..<n).map { i in
+            let a = max(0, i - radius), b = min(n - 1, i + radius)
+            return max(right[a], left[b])
+        }
+    }
+
+    /// How far the other side may be off, for lost marks, at 300 dpi.
+    static let lostRegistrationAt300 = 4
+
+    /// The faint marks of `tones` that the black-and-white `mono` leaves
+    /// out: connected, stroke-like (filling at most half their bounding
+    /// box, or four times as long as wide), not holes, and not the print
+    /// of `other`, the other side, showing through.
+    public static func lostMarks(tones: RasterPage, mono: RasterPage, other: RasterPage?, backing: Double?) -> LostMarks {
+        let none = LostMarks(fraction: 0, marks: 0, showThrough: 0)
+        guard mono.kind == .mono, mono.width == tones.width, mono.height == tones.height else { return none }
+        let image = Luminance(tones)
+        let margin = Int(inset * Double(tones.resolution))
+        let x0 = margin, y0 = margin, w = image.width - 2 * margin, h = image.height - 2 * margin
+        guard w > block, h > block else { return none }
+        let scale = Double(tones.resolution) / 300
+        let (paper, pagePaper) = paperLevels(image, x0: x0, y0: y0, w: w, h: h)
+        let blocksX = (w + block - 1) / block
+        let rowBytes = RasterPage.bytesPerRow(.mono, mono.width)
+        var black = [Bool](repeating: false, count: w * h)
+        var ink = [Bool](repeating: false, count: w * h)
+        var faint = [Bool](repeating: false, count: w * h)
+        // Faint against the brightest value within `strokeAt300`: a stroke
+        // has paper that near, a broad soft band (a fold's crease, 2 to 3
+        // mm wide) is measured against itself and drops out.
+        let local = localMaximum(image, x0: x0, y0: y0, w: w, h: h,
+                                 radius: max(1, Int((Double(strokeAt300) * scale).rounded())))
+        for y in 0..<h {
+            let row = (y / block) * blocksX
+            for x in 0..<w {
+                let sx = x0 + x, sy = y0 + y
+                black[y * w + x] = mono.pixels[sy * rowBytes + sx / 8] & (0x80 >> UInt8(sx % 8)) == 0
+                let v = image[sx, sy], p = paper[row + x / block]
+                ink[y * w + x] = v < inkLevel * p
+                faint[y * w + x] = v < lostLevel * min(p, local[y * w + x])
+            }
+        }
+        let near = dilate(black, w: w, h: h, radius: max(1, Int((Double(lostClearanceAt300) * scale).rounded())))
+        for i in 0..<(w * h) where near[i] { faint[i] = false }
+        if let backing {
+            let holes = holeMask(image, ink: ink, x0: x0, y0: y0, w: w, h: h, level: backing * pagePaper,
+                                 band: holeTolerance * pagePaper, scale: scale)
+            if holes.count > 0 { for i in 0..<(w * h) where holes.mask[i] { faint[i] = false } }
+        }
+        // The other side, mirrored the way that fits, pixel by pixel: where
+        // it has ink, and where it is faint, each widened by the
+        // registration tolerance.
+        let radius = max(1, Int((Double(registrationAt300) * scale).rounded()))
+        let slack = max(1, Int((Double(lostRegistrationAt300) * scale).rounded()))
+        var front: MirroredSide?
+        var otherInk: [Bool] = [], otherFaint: [Bool] = []
+        if let other, other.width == tones.width, other.height == tones.height {
+            let side = mirroredPrint(other, onto: faint, x0: x0, y0: y0, w: w, h: h, radius: radius)
+            front = side
+            otherInk = [Bool](repeating: false, count: w * h)
+            otherFaint = [Bool](repeating: false, count: w * h)
+            for i in 0..<(w * h) {
+                let rel = Double(side.relative[i])
+                otherInk[i] = rel < inkLevel
+                otherFaint[i] = rel < lostLevel
+            }
+            otherInk = dilate(otherInk, w: w, h: h, radius: slack)
+            otherFaint = dilate(otherFaint, w: w, h: h, radius: slack)
+        }
+        var throughSheet = 0
+        let minimum = Int((lostAt300 * scale * scale).rounded())
+        var seen = [Bool](repeating: false, count: w * h)
+        var stack: [Int] = [], component: [Int] = []
+        var area = 0, marks = 0, showThrough = 0
+        for start in 0..<(w * h) where faint[start] && !seen[start] {
+            component.removeAll(keepingCapacity: true)
+            stack.append(start)
+            seen[start] = true
+            var minX = w, maxX = 0, minY = h, maxY = 0
+            while let i = stack.popLast() {
+                component.append(i)
+                let x = i % w, y = i / w
+                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+                for dy in -1...1 {
+                    for dx in -1...1 where dx != 0 || dy != 0 {
+                        let nx = x + dx, ny = y + dy
+                        guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
+                        let j = ny * w + nx
+                        if faint[j] && !seen[j] {
+                            seen[j] = true
+                            stack.append(j)
+                        }
+                    }
+                }
+            }
+            guard component.count >= minimum else { continue }
+            let bw = maxX - minX + 1, bh = maxY - minY + 1
+            guard Double(component.count) <= 0.5 * Double(bw * bh) || max(bw, bh) >= 4 * min(bw, bh) else { continue }
+            if let front {
+                let n = Double(component.count)
+                let onInk = Double(component.reduce(0) { $0 + (otherInk[$1] ? 1 : 0) })
+                if onInk >= showThroughShare * n {
+                    let mine = darkness(component.map { image[x0 + $0 % w, y0 + $0 / w] / paper[($0 / w / block) * blocksX + ($0 % w) / block] })
+                    if mine <= showThroughRatio * front.darkness(component, w: w, radius: radius) {
+                        showThrough += 1
+                        continue
+                    }
+                }
+                if Double(component.reduce(0) { $0 + (otherFaint[$1] ? 1 : 0) }) >= showThroughShare * n {
+                    throughSheet += 1
+                    continue
+                }
+            }
+            marks += 1
+            area += component.count
+        }
+        return LostMarks(fraction: Double(area) / Double(w * h), marks: marks, showThrough: showThrough,
+                         throughSheet: throughSheet)
+    }
 
     /// The fraction of counted ink, for a page on its own.
     public static func inkFraction(_ page: RasterPage) -> Double { measure(page).fraction }
@@ -289,75 +464,68 @@ public enum BlankDetector {
         return 1 - sorted[Int(0.05 * Double(sorted.count - 1))]
     }
 
-    /// The other side, mirrored onto this page.
+    /// The other side, mirrored onto this page, in its inset frame.
     struct MirroredSide {
         /// Its print (darker than 85 percent of its paper), widened by the
-        /// registration tolerance, in the inset frame of this page.
+        /// registration tolerance.
         let mask: [Bool]
-        let image: Luminance
-        let paper: [Double]
-        let blocksX: Int
-        let x0: Int, y0: Int
-        let mirror: @Sendable (Int, Int) -> (Int, Int)
+        /// Its luminance over its paper level, per pixel.
+        let relative: [Float]
+        let w: Int, h: Int
 
         /// How dark its print is behind a mark of this page (pixel indices
-        /// in the inset frame of width `w`), within `radius`.
+        /// in the inset frame), within `radius`.
         func darkness(_ component: [Int], w: Int, radius: Int) -> Double {
             var minX = Int.max, maxX = Int.min, minY = Int.max, maxY = Int.min
             for i in component {
                 minX = min(minX, i % w); maxX = max(maxX, i % w)
                 minY = min(minY, i / w); maxY = max(maxY, i / w)
             }
-            var relative: [Double] = []
-            for y in (minY - radius)...(maxY + radius) {
-                for x in (minX - radius)...(maxX + radius) {
-                    let (sx, sy) = mirror(x0 + x, y0 + y)
-                    guard sx >= 0, sx < image.width, sy >= 0, sy < image.height else { continue }
-                    relative.append(image[sx, sy] / paper[(sy / BlankDetector.block) * blocksX + sx / BlankDetector.block])
-                }
+            var values: [Double] = []
+            for y in max(0, minY - radius)...min(h - 1, maxY + radius) {
+                for x in max(0, minX - radius)...min(w - 1, maxX + radius) { values.append(Double(relative[y * w + x])) }
             }
-            return relative.isEmpty ? 0 : BlankDetector.darkness(relative)
+            return values.isEmpty ? 0 : BlankDetector.darkness(values)
         }
     }
 
-    /// The other side's print, mirrored left to right or top to bottom,
-    /// whichever overlaps this page's faint pixels more.
+    /// The other side, mirrored left to right (a sheet turned over about
+    /// its long side) or top to bottom (about its short side), whichever
+    /// puts more of its print on this page's faint pixels.
     static func mirroredPrint(_ other: RasterPage, onto faint: [Bool], x0: Int, y0: Int, w: Int, h: Int,
                               radius: Int) -> MirroredSide {
         let image = Luminance(other)
-        let paper = paperLevels(image, x0: 0, y0: 0, w: other.width, h: other.height).levels
-        let blocksX = (other.width + block - 1) / block
-        func dark(_ x: Int, _ y: Int) -> Bool {
-            image[x, y] < faintLevel * paper[(y / block) * blocksX + x / block]
+        let W = other.width, H = other.height
+        let paper = paperLevels(image, x0: 0, y0: 0, w: W, h: H).levels
+        let blocksX = (W + block - 1) / block
+        var relative = [Float](repeating: 1, count: W * H)
+        for y in 0..<H {
+            let row = (y / block) * blocksX
+            for x in 0..<W { relative[y * W + x] = Float(image[x, y] / paper[row + x / block]) }
         }
-        // Mirror left to right (a sheet turned over about its long side) or
-        // top to bottom (about its short side).
-        let width = other.width, height = other.height
-        let mirrors: [@Sendable (Int, Int) -> (Int, Int)] = [
-            { x, y in (width - 1 - x, y) },
-            { x, y in (x, height - 1 - y) },
-        ]
-        var best: [Bool] = []
-        var bestMirror = mirrors[0]
-        var bestOverlap = -1
-        for mirror in mirrors {
-            var mask = [Bool](repeating: false, count: w * h)
+        let limit = Float(faintLevel)
+        func source(_ leftRight: Bool, _ x: Int, _ y: Int) -> Int {
+            leftRight ? (y0 + y) * W + (W - 1 - (x0 + x)) : (H - 1 - (y0 + y)) * W + (x0 + x)
+        }
+        var overlaps = [0, 0]
+        for (k, leftRight) in [true, false].enumerated() {
             var overlap = 0
             for y in 0..<h {
-                for x in 0..<w {
-                    let (sx, sy) = mirror(x0 + x, y0 + y)
-                    if dark(sx, sy) {
-                        mask[y * w + x] = true
-                        if faint[y * w + x] { overlap += 1 }
-                    }
-                }
+                for x in 0..<w where faint[y * w + x] && relative[source(leftRight, x, y)] < limit { overlap += 1 }
             }
-            if overlap > bestOverlap {
-                (best, bestMirror, bestOverlap) = (mask, mirror, overlap)
+            overlaps[k] = overlap
+        }
+        let leftRight = overlaps[0] >= overlaps[1]
+        var mirrored = [Float](repeating: 1, count: w * h)
+        var mask = [Bool](repeating: false, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let v = relative[source(leftRight, x, y)]
+                mirrored[y * w + x] = v
+                mask[y * w + x] = v < limit
             }
         }
-        return MirroredSide(mask: dilate(best, w: w, h: h, radius: radius), image: image, paper: paper,
-                            blocksX: blocksX, x0: x0, y0: y0, mirror: bestMirror)
+        return MirroredSide(mask: dilate(mask, w: w, h: h, radius: radius), relative: mirrored, w: w, h: h)
     }
 
     /// Binary dilation with a square, separably.

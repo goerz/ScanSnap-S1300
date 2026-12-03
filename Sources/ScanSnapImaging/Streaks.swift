@@ -23,6 +23,9 @@ public enum Streaks {
         public let unconfirmed: Int
         /// Defects wider than `maxWidth`, left alone.
         public let wide: Int
+        /// The repaired columns that read light, as dust on the white strip
+        /// during the calibration leaves them.
+        public var light: [Int] = []
     }
 
     static let madFactor = 6.0
@@ -121,6 +124,7 @@ public enum Streaks {
         }
         var out = pixels
         var repaired: [Int] = []
+        var light: [Int] = []
         var wide = 0
         for run in runs {
             guard run.count <= maxWidth else { wide += 1; continue }
@@ -136,9 +140,10 @@ public enum Streaks {
                 }
             }
             repaired += Array(run)
+            if run.map({ deviation[$0] }).reduce(0, +) > 0 { light += Array(run) }
         }
         let page = RasterPage(kind: frame.kind, width: w, height: h, resolution: frame.resolution, pixels: out)
-        return (repaired.isEmpty ? frame : page, Result(columns: repaired, unconfirmed: unconfirmed, wide: wide))
+        return (repaired.isEmpty ? frame : page, Result(columns: repaired, unconfirmed: unconfirmed, wide: wide, light: light))
     }
 
     static func median(_ values: [Double]) -> Double {

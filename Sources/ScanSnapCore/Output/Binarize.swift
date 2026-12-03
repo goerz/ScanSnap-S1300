@@ -21,13 +21,33 @@ extension RasterPage {
     public static let sauvolaK = 0.34
     public static let sauvolaR = 128.0
 
+    /// k per step of `image.brightness`: from 0.49 at -5 to 0.19 at +5,
+    /// so that positive is darker, as on ScanSnap Manager's slider.
+    public static let brightnessStepK = 0.03
+    /// The fixed threshold moves by this much per step.
+    public static let brightnessStepThreshold = 10
+
     /// The page in black and white, by `method`; `threshold` is for
-    /// `.fixed`. A mono page is returned as it is.
-    public func binarized(_ method: Settings.Binarize, threshold: Int) -> RasterPage {
+    /// `.fixed`, and `brightness` (-5 to 5) darkens or lightens either. A
+    /// mono page is returned as it is.
+    public func binarized(_ method: Settings.Binarize, threshold: Int, brightness: Int = 0) -> RasterPage {
         switch kind {
         case .mono: self
-        case .rgb, .gray: method == .fixed ? toMono(threshold: threshold) : sauvola()
+        case .rgb, .gray:
+            method == .fixed
+                ? toMono(threshold: min(255, max(0, threshold + Self.brightnessStepThreshold * brightness)))
+                : sauvola(k: Self.sauvolaK - Self.brightnessStepK * Double(brightness))
         }
+    }
+
+    /// The page through a gamma curve, out = 255 (in / 255)^(1 / gamma):
+    /// above 1 lightens the midtones. Black and white pass unchanged, and
+    /// so does a mono page.
+    public func applyingGamma(_ gamma: Double) -> RasterPage {
+        guard kind != .mono, gamma > 0, abs(gamma - 1) > 1e-9 else { return self }
+        let table = (0..<256).map { UInt8((255 * pow(Double($0) / 255, 1 / gamma)).rounded()) }
+        return RasterPage(kind: kind, width: width, height: height, resolution: resolution,
+                          pixels: pixels.map { table[Int($0)] })
     }
 
     /// Sauvola's threshold on the luminance.

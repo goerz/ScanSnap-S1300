@@ -110,7 +110,13 @@ template = "{date}_Receipt_{sender}"
     }
 
     @Test func photosProfile() throws {
-        let profile = try fixture.store.load(selector: "photos")
+        // The example sets image.dust, which is not built yet, so it is
+        // refused until then; the rest of it resolves.
+        var profile = try fixture.store.load(selector: "photos")
+        #expect(profile.values["image.dust"] == .bool(true))
+        let refusal = try #require(throws: SettingsError.self) { try ResolvedSettings.resolve(profile: profile, overrides: []) }
+        #expect(refusal.key == "image.dust")
+        profile = Profile(name: profile.name, path: profile.path, values: profile.values.filter { $0.key != "image.dust" })
         let r = try ResolvedSettings.resolve(profile: profile, overrides: [])
         let s = r.settings
         #expect(s.scan.sides == .front)
@@ -121,7 +127,6 @@ template = "{date}_Receipt_{sender}"
         #expect(r.entries["page.rotate_back"]!.source == .follows("page.rotate"))
         #expect(s.image.mode == .color)
         #expect(s.image.background == .keep)
-        #expect(s.image.dust)
         #expect(!s.ocr.enabled)
         #expect(s.output.format == .jpeg)
         #expect(s.output.jpegQuality == 95)
@@ -245,6 +250,28 @@ template = "{date}_Receipt_{sender}"
         let reparsed = try TOMLReader.parse(text)
         let values = try Schema.validate(table: reparsed, origin: "show-config")
         #expect(values.count == Schema.keys.count)
+    }
+
+    @Test func unbuiltKeysAcceptOnlyTheirDefault() throws {
+        let fromLine = try #require(throws: SettingsError.self) {
+            try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: [
+                Override(path: "image.dust", value: .bool(true), option: "--set"),
+            ])
+        }
+        #expect(fromLine.origin == "--set" && fromLine.key == "image.dust")
+        #expect(fromLine.problem.message.contains("not implemented yet"))
+        let fromProfile = try #require(throws: SettingsError.self) {
+            try ResolvedSettings.resolve(profile: Profile(name: "p", path: "/x/p.toml", values: ["image.depth": .integer(1)]),
+                                         overrides: [])
+        }
+        #expect(fromProfile.origin == "/x/p.toml" && fromProfile.key == "image.depth")
+        // The default, stated, is fine, and --show-config marks the keys.
+        let r = try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["image.dust": .bool(false)]),
+                                             overrides: [])
+        let text = r.renderTOML()
+        for key in ["depth = 8", "text_contrast = false", "bleed_through = false", "dust = false"] {
+            #expect(text.split(separator: "\n").first { $0.hasPrefix(key) }?.hasSuffix("Not implemented yet") == true)
+        }
     }
 }
 
