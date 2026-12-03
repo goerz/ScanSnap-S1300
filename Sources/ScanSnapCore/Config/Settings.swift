@@ -60,7 +60,8 @@ public struct Settings: Equatable, Sendable {
     }
     public enum ColorCompression: String, Sendable { case jpeg, flate }
     public enum MonoCompression: String, Sendable { case g4, flate }
-    public enum TIFFCompression: String, Sendable { case lzw, zip, g4, jpeg, none }
+    /// For gray and color pages; mono pages are always Group 4.
+    public enum TIFFCompression: String, Sendable { case lzw, zip, jpeg, none }
 
     public struct Scan: Equatable, Sendable {
         public var sides: Sides

@@ -43,13 +43,41 @@ struct Finisher: Sendable {
         return plan.files.count == 1 ? first : "\(first) and \(plan.files.count - 1) more"
     }
 
-    /// Saves the pages; returns the files written.
+    /// Saves the pages; returns the files written. When another file takes
+    /// the planned name first, the next free counter is used.
     func save(_ pages: [(url: URL, resolution: Int)], scanDate: Date, typed: String?) throws(Saver.SaveError) -> [URL] {
         let fields = fields(pages: pages.count, scanDate: scanDate)
-        let plan = target(typed: typed, fields: fields).plan(pageCount: pages.count, settings: settings, fields: fields)
+        let target = target(typed: typed, fields: fields)
         let metadata: PDFMetadata? = settings.output.pdf.metadata
             ? PDFMetadata(title: fields.title, keywords: [fields.sender, fields.kind].compactMap { $0 }, created: scanDate)
             : nil
-        return try Saver(settings: settings, encoder: encoder).save(pages, plan: plan, metadata: metadata)
+        let saver = Saver(settings: settings, encoder: encoder)
+        var attempts = 0
+        while true {
+            let plan = target.plan(pageCount: pages.count, settings: settings, fields: fields)
+            do {
+                return try saver.save(pages, plan: plan, metadata: metadata)
+            } catch where error.kind == .exists && attempts < 5 {
+                attempts += 1
+            }
+        }
+    }
+
+    /// The directories a save may go to without a typed name: problems
+    /// there are found before the scanner is touched.
+    func checkDestination() throws(ExitError) {
+        var directories = [SaveTarget.outputDirectory(settings, workingDirectory: workingDirectory)]
+        if output != nil {
+            directories.append(target(typed: nil, fields: fields(pages: 1, scanDate: Date())).directory)
+        }
+        for directory in directories {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                throw ExitError(.usage, "the output directory \(directory.path) does not exist")
+            }
+            guard FileManager.default.isWritableFile(atPath: directory.path) else {
+                throw ExitError(.usage, "the output directory \(directory.path) is not writable")
+            }
+        }
     }
 }

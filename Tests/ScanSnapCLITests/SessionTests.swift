@@ -41,7 +41,7 @@ final class SimulatedBus: @unchecked Sendable {
 private func runSession(
     _ bus: SimulatedBus, once: Bool = false, arguments: [String] = [],
     drive: @escaping @Sendable (Session, Capture) async throws -> Void
-) async throws -> (outcome: SessionMachine.Outcome, output: String, session: Session, root: URL) {
+) async throws -> (outcome: SessionMachine.Outcome, output: String, session: Session, root: URL, log: Capture) {
     let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-session-\(UUID().uuidString)")
     let resolved = try settings(["--simplex"] + arguments)
     let capture = Capture()
@@ -67,7 +67,7 @@ private func runSession(
     let outcome = try await session.run()
     driver.cancel()
     _ = session.closeFolder()
-    return (outcome, capture.text, session, root)
+    return (outcome, capture.text, session, root, capture)
 }
 
 /// Saves into `directory` with the default settings.
@@ -149,7 +149,7 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         let folder = try #require(result.session.folder)
         #expect(FileManager.default.fileExists(atPath: folder.url.appending(path: "sheet-001-front.ppm").path))
         do {
-            try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
+            try await ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
                                          console: Console(level: .quiet, sink: Capture()), stdout: Capture())
             Issue.record("a cancelled session must not exit 0")
         } catch let error as ExitError {
@@ -216,9 +216,9 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         let result = try await runSession(bus, once: true) { _, _ in }
         #expect(result.outcome == .finished(name: nil))
         #expect(result.session.folder == nil)
-        #expect(throws: ExitError.self) {
-            try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
-                                         console: Console(level: .quiet, sink: Capture()), stdout: Capture())
+        await #expect(throws: ExitError.self) {
+            try await ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
+                                               console: Console(level: .quiet, sink: Capture()), stdout: Capture())
         }
         try? FileManager.default.removeItem(at: result.root)
     }
@@ -229,13 +229,76 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         let result = try await runSession(bus, once: true) { _, _ in }
         #expect(result.outcome == .finished(name: nil))
         let stdout = Capture()
-        try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
+        try await ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
                                      console: Console(level: .quiet, sink: Capture()), stdout: stdout)
         let saved = stdout.snapshot.split(separator: "\n").map(String.init)
         #expect(saved.count == 1 && saved[0].hasSuffix(".pdf"))
         let pdf = String(decoding: try Data(contentsOf: URL(filePath: saved[0])), as: UTF8.self)
         #expect(pdf.contains("/Count 2"))
         try? FileManager.default.removeItem(at: result.root)
+    }
+}
+
+@Suite(.serialized) struct SavingAtTheEnd {
+    /// A name in a missing directory fails the save; the session asks again,
+    /// and a name with another extension saves in that format.
+    @Test func aFailedSaveAsksAgain() async throws {
+        let sim = try simulator(sheets: 1)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "chute empty, 1 pages so far")
+            session.send(.line("no-such-dir/letter"))
+        }
+        #expect(result.outcome == .finished(name: "no-such-dir/letter"))
+        let out = Capture()
+        let session = result.session
+        let answer = Task {
+            // The prompt is the session's; the save's messages go to `out`.
+            let end = Date().addingTimeInterval(20)
+            while result.log.snapshot.components(separatedBy: SessionMachine.savePrompt).count < 3, Date() < end {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            session.send(.line("letter.png"))
+        }
+        let stdout = Capture()
+        try await ScanSnapCommand.conclude(session: session, outcome: result.outcome, finisher: finisher(result.root),
+                                           console: Console(level: .normal, sink: out, isTerminal: false), stdout: stdout)
+        try await answer.value
+        #expect(out.snapshot.contains("warning: the directory \(result.root.appending(path: "no-such-dir").path) does not exist"))
+        #expect(stdout.snapshot == result.root.appending(path: "letter.png").path + "\n")
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func withoutATerminalAFailedSaveKeepsThePages() async throws {
+        let sim = try simulator(sheets: 1)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus, once: true) { _, _ in }
+        let missing = finisher(result.root.appending(path: "gone"))
+        do {
+            try await ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: missing,
+                                               console: Console(level: .quiet, sink: Capture()), stdout: Capture())
+            Issue.record("the save cannot succeed")
+        } catch let error as ExitError {
+            #expect(error.status == .error)
+            #expect(error.message.contains("scansnap --reprocess"))
+        }
+        #expect(result.session.folder != nil)
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func missingDirectoriesAreFoundAtStartup() throws {
+        let gone = finisher(URL(filePath: "/nonexistent-scansnap"))
+        #expect(throws: ExitError.self) { try gone.checkDestination() }
+        let dir = FileManager.default.temporaryDirectory
+        let output = Finisher(settings: gone.settings, output: "/nonexistent-scansnap-2/x.pdf", formatIsFixed: false,
+                              workingDirectory: dir, encoder: ImageIOEncoder())
+        do {
+            try output.checkDestination()
+        } catch {
+            #expect(error.status == .usage)
+        }
     }
 }
 
@@ -280,3 +343,4 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         #expect(result.output.contains("ScanSnap S1300 connected, firmware loaded"))
     }
 }
+

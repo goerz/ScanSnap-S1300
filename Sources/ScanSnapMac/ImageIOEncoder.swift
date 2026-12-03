@@ -59,14 +59,15 @@ public struct ImageIOEncoder: ImageEncoder {
     }
 
     /// The TIFF compression code. ImageIO writes 1-bit pages as Group 4
-    /// whatever is asked, and Group 4 is only for 1-bit pages, so other
-    /// pages asked for it get LZW.
+    /// whatever is asked, so mono pages are Group 4; gray and color pages
+    /// get what `output.tiff.compression` says, which ImageIO honors for
+    /// all four values (checked by reading the tag back from the file).
     static func tiffCompression(_ compression: Settings.TIFFCompression, page: RasterPage) -> Int {
-        switch compression {
+        if page.kind == .mono { return 4 }
+        return switch compression {
         case .none: 1
-        case .g4: page.kind == .mono ? 4 : 5
         case .lzw: 5
-        case .jpeg: page.kind == .mono ? 4 : 7
+        case .jpeg: 7
         case .zip: 8
         }
     }

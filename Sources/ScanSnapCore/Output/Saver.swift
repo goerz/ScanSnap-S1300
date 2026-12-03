@@ -84,7 +84,18 @@ public struct Saver: Sendable {
     }
 
     public struct SaveError: Error, CustomStringConvertible, Sendable {
+        public enum Kind: Sendable, Equatable {
+            /// The raw pages could not be read or encoded.
+            case source
+            /// The destination failed: a missing or unwritable directory,
+            /// a full or vanished volume. Another name may work.
+            case destination
+            /// A file took the name between planning and saving.
+            case exists
+        }
+
         public let message: String
+        public var kind: Kind = .source
         public var description: String { message }
     }
 
@@ -109,7 +120,7 @@ public struct Saver: Sendable {
         let directory = plan.files[0].url.deletingLastPathComponent()
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw SaveError(message: "the output directory \(directory.path) does not exist")
+            throw SaveError(message: "the directory \(directory.path) does not exist", kind: .destination)
         }
         var written: [(temporary: URL, final: URL)] = []
         do throws(SaveError) {
@@ -149,7 +160,7 @@ public struct Saver: Sendable {
             }
             try writer.finish(metadata: metadata)
         } catch let error as PDFWriter.WriteError {
-            throw SaveError(message: "\(url.lastPathComponent): \(error.message)")
+            throw SaveError(message: "\(url.deletingLastPathComponent().path): \(error.message)", kind: .destination)
         } catch let error as SaveError {
             throw error
         } catch {
@@ -185,7 +196,9 @@ public struct Saver: Sendable {
                               options: ImageFileOptions(jpegQuality: settings.output.jpegQuality,
                                                         tiffCompression: settings.output.tiffCompression))
         } catch {
-            throw SaveError(message: error.message)
+            // The pages encoded for the PDF path already; here a failure is
+            // almost always the destination.
+            throw SaveError(message: "\(url.deletingLastPathComponent().path): \(error.message)", kind: .destination)
         }
     }
 
@@ -196,8 +209,9 @@ public struct Saver: Sendable {
             ? rename(temporary.path, final.path)
             : renamex_np(temporary.path, final.path, UInt32(RENAME_EXCL))
         guard result == 0 else {
-            let reason = errno == EEXIST ? "it exists" : String(cString: strerror(errno))
-            throw SaveError(message: "cannot save \(final.path): \(reason)")
+            let exists = errno == EEXIST
+            throw SaveError(message: "cannot save \(final.path): \(exists ? "it exists" : String(cString: strerror(errno)))",
+                            kind: exists ? .exists : .destination)
         }
     }
 }

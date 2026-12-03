@@ -236,7 +236,8 @@ private func writePPM(_ url: URL, width: Int, height: Int, value: (Int, Int) -> 
         let left = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix(".") }
         #expect(left.isEmpty)
         // An existing file is not overwritten.
-        #expect(throws: Saver.SaveError.self) { try saver.save([(page, 300), (page, 300)], plan: plan, metadata: nil) }
+        let error = #expect(throws: Saver.SaveError.self) { try saver.save([(page, 300), (page, 300)], plan: plan, metadata: nil) }
+        #expect(error?.kind == .exists)
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix(".") }.isEmpty)
     }
 

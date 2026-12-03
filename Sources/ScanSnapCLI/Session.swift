@@ -163,7 +163,6 @@ final class Session: @unchecked Sendable {
             // not part of it, so a script's closed stdin does not end it early.
             if !options.once { startReadingStandardInput() }
         }
-        defer { removeSignalHandlers() }
         let feed = self.feed
         let notices = devices.watch()
         let watching = Task.detached {
@@ -310,6 +309,40 @@ final class Session: @unchecked Sendable {
     }
 
     // MARK: Inputs
+
+    /// Whether a save that failed can ask for another name: a person at a
+    /// terminal, outside `--once`.
+    var canAsk: Bool { options.interactive && !options.once }
+
+    enum Answer: Equatable { case line(String), endOfInput, interrupt }
+
+    /// After `run`: shows `prompt` and waits for the next line typed, or
+    /// for Ctrl+D or a signal.
+    func ask(_ prompt: String) async -> Answer {
+        console.showPrompt(prompt)
+        for await input in inputs {
+            guard case let .event(event) = input else { continue }
+            switch event {
+            case let .line(text):
+                console.promptAnswered()
+                return .line(text)
+            case .endOfInput, .terminate:
+                console.promptAnswered(endOfInput: true)
+                return .endOfInput
+            case .interrupt:
+                console.promptAnswered(endOfInput: true)
+                return .interrupt
+            default:
+                continue
+            }
+        }
+        return .endOfInput
+    }
+
+    /// Restores the default signal handling, once nothing more will be asked.
+    func detachTerminal() {
+        removeSignalHandlers()
+    }
 
     private func installSignalHandlers() {
         for number in [SIGINT, SIGTERM, SIGHUP] {

@@ -269,7 +269,7 @@ public enum Schema {
         key("output.pdf.mono_compression", .choice(["g4", "flate"]), .string("g4")),
         key("output.pdf.metadata", .bool, .bool(true)),
         key("output.jpeg.quality", .integer(1...100), .integer(90)),
-        key("output.tiff.compression", .choice(["lzw", "zip", "g4", "jpeg", "none"]), .string("lzw")),
+        key("output.tiff.compression", .choice(["lzw", "zip", "jpeg", "none"]), .string("lzw")),
 
         key("name.template", .template(alwaysKnown: false), .string("{date}_{title}")),
         key("name.fallback", .template(alwaysKnown: true), .string("{scan_date}-{scan_time}")),
