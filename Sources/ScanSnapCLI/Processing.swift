@@ -152,6 +152,14 @@ final class ProcessingQueue: @unchecked Sendable {
             record["band_coverage"] = .float((band.coverage * 100).rounded() / 100)
             if band.guarded > 0 { record["band_guarded"] = .integer(Int64(band.guarded)) }
         }
+        if let background = result.background {
+            record["background"] = .string(background.decision.rawValue)
+            record["background_reason"] = .string(background.reason)
+            if let paper = background.paper {
+                record["paper_rgb"] = .array([paper.0, paper.1, paper.2].map { .integer(Int64($0.rounded())) })
+            }
+            record["paper_coverage"] = .float((background.coverage * 100).rounded() / 100)
+        }
         let entry = Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank, record: record)
         return (entry, g.sheetSize)
     }
@@ -166,7 +174,8 @@ final class ProcessingQueue: @unchecked Sendable {
         if let scale = processor.calibration.feedScale { lines.append("feed_scale = \(TOMLValue.float(scale).tomlLiteral)") }
         lines.append("cross_scale = \(TOMLValue.float(processor.calibration.crossScale).tomlLiteral)")
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
-                     "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "band_guarded", "width", "height",
+                     "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "band_guarded",
+                     "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
                      "rotation", "ink", "blank", "left_out"]
         for entry in entries {
             lines += ["", "[[side]]"]

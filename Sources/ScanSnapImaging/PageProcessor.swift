@@ -26,6 +26,8 @@ public struct ProcessedSide: Sendable {
     /// The front's leading band correction, or nil for a back or without a
     /// detected top edge.
     public let band: LeadingBand.Result?
+    /// The background decision, or nil without tone settings.
+    public let background: Background.Result?
     public let notes: [String]
     /// Things worth saying with -v only.
     public let details: [String]
@@ -42,12 +44,15 @@ public struct PageProcessor: Sendable {
     public let orientation: (any OrientationDetector)?
     /// `scan.multifeed_tolerance` when `scan.multifeed` is "length".
     public let multifeedTolerance: Length?
+    /// The tone settings; without them the page keeps its tones.
+    public let image: Settings.Image?
 
     /// The preview for the orientation is this tall.
     static let previewHeight = 1400.0
 
     public init(page: Settings.Page, calibration: GeometryCalibration, orientation: (any OrientationDetector)?,
-                multifeedTolerance: Length? = nil) {
+                multifeedTolerance: Length? = nil, image: Settings.Image? = nil) {
+        self.image = image
         self.page = page
         self.calibration = calibration
         self.orientation = orientation
@@ -96,15 +101,23 @@ public struct PageProcessor: Sendable {
         }
         if rotation != 0 { geometry = plan(rotation) }
         let unchanged = geometry.isIdentity(width: raw.width, height: raw.height)
-        let output = unchanged ? raw : Resampler.resample(raw, geometry)
+        var output = unchanged ? raw : Resampler.resample(raw, geometry)
+        var background: Background.Result?
+        if let image {
+            let processed = Background.process(output, setting: image.background, force: image.mode == .mono)
+            output = processed.page
+            background = processed.result
+            bandNotes.append("background: \(processed.result.reason)")
+        }
         let ink = BlankDetector.inkFraction(output)
         let multifeed = multifeedTolerance.flatMap { tolerance in
             geometry.measured.flatMap { Self.multifeed(width: $0.width, length: $0.length, snap: page.snap,
                                                        snapTolerance: page.snapTolerance, tolerance: tolerance) }
         }
         return ProcessedSide(page: output, geometry: geometry, rotation: rotation, inkFraction: ink,
-                             blank: ink < page.blankThreshold, multifeed: multifeed, band: band,
-                             notes: notes + geometry.notes, details: bandNotes, unchanged: unchanged && band?.method != .relative)
+                             blank: ink < page.blankThreshold, multifeed: multifeed, band: band, background: background,
+                             notes: notes + geometry.notes, details: bandNotes,
+                             unchanged: unchanged && band?.method != .relative && background?.decision != .white)
     }
 
     /// The multifeed rule of `scan.multifeed = "length"`: a sheet whose

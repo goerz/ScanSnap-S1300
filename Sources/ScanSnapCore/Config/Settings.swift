@@ -16,7 +16,7 @@ public struct Settings: Equatable, Sendable {
     }
     public enum Blank: String, Sendable { case auto, keep, drop }
     public enum Mode: String, Sendable { case auto, color, gray, mono }
-    public enum Background: String, Sendable { case white, keep }
+    public enum Background: String, Sendable { case auto, white, keep }
     public enum Binarize: String, Sendable { case adaptive, fixed }
     public enum Languages: Equatable, Sendable {
         case auto

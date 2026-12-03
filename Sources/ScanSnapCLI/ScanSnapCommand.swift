@@ -228,7 +228,8 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             throw ExitError(.usage, error.message)
         }
         finisher.processor = PageProcessor(page: settings.page, calibration: calibration, orientation: VisionOrientation(),
-                                           multifeedTolerance: settings.scan.multifeed == .length ? settings.scan.multifeedTolerance : nil)
+                                           multifeedTolerance: settings.scan.multifeed == .length ? settings.scan.multifeedTolerance : nil,
+                                           image: settings.image)
 
         try finisher.checkDestination()
 

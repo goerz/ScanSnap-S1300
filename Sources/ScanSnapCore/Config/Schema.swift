@@ -253,7 +253,7 @@ public enum Schema {
 
         key("image.mode", .choice(["auto", "color", "gray", "mono"]), .string("auto")),
         key("image.depth", .integerChoice([8, 4, 2]), .integer(8)),
-        key("image.background", .choice(["white", "keep"]), .string("white")),
+        key("image.background", .choice(["auto", "white", "keep"]), .string("auto")),
         key("image.binarize", .choice(["adaptive", "fixed"]), .string("adaptive")),
         key("image.threshold", .integer(0...255), .integer(165)),
         key("image.brightness", .integer(-5...5), .integer(0)),
