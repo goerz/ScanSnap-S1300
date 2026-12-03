@@ -303,6 +303,17 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
 }
 
 @Suite struct ConsolePrompt {
+    @Test func aPromptLeftUnansweredIsErased() {
+        let out = Capture()
+        let console = Console(level: .normal, sink: out, isTerminal: true)
+        console.showPrompt(SessionMachine.savePrompt)
+        console.status("chute closed, saving the 2 pages")
+        console.dismissPrompt()
+        console.status("saved 2 pages")
+        #expect(out.snapshot == SessionMachine.savePrompt + "\r\u{1b}[Kscansnap: chute closed, saving the 2 pages\n"
+            + SessionMachine.savePrompt + "\r\u{1b}[Kscansnap: saved 2 pages\n")
+    }
+
     @Test func statusLinesKeepThePromptLast() {
         let out = Capture()
         let console = Console(level: .normal, sink: out, isTerminal: true)

@@ -53,6 +53,15 @@ public final class Console: @unchecked Sendable {
         }
     }
 
+    /// The session ended with the prompt unanswered (the chute closed): the
+    /// prompt line goes away, so that nothing is printed after it.
+    public func dismissPrompt() {
+        lock.withLock {
+            if prompt != nil { sink.write(isTerminal ? "\r\u{1b}[K" : "\n") }
+            prompt = nil
+        }
+    }
+
     private func line(_ text: String) {
         lock.withLock {
             if prompt != nil { sink.write(isTerminal ? "\r\u{1b}[K" : "\n") }

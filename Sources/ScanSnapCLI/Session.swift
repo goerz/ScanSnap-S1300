@@ -207,7 +207,9 @@ final class Session: @unchecked Sendable {
                 case .requestScan: monitor?.requestScan()
                 case .stopFeed: monitor?.stopFeed()
                 case .stopDevice: monitor?.stop()
-                case let .end(outcome): return outcome
+                case let .end(outcome):
+                    console.dismissPrompt()
+                    return outcome
                 }
             }
         }

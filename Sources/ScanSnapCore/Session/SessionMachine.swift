@@ -206,8 +206,10 @@ public struct SessionMachine: Sendable {
                 effects = [.warning("the chute closed while reading sheet \(sheet). That sheet is discarded")]
                 settle(.finished(name: name))
             } else {
-                effects = [.status(connected ? "chute closed" : "the scanner disconnected while connecting")]
-                if finishOnClose || once { settle(.finished(name: name)) }
+                let finishing = finishOnClose || once
+                let saving = finishing && pages > 0 ? ", saving the \(pages) pages" : ""
+                effects = [.status(connected ? "chute closed\(saving)" : "the scanner disconnected while connecting")]
+                if finishing { settle(.finished(name: name)) }
             }
             connected = false
             if pending == nil { effects.append(.status("waiting for the scanner (open the chute to continue)")) }

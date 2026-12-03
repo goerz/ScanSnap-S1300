@@ -173,7 +173,7 @@ private func ends(_ effects: [SessionMachine.Effect]) -> SessionMachine.Outcome?
 
     @Test func closingTheChuteWhileWaitingFinishes() {
         var m = waiting(pages: 2)
-        #expect(m.handle(.scanner(.disconnected)) == [.status("chute closed")])
+        #expect(m.handle(.scanner(.disconnected)) == [.status("chute closed, saving the 2 pages")])
         #expect(m.handle(.released) == [.end(.finished(name: nil))])
     }
 
