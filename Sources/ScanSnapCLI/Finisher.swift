@@ -10,7 +10,7 @@ import ScanSnapImaging
 struct Finisher: Sendable {
     let settings: Settings
     /// The positional `OUTPUT`.
-    let output: String?
+    var output: String?
     /// `--format` was given, so an extension does not change the format.
     let formatIsFixed: Bool
     let workingDirectory: URL
@@ -48,7 +48,8 @@ struct Finisher: Sendable {
 
     /// Saves the pages; returns the files written. When another file takes
     /// the planned name first, the next free counter is used.
-    func save(_ pages: [(url: URL, resolution: Int)], scanDate: Date, typed: String?) throws(Saver.SaveError) -> [URL] {
+    func save(_ pages: [(url: URL, resolution: Int)], scanDate: Date, typed: String?,
+              session: String? = nil) throws(Saver.SaveError) -> [URL] {
         let fields = fields(pages: pages.count, scanDate: scanDate)
         let target = target(typed: typed, fields: fields)
         let metadata: PDFMetadata? = settings.output.pdf.metadata
@@ -59,7 +60,7 @@ struct Finisher: Sendable {
         while true {
             let plan = target.plan(pageCount: pages.count, settings: settings, fields: fields)
             do {
-                return try saver.save(pages, plan: plan, metadata: metadata)
+                return try saver.save(pages, plan: plan, metadata: metadata, session: session)
             } catch where error.kind == .exists && attempts < 5 {
                 attempts += 1
             }

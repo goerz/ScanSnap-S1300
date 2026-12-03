@@ -6,6 +6,7 @@ import Testing
 @testable import ScanSnapCLI
 @testable import ScanSnapCore
 import ScanSnapImaging
+import ScanSnapMac
 
 /// A 100 dpi frame: a letter sheet on the backing, with a shadow, and a
 /// dark bar on it unless `blank`.
@@ -57,5 +58,41 @@ private func frame(blank: Bool) -> RasterPage {
         #expect(normal.map(\.0) == [1, 2, 2] && normal.map(\.1) == [.front, .front, .back])
         let swapped = try await run(order: .swapped)
         #expect(swapped.map(\.0) == [1, 2, 2] && swapped.map(\.1) == [.front, .back, .front])
+    }
+}
+
+private func path(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false).trimmingCharacters(in: ["/"]) }
+
+@Suite struct ReprocessFromAFile {
+    @Test func imagesAndPDFsLeadBackToTheirSession() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-reprocess-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = root.appending(path: "2026-12-03-120000")
+        try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
+        try Data("[session]\n".utf8).write(to: session.appending(path: "session.toml"))
+        let encoder = ImageIOEncoder()
+        let page = RasterPage(kind: .gray, width: 4, height: 4, resolution: 300, pixels: [UInt8](repeating: 200, count: 16))
+        for format in [Settings.Format.png, .jpeg, .tiff] {
+            let file = root.appending(path: "page.\(format.rawValue)")
+            try encoder.write([page], to: file, format: format,
+                              options: ImageFileOptions(jpegQuality: 80, tiffCompression: .lzw, session: "2026-12-03-120000"))
+            guard case let .file(found, folder) = try ScanSnapCommand.reprocessSource(file.path, root: root, encoder: encoder) else {
+                Issue.record("\(format) did not lead to a file")
+                continue
+            }
+            #expect(path(found) == path(file) && path(folder) == path(session), "\(format)")
+        }
+        let unmarked = root.appending(path: "unmarked.png")
+        try encoder.write([page], to: unmarked, format: .png, options: ImageFileOptions(jpegQuality: 80, tiffCompression: .lzw))
+        #expect(throws: ExitError.self) { try ScanSnapCommand.reprocessSource(unmarked.path, root: root, encoder: encoder) }
+        let gone = root.appending(path: "gone.png")
+        try encoder.write([page], to: gone, format: .png,
+                          options: ImageFileOptions(jpegQuality: 80, tiffCompression: .lzw, session: "2026-01-01-000000"))
+        #expect(throws: ExitError.self) { try ScanSnapCommand.reprocessSource(gone.path, root: root, encoder: encoder) }
+        guard case let .folder(folder) = try ScanSnapCommand.reprocessSource("2026-12-03-120000", root: root, encoder: encoder) else {
+            Issue.record("a session name did not lead to its folder")
+            return
+        }
+        #expect(path(folder) == path(session))
     }
 }

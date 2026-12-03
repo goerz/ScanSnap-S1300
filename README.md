@@ -36,7 +36,7 @@ scansnap
 
 Open the paper chute (it is the scanner's power switch). The Scan button light stops flashing and stays on once the tool has connected. Load paper face down, top edge first, and press Scan. Load more and press Scan again to add pages. Press Enter to save under the proposed name, or type a name first. Ctrl+C during a feed stops it once the sheet being read is out; Ctrl+C while waiting cancels without saving, and the raw pages stay in `~/Library/Caches/scansnap/sessions/` for `scansnap --reprocess`.
 
-Status goes to stderr and the saved file's path to stdout, so `open "$(scansnap)"` works. For scripts, `scansnap --once` scans whatever is in the chute without waiting for the button.
+Status goes to stderr and the saved file's path to stdout, so `open "$(scansnap)"` works. Every file records the session it came from, so `scansnap --reprocess FILE --keep-blank` rebuilds it from the raw pages with other settings and saves the result next to it, as long as the session folder is still there (`output.keep_raw`). For scripts, `scansnap --once` scans whatever is in the chute without waiting for the button.
 
 ## Profiles
 

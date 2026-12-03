@@ -83,6 +83,24 @@ public struct SessionRecord: Sendable {
     }
 }
 
+extension SessionRecord {
+    /// Appends the files a save wrote to `session.toml`, as `[[saved]]`
+    /// tables, so that the folder says where its pages went. The record is
+    /// no longer rewritten once the scan is over, so appending is safe.
+    public static func appendSaved(_ files: [URL], to folder: URL, date: Date = Date()) {
+        let url = folder.appending(path: "session.toml")
+        guard let handle = try? FileHandle(forWritingTo: url) else { return }
+        defer { try? handle.close() }
+        let stamp = ISO8601DateFormatter().string(from: date)
+        var text = ""
+        for file in files {
+            text += "\n[[saved]]\nfile = \(TOMLValue.string(file.path).tomlLiteral)\nsaved = \(TOMLValue.string(stamp).tomlLiteral)\n"
+        }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: Data(text.utf8))
+    }
+}
+
 /// The header `SessionFolder` writes before a page's pixels.
 enum PPMHeader {
     static func text(width: Int, height: Int) -> String { "P6\n\(width) \(height)\n255\n" }

@@ -12,15 +12,46 @@ public protocol ImageEncoder: Sendable {
     /// resolution recorded in the file.
     func write(_ pages: [RasterPage], to url: URL, format: Settings.Format,
                options: ImageFileOptions) throws(EncodeError)
+
+    /// The session name recorded in an image file this tool wrote
+    /// (`ImageFileOptions.session`), or nil.
+    func session(of url: URL) -> String?
+}
+
+extension ImageEncoder {
+    public func session(of url: URL) -> String? { nil }
+}
+
+/// The session name in an output file's metadata: how `--reprocess` finds
+/// the raw pages of a file.
+public enum OutputSession {
+    /// The XMP value for image files: Dublin Core's `source`, with a prefix
+    /// that says what it is.
+    public static let xmpPrefix = "scansnap session "
+
+    /// Reads the session name from a PDF or image file this tool wrote.
+    public static func read(_ url: URL, encoder: any ImageEncoder) -> String? {
+        let name = url.pathExtension.lowercased() == "pdf" ? PDFWriter.session(of: url) : encoder.session(of: url)
+        guard let name, isValid(name) else { return nil }
+        return name
+    }
+
+    /// A session name is a folder name: letters, digits, and "-", "_", ".".
+    public static func isValid(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }
+    }
 }
 
 public struct ImageFileOptions: Sendable, Equatable {
     public var jpegQuality: Int
     public var tiffCompression: Settings.TIFFCompression
+    /// The session name to record in the file's XMP metadata.
+    public var session: String?
 
-    public init(jpegQuality: Int, tiffCompression: Settings.TIFFCompression) {
+    public init(jpegQuality: Int, tiffCompression: Settings.TIFFCompression, session: String? = nil) {
         self.jpegQuality = jpegQuality
         self.tiffCompression = tiffCompression
+        self.session = session
     }
 }
 

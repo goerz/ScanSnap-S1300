@@ -281,3 +281,35 @@ private func writePPM(_ url: URL, width: Int, height: Int, value: (Int, Int) -> 
         #expect(throws: Saver.SaveError.self) { try saver.save([(URL(filePath: "/dev/null"), 300)], plan: plan, metadata: nil) }
     }
 }
+
+@Suite struct SessionInFiles {
+    @Test func aPDFNamesItsSessionWithOrWithoutMetadata() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let image = PDFImage(width: 2, height: 1, gray: true, bitsPerComponent: 8, filter: .flate, data: Zlib.compress([0, 255]))
+        for metadata in [nil, PDFMetadata(title: "A (title)", keywords: [], created: nil)] {
+            let url = dir.appending(path: "t.pdf")
+            try? FileManager.default.removeItem(at: url)
+            let writer = try PDFWriter(url: url)
+            try writer.addPage(image, widthPoints: 612, heightPoints: 792)
+            try writer.finish(metadata: metadata, session: "2026-12-03-132547")
+            #expect(PDFWriter.session(of: url) == "2026-12-03-132547")
+        }
+        let plain = dir.appending(path: "plain.pdf")
+        let writer = try PDFWriter(url: plain)
+        try writer.addPage(image, widthPoints: 612, heightPoints: 792)
+        try writer.finish(metadata: nil)
+        #expect(PDFWriter.session(of: plain) == nil)
+        try Data("not a PDF".utf8).write(to: dir.appending(path: "x.pdf"))
+        #expect(PDFWriter.session(of: dir.appending(path: "x.pdf")) == nil)
+    }
+
+    @Test func sessionNamesAreFolderNames() {
+        #expect(OutputSession.isValid("2026-12-03-132547"))
+        #expect(OutputSession.isValid("2026-12-03-132547-2"))
+        #expect(!OutputSession.isValid("../etc"))
+        #expect(!OutputSession.isValid("a/b"))
+        #expect(!OutputSession.isValid(""))
+        #expect(!OutputSession.isValid(".hidden"))
+    }
+}

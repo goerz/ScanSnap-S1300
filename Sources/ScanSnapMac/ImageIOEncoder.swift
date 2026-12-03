@@ -53,9 +53,27 @@ public struct ImageIOEncoder: ImageEncoder {
             default:
                 break
             }
-            CGImageDestinationAddImage(destination, try image(page, tagged: true), properties as CFDictionary)
+            let cgImage = try image(page, tagged: true)
+            if let session = options.session {
+                // The session name as XMP dc:source, in every page.
+                let metadata = CGImageMetadataCreateMutable()
+                CGImageMetadataSetValueWithPath(metadata, nil, "dc:source" as CFString,
+                                                (OutputSession.xmpPrefix + session) as CFString)
+                CGImageDestinationAddImageAndMetadata(destination, cgImage, metadata, properties as CFDictionary)
+            } else {
+                CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
+            }
         }
         guard CGImageDestinationFinalize(destination) else { throw EncodeError("writing \(url.path) failed") }
+    }
+
+    public func session(of url: URL) -> String? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil),
+              let value = CGImageMetadataCopyStringValueWithPath(metadata, nil, "dc:source" as CFString) as String?,
+              value.hasPrefix(OutputSession.xmpPrefix)
+        else { return nil }
+        return String(value.dropFirst(OutputSession.xmpPrefix.count))
     }
 
     /// The TIFF compression code. ImageIO writes 1-bit pages as Group 4

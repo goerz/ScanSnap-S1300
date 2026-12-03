@@ -233,7 +233,15 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         try finisher.checkDestination()
 
         if let reprocess {
-            let url = Self.sessionFolderURL(reprocess, root: root)
+            let url: URL
+            switch try Self.reprocessSource(reprocess, root: root, encoder: finisher.encoder) {
+            case let .folder(folder):
+                url = folder
+            case let .file(file, folder):
+                url = folder
+                // The new output goes next to the file, under its name.
+                if output == nil { finisher.output = file.path }
+            }
             Self.removeExpiredSessions(settings: settings, root: root, keeping: url, console: console)
             let record: SessionRecord
             do {
@@ -359,14 +367,42 @@ public struct ScanSnapCommand: AsyncParsableCommand {
     /// "never".
     static func save(_ pages: [(url: URL, resolution: Int)], folder: URL, typed: String?, scanDate: Date?,
                      finisher: Finisher, console: Console, stdout: some TextSink) throws(Saver.SaveError) {
-        let written = try finisher.save(pages, scanDate: scanDate ?? Date(), typed: typed)
+        let written = try finisher.save(pages, scanDate: scanDate ?? Date(), typed: typed, session: folder.lastPathComponent)
         for file in written { stdout.write(file.path + "\n") }
+        SessionRecord.appendSaved(written, to: folder)
         let files = written.count == 1 ? "" : " in \(written.count) files"
         console.status("saved \(pages.count) page\(pages.count == 1 ? "" : "s")\(files)")
         ProcessingQueue.removeProcessed(in: folder)
         if finisher.settings.output.keepRaw == .never {
             try? FileManager.default.removeItem(at: folder)
         }
+    }
+
+    enum ReprocessSource: Equatable {
+        case folder(URL)
+        /// A file this tool wrote, and its session folder.
+        case file(URL, folder: URL)
+    }
+
+    /// What `--reprocess` was given: a session folder, a session name, or a
+    /// file this tool wrote, which names its session in its metadata.
+    static func reprocessSource(_ argument: String, root: URL, encoder: any ImageEncoder) throws(ExitError) -> ReprocessSource {
+        let url = sessionFolderURL(argument, root: root)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+            throw ExitError(.error, "no session folder or file \(url.path)")
+        }
+        guard !isDirectory.boolValue else { return .folder(url) }
+        guard let session = OutputSession.read(url, encoder: encoder) else {
+            throw ExitError(.error, "\(url.path) names no scansnap session: it was not written by scansnap, "
+                + "or by a version that did not record the session in its files")
+        }
+        let folder = root.appending(path: session, directoryHint: .isDirectory)
+        guard FileManager.default.fileExists(atPath: folder.appending(path: "session.toml").path) else {
+            throw ExitError(.error, "the raw pages of \(url.lastPathComponent) (session \(session)) are gone from \(root.path); "
+                + "output.keep_raw sets how long they are kept")
+        }
+        return .file(url, folder: folder)
     }
 
     /// `--reprocess` takes a path, or the bare name of a folder in the

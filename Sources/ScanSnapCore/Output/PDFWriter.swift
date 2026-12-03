@@ -137,7 +137,9 @@ public final class PDFWriter {
 
     /// Writes the page tree, the catalog, the information dictionary, and
     /// the cross-reference table, and closes the file.
-    public func finish(metadata: PDFMetadata?) throws(WriteError) {
+    /// `session` goes into the information dictionary as `/ScanSnapSession`
+    /// (whatever `metadata` is), so that `--reprocess` can find the raw pages.
+    public func finish(metadata: PDFMetadata?, session: String? = nil) throws(WriteError) {
         guard !pageObjects.isEmpty else { throw WriteError(message: "a PDF needs at least one page") }
         try beginObject(pagesObject)
         try write("<< /Type /Pages /Kids [\(pageObjects.map { "\($0) 0 R" }.joined(separator: " "))] /Count \(pageObjects.count) >>\nendobj\n")
@@ -150,6 +152,7 @@ public final class PDFWriter {
             if !metadata.keywords.isEmpty { info.append("/Keywords \(Self.textString(metadata.keywords.joined(separator: ", ")))") }
             if let created = metadata.created { info.append("/CreationDate (\(Self.date(created)))") }
         }
+        if let session, OutputSession.isValid(session) { info.append("/ScanSnapSession \(Self.textString(session))") }
         try write("<< \(info.joined(separator: " ")) >>\nendobj\n")
 
         let xref = offset
@@ -179,6 +182,31 @@ public final class PDFWriter {
 
     /// A text string: literal when plain ASCII, UTF-16BE with a byte order
     /// mark otherwise.
+    /// The `/ScanSnapSession` entry of a PDF this writer produced: the
+    /// trailer names the information dictionary, which is the last object
+    /// before the cross-reference table. Nothing else of the file is read,
+    /// and other PDFs give nil.
+    public static func session(of url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { return nil }
+        // The information dictionary, the cross-reference table (20 bytes
+        // per object), and the trailer: the last megabyte holds them for any
+        // file of fewer than about 10000 pages.
+        let tailLength = min(size, 1 << 20)
+        guard (try? handle.seek(toOffset: size - tailLength)) != nil, let data = try? handle.readToEnd(),
+              let tail = String(data: data, encoding: .isoLatin1),
+              let trailer = tail.range(of: "trailer", options: .backwards)
+        else { return nil }
+        guard let info = tail[trailer.upperBound...].firstMatch(of: /\/Info (\d+) 0 R/),
+              let object = tail.range(of: "\n\(info.1) 0 obj", options: .backwards),
+              let end = tail.range(of: "endobj", range: object.upperBound..<tail.endIndex)
+        else { return nil }
+        let dictionary = tail[object.upperBound..<end.lowerBound]
+        guard let match = dictionary.firstMatch(of: /\/ScanSnapSession \(([^()\\]*)\)/) else { return nil }
+        return String(match.1)
+    }
+
     static func textString(_ text: String) -> String {
         if text.allSatisfy({ $0.isASCII && !$0.isNewline && $0 != "\r" }) {
             var escaped = ""

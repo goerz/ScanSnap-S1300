@@ -111,8 +111,9 @@ public struct Saver: Sendable {
 
     /// Saves `pages` (raw page files with their resolution) to `plan`.
     /// Returns the files written.
+    /// `session` is recorded in every file, for `--reprocess`.
     public func save(_ pages: [(url: URL, resolution: Int)], plan: OutputPlan,
-                     metadata: PDFMetadata?) throws(SaveError) -> [URL] {
+                     metadata: PDFMetadata?, session: String? = nil) throws(SaveError) -> [URL] {
         guard !pages.isEmpty else { throw SaveError(message: "no pages to save") }
         guard plan.files.last?.pages.upperBound == pages.count else {
             throw SaveError(message: "the output plan is for \(plan.files.last?.pages.upperBound ?? 0) pages, not \(pages.count)")
@@ -129,8 +130,8 @@ public struct Saver: Sendable {
                 written.append((temporary, file.url))
                 let slice = Array(pages[file.pages])
                 switch plan.format {
-                case .pdf: try writePDF(slice, to: temporary, metadata: metadata)
-                case .jpeg, .png, .tiff: try writeImages(slice, to: temporary, format: plan.format)
+                case .pdf: try writePDF(slice, to: temporary, metadata: metadata, session: session)
+                case .jpeg, .png, .tiff: try writeImages(slice, to: temporary, format: plan.format, session: session)
                 }
             }
             for (temporary, final) in written {
@@ -151,14 +152,15 @@ public struct Saver: Sendable {
         }
     }
 
-    private func writePDF(_ pages: [(url: URL, resolution: Int)], to url: URL, metadata: PDFMetadata?) throws(SaveError) {
+    private func writePDF(_ pages: [(url: URL, resolution: Int)], to url: URL, metadata: PDFMetadata?,
+                          session: String?) throws(SaveError) {
         do {
             let writer = try PDFWriter(url: url)
             for source in pages {
                 let page = try load(source)
                 try writer.addPage(try pdfImage(page), widthPoints: page.widthPoints, heightPoints: page.heightPoints)
             }
-            try writer.finish(metadata: metadata)
+            try writer.finish(metadata: metadata, session: session)
         } catch let error as PDFWriter.WriteError {
             throw SaveError(message: "\(url.deletingLastPathComponent().path): \(error.message)", kind: .destination)
         } catch let error as SaveError {
@@ -188,7 +190,8 @@ public struct Saver: Sendable {
                         filter: .flate, data: Zlib.compress(page.pixels))
     }
 
-    private func writeImages(_ pages: [(url: URL, resolution: Int)], to url: URL, format: Settings.Format) throws(SaveError) {
+    private func writeImages(_ pages: [(url: URL, resolution: Int)], to url: URL, format: Settings.Format,
+                             session: String?) throws(SaveError) {
         var loaded: [RasterPage] = []
         for source in pages { loaded.append(try load(source)) }
         if format == .jpeg, loaded.contains(where: { $0.kind == .mono }) {
@@ -198,7 +201,7 @@ public struct Saver: Sendable {
         do {
             try encoder.write(loaded, to: url, format: format,
                               options: ImageFileOptions(jpegQuality: settings.output.jpegQuality,
-                                                        tiffCompression: settings.output.tiffCompression))
+                                                        tiffCompression: settings.output.tiffCompression, session: session))
         } catch {
             // The pages encoded for the PDF path already; here a failure is
             // almost always the destination.
