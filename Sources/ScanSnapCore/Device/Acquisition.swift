@@ -211,12 +211,11 @@ public final class Acquisition {
         try scanner.sendFineCalibration(FineCalibration.uniformPayload(gain: FineCalibration.higherGain, mode: mode), mode: mode)
         var measured = try whiteLine().rounded
         var fine = FineCalibration(width: width, atLowGain: atLowGain, atHigherGain: measured)
-        let target = targets.channelBalance.map { targets.white * $0 }
         var rounds = 0
         var last: FineCalibration.Round?
         while rounds < targets.fineRounds {
             rounds += 1
-            let round = fine.adjust(measured: measured, targets: [target, target])
+            let round = fine.adjust(measured: measured, targets: [targets.whiteTargets(sensor: 0), targets.whiteTargets(sensor: 1)])
             last = round
             log(String(format: "fine round %d: error front %@ back %@, variance %@ / %@, pegged %d low %d high",
                        rounds, Self.format(round.meanError[0]), Self.format(round.meanError[1]),

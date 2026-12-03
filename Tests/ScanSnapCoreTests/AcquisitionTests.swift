@@ -142,8 +142,9 @@ import Testing
         #expect(calibration.fineConverged)
         #expect(calibration.whiteReferenceLines == 128)
         // The white strip lands on the target times the channel balance.
-        #expect(abs(calibration.flatField.whiteMean[0][0] - 220) < 2)
-        #expect(abs(calibration.flatField.whiteMean[1][1] - 220 * 0.93) < 2)
+        let targets = CalibrationTargets()
+        #expect(abs(calibration.flatField.whiteMean[0][0] - targets.whiteTargets(sensor: 0)[0]) < 2)
+        #expect(abs(calibration.flatField.whiteMean[1][1] - targets.whiteTargets(sensor: 1)[1]) < 2)
 
         let sheet = sheets[0]
         #expect(sheet.linesRead == 63) // 50 lines, rounded up to whole blocks
@@ -153,14 +154,14 @@ import Testing
         let back = sheet.pages[1].page
         #expect(front.width == 2592 && front.height == 63 && back.height == 63)
 
-        // RGB order: blue had the highest target, red the lowest.
+        // RGB order: the balance targets red lowest, then blue, then green.
         let (r, g, b) = front.pixel(x: 1000, y: 30)
-        #expect(r < g && g < b)
+        #expect(r < b && b < g)
         // The dark stripe is at columns 10 to 19 of each head; the back is
         // mirrored.
         #expect(front.pixel(x: 15, y: 30).2 < 100)
         #expect(back.pixel(x: 2591 - 15, y: 30).2 < 100)
-        #expect(back.pixel(x: 15, y: 30).2 > 200)
+        #expect(back.pixel(x: 15, y: 30).2 > 150)
         // The dim column is flattened.
         let dim = Int(front.pixel(x: SimulatedScanner.dimColumn, y: 30).2)
         let near = Int(front.pixel(x: SimulatedScanner.dimColumn + 3, y: 30).2)

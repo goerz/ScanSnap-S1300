@@ -240,8 +240,11 @@ final class Session {
             let batch = state.nextBatch()
             var targets = CalibrationTargets()
             // For measuring on hardware; not a setting.
-            if let white = ProcessInfo.processInfo.environment["SCANSNAP_WHITE_TARGET"].flatMap(Double.init) {
-                targets.white = white
+            // "FRONT,BACK" or one value for both.
+            if let text = ProcessInfo.processInfo.environment["SCANSNAP_WHITE_TARGET"] {
+                let values = text.split(separator: ",").compactMap { Double($0) }
+                if values.count == 1 { targets.white = [values[0], values[0]] }
+                if values.count == 2 { targets.white = values }
             }
             let acquisition = try Acquisition(scanner: scanner, usbPower: usbPower, resolution: resolution,
                                               sides: sides, targets: targets)

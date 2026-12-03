@@ -69,7 +69,8 @@ public final class SessionFolder: @unchecked Sendable {
     public func recordBatch(_ batch: Int, calibration: CalibrationReport?, targets: CalibrationTargets) {
         var t: [String: TOMLValue] = ["batch": .integer(Int64(batch))]
         if let c = calibration {
-            t["white_target"] = .float(targets.white)
+            t["white_target"] = .array(targets.white.map { .float($0) })
+            t["channel_balance"] = .array(targets.channelBalance.map { .float($0) })
             t["analog_offset"] = .array(c.analogOffset.map { .integer(Int64($0)) })
             t["analog_gain"] = .array(c.analogGain.map { .integer(Int64($0)) })
             t["fine_rounds"] = .integer(Int64(c.fineRounds))

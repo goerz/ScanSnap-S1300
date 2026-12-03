@@ -17,13 +17,24 @@ public struct CalibrationTargets: Sendable, Equatable {
     /// gain is set, and the most clipped pixels allowed, per mille.
     public var analogWhite = 88...92
     public var analogClippedPerMille = 9
-    /// The level the white strip is brought to per pixel. epjitsu uses 185
-    /// (front) and 150 (back), which pegs thousands of pixels at minimum gain
-    /// and leaves streaks; 235 clips paper at 255. 220 keeps paper below
-    /// clipping.
-    public var white: Double = 220
-    /// Per raw channel, the white strip's level relative to `white`.
-    public var channelBalance: [Double] = [1.0, 0.93, 0.98]
+    /// The level each head's white strip is brought to per pixel, front and
+    /// back. Measured on this scanner (2026-12-03), plain printing paper
+    /// reads 1.25 times the strip on the front head and 1.48 times on the
+    /// back, so these put such paper near 232 on both sides, with headroom
+    /// below clipping for brighter stock. (epjitsu uses 185 and 150, which
+    /// pegs thousands of pixels at minimum gain and leaves streaks; 220 on
+    /// both heads clipped most of the paper.)
+    public var white: [Double] = [186, 157]
+    /// Per raw channel, the white strip's level relative to `white`. Taken
+    /// from the paper-to-strip ratio per channel, which was the same on both
+    /// heads, so that white paper comes out neutral. (epjitsu's
+    /// [1.0, 0.93, 0.98] gave paper a blue cast of about 10 levels.)
+    public var channelBalance: [Double] = [1.0, 0.985, 1.018]
+
+    /// The per-channel targets of one head.
+    public func whiteTargets(sensor: Int) -> [Double] {
+        channelBalance.map { white[sensor] * $0 }
+    }
     /// Rounds of per-pixel gain adjustment before giving up on convergence.
     public var fineRounds = 8
     /// Reads of 16 lines averaged for the white reference behind the
