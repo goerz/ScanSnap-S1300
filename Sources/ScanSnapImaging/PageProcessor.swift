@@ -25,9 +25,9 @@ public struct ProcessedSide: Sendable {
     public let blank: Bool
     /// Why the sheet may be two sheets fed together, or nil.
     public let multifeed: String?
-    /// The front's leading band correction, or nil for a back or without a
-    /// detected top edge.
-    public let band: LeadingBand.Result?
+    /// The band correction at the front's leading or the back's trailing
+    /// end, or nil without a detected edge there.
+    public let band: EdgeBand.Result?
     /// The background decision, or nil without tone settings.
     public let background: Background.Result?
     public let notes: [String]
@@ -67,17 +67,19 @@ public struct PageProcessor: Sendable {
     /// show-through test on its back.
     public func process(_ raw: RasterPage, side: Side, front: SheetSize? = nil, frontPage: RasterPage? = nil) -> ProcessedSide {
         let outline = page.crop || page.deskew != .off ? SheetDetector.detect(raw, side: side) : nil
-        // The front head's leading band, corrected on the frame, where it
-        // lies along the top edge whatever turn the page gets.
+        // The front head's dark leading band and the back head's light
+        // trailing band, corrected on the frame, where they lie along the
+        // top or bottom edge whatever turn the page gets.
         var raw = raw
-        var band: LeadingBand.Result?
+        var band: EdgeBand.Result?
         var bandNotes: [String] = []
-        if side == .front, let outline, outline.edges[.top] != nil {
-            let corrected = LeadingBand.correct(raw, outline: outline)
+        let end: EdgeBand.End = side == .front ? .leading : .trailing
+        if let outline, outline.edges[side == .front ? .top : .bottom] != nil {
+            let corrected = EdgeBand.correct(raw, outline: outline, end: end)
             raw = corrected.page
             band = corrected.result
             if corrected.result.method == .none {
-                bandNotes.append("no paper background at the top, so the leading band is left alone")
+                bandNotes.append("no paper background at the \(end.rawValue) end, so its band is left alone")
             }
         }
         func plan(_ rotation: Int) -> PageGeometry {

@@ -177,10 +177,14 @@ private func writePPM(_ page: RasterPage, to url: URL) throws {
     /// Per column group and row from the top edge: the background level
     /// against the same columns 400 to 800 rows further down, as the 90th
     /// percentile of luminance.
-    private func deficits(_ page: RasterPage, outline: SheetOutline, rows: [Int], groups: Int) -> [[Double]] {
+    /// At the trailing end, rows count up from the bottom edge and the
+    /// reference is 650 to 950 rows in.
+    private func deficits(_ page: RasterPage, outline: SheetOutline, rows: [Int], groups: Int,
+                          end: EdgeBand.End = .leading) -> [[Double]] {
         let image = Luminance(page)
-        let top = outline.edges[.top]!
-        let mid = top.value(at: Double(page.width) / 2) + 400
+        let top = outline.edges[end == .leading ? .top : .bottom]!
+        let inward = end == .leading ? 1 : -1
+        let mid = top.value(at: Double(page.width) / 2) + Double(inward) * 400
         let left = Int(outline.edges[.left]?.value(at: mid) ?? 0) + 60
         let right = Int(outline.edges[.right]?.value(at: mid) ?? Double(page.width)) - 60
         let width = (right - left) / groups
@@ -189,13 +193,16 @@ private func writePPM(_ page: RasterPage, to url: URL) throws {
             func p90(_ k: Int, span: Int) -> Double {
                 var values: [Double] = []
                 for x in xs {
-                    let y0 = Int(top.value(at: Double(x)).rounded(.up)) + k
-                    for y in y0..<(y0 + span) where y < page.height { values.append(image[x, y]) }
+                    let edge = end == .leading ? Int(top.value(at: Double(x)).rounded(.up)) : Int(top.value(at: Double(x)).rounded(.down))
+                    for dy in 0..<span {
+                        let y = edge + inward * (k + dy)
+                        if y >= 0 && y < page.height { values.append(image[x, y]) }
+                    }
                 }
                 values.sort()
                 return values[Int(0.9 * Double(values.count - 1))]
             }
-            let reference = p90(400, span: 400)
+            let reference = end == .leading ? p90(400, span: 400) : p90(650, span: 300)
             return rows.map { p90($0, span: 2) - reference }
         }
     }
@@ -216,7 +223,7 @@ private func writePPM(_ page: RasterPage, to url: URL) throws {
                 guard let outline = SheetDetector.detect(raw, side: .front), outline.edges[.top] != nil else { continue }
                 let name = "\(record.url.lastPathComponent)/\(page.file.lastPathComponent)"
                 let started = Date()
-                let (corrected, result) = LeadingBand.correct(raw, outline: outline)
+                let (corrected, result) = EdgeBand.correct(raw, outline: outline)
                 let elapsed = Date().timeIntervalSince(started)
                 if let outputFolder {
                     // The top of the frame, raw and corrected.
@@ -261,6 +268,49 @@ private func writePPM(_ page: RasterPage, to url: URL) throws {
             }
             report("\(label), mean band over \(set.count) fronts:\n" + table(mean)
                 + "\nsheet-to-sheet standard deviation:\n" + table(sd))
+        }
+    }
+
+    /// The back's trailing end: what is left of the light band, per back,
+    /// and the mean before and after.
+    @Test func trailingEnd() throws {
+        let rows = [0, 3, 6, 10, 20, 40, 60, 80, 100, 120, 140, 160, 200, 250, 300, 350, 400, 450, 500, 550]
+        let groups = 7
+        func table(_ values: [[Double]]) -> String {
+            rows.indices.map { r in
+                String(format: "  -%3d |", rows[r]) + (0..<groups).map { String(format: " %+5.1f", values[$0][r]) }.joined()
+            }.joined(separator: "\n")
+        }
+        var before: [[[Double]]] = [], after: [[[Double]]] = []
+        for record in try sessions() {
+            for page in record.pages where page.side == .back {
+                let raw = try RasterPage.readPPM(page.file, resolution: page.resolution)
+                guard let outline = SheetDetector.detect(raw, side: .back), outline.edges[.bottom] != nil else { continue }
+                let name = "\(record.url.lastPathComponent)/\(page.file.lastPathComponent)"
+                let started = Date()
+                let (corrected, result) = EdgeBand.correct(raw, outline: outline, end: .trailing)
+                let elapsed = Date().timeIntervalSince(started)
+                let ahead = deficits(raw, outline: outline, rows: rows, groups: groups, end: .trailing)
+                let left = deficits(corrected, outline: outline, rows: rows, groups: groups, end: .trailing)
+                before.append(ahead)
+                after.append(left)
+                // Rows 0 to 3 hold the edge itself.
+                let worst = left.flatMap { $0.dropFirst(2) }.map(abs).max()!
+                let worstBefore = ahead.flatMap { $0.dropFirst(2) }.map(abs).max()!
+                report("\(name): \(result.method.rawValue), guarded \(result.guarded), coverage \(String(format: "%.2f", result.coverage)), "
+                    + "gain \(String(format: "%.3f", result.maxGain)), largest excess \(String(format: "%.1f", worstBefore)) "
+                    + "-> \(String(format: "%.1f", worst)) counts, \(String(format: "%.2f", elapsed)) s")
+                if ProcessInfo.processInfo.environment["SCANSNAP_BAND_TABLES"] != nil {
+                    report("coverage by band: " + result.gains.map { $0 == nil ? "." : "#" }.joined())
+                    report("before, rows from the bottom edge by column groups:\n" + table(ahead) + "\nafter:\n" + table(left))
+                }
+                #expect(result.method == .relative, "\(name)")
+            }
+        }
+        for (label, set) in [("before", before), ("after", after)] where set.count > 1 {
+            let n = Double(set.count)
+            let mean = (0..<groups).map { g in rows.indices.map { r in set.reduce(0) { $0 + $1[g][r] } / n } }
+            report("trailing end \(label), mean over \(set.count) backs:\n" + table(mean))
         }
     }
 }

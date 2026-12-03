@@ -348,7 +348,7 @@ private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Boo
     @Test func whitePaperComesBackLevel() throws {
         let raw = bandFrame(paper: (232, 233, 231), depth: 0.1)
         let outline = try #require(SheetDetector.detect(raw, side: .front))
-        let (out, result) = LeadingBand.correct(raw, outline: outline)
+        let (out, result) = EdgeBand.correct(raw, outline: outline)
         #expect(result.method == .relative && result.coverage > 0.9)
         for row in [101, 105, 120, 150, 190, 220] {
             for x in [100, 400, 600, 900, 1100] {
@@ -363,7 +363,7 @@ private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Boo
     @Test func tintedPaperKeepsItsColor() throws {
         let raw = bandFrame(paper: (200, 225, 240), depth: 0.1)
         let outline = try #require(SheetDetector.detect(raw, side: .front))
-        let (out, result) = LeadingBand.correct(raw, outline: outline)
+        let (out, result) = EdgeBand.correct(raw, outline: outline)
         #expect(result.method == .relative)
         let c = levels(out, row: 110, x: 600)
         #expect(abs(c.0 - 200) <= 3 && abs(c.1 - 225) <= 3 && abs(c.2 - 240) <= 3, "\(c)")
@@ -372,7 +372,7 @@ private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Boo
     @Test func aPictureToTheEdgeIsLeftAlone() throws {
         let raw = bandFrame(paper: (0, 0, 0), depth: 0.1, pattern: true)
         let outline = try #require(SheetDetector.detect(raw, side: .front))
-        let (out, result) = LeadingBand.correct(raw, outline: outline)
+        let (out, result) = EdgeBand.correct(raw, outline: outline)
         #expect(result.method == .none)
         #expect(out.pixels == raw.pixels)
     }
@@ -381,7 +381,7 @@ private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Boo
     @Test func aFullWidthBarIsLeftAlone() throws {
         let raw = bandFrame(paper: (232, 233, 231), depth: 0.06, bar: (20..<110, 0...1))
         let outline = try #require(SheetDetector.detect(raw, side: .front))
-        let (out, result) = LeadingBand.correct(raw, outline: outline)
+        let (out, result) = EdgeBand.correct(raw, outline: outline)
         #expect(result.guarded > 0)
         for x in [100, 400, 600, 900, 1100] {
             for row in [130, 160, 190] {
@@ -393,7 +393,7 @@ private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Boo
     @Test func aBarInTheMiddleThirdIsKeptAndTheSidesCorrected() throws {
         let raw = bandFrame(paper: (232, 233, 231), depth: 0.06, bar: (20..<110, 0.34...0.66))
         let outline = try #require(SheetDetector.detect(raw, side: .front))
-        let (out, result) = LeadingBand.correct(raw, outline: outline)
+        let (out, result) = EdgeBand.correct(raw, outline: outline)
         #expect(result.guarded > 0)
         // The bar keeps its level against the paper below it.
         let bar = levels(out, row: 160, x: 600).0, below = levels(out, row: 400, x: 600).0
@@ -405,11 +405,80 @@ private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Boo
     @Test func aBarDownPastTheReferenceNeedsNothing() throws {
         let raw = bandFrame(paper: (232, 233, 231), depth: 0, bar: (0..<600, 0...1))
         let outline = try #require(SheetDetector.detect(raw, side: .front))
-        let (out, _) = LeadingBand.correct(raw, outline: outline)
+        let (out, _) = EdgeBand.correct(raw, outline: outline)
         for x in [100, 600, 1100] {
             for row in [101, 150, 250] {
                 #expect(abs(levels(out, row: row, x: x).0 - levels(raw, row: row, x: x).0) <= 2, "row \(row) x \(x)")
             }
         }
+    }
+}
+
+/// A back frame at 300 dpi with the back head's light band at the trailing
+/// (bottom) edge: `excess` brighter over the last 120 rows, dropping to
+/// 0.4 of that by row 140, and a tail fading out by row 450. Paper fills
+/// rows 50 to 1350 and columns 50 to 1150; the rest is backing.
+private func trailingFrame(paper: (UInt8, UInt8, UInt8), excess: Double, pattern: Bool = false,
+                           bar: Range<Int>? = nil) -> RasterPage {
+    let width = 1200, height = 1450, top = 50, bottom = 1350, left = 50, right = 1150
+    var pixels = [UInt8](repeating: 0, count: width * height * 3)
+    for y in 0..<height {
+        for x in 0..<width {
+            let i = (y * width + x) * 3
+            guard y >= top, y < bottom, x >= left, x < right else {
+                pixels[i] = 150; pixels[i + 1] = 154; pixels[i + 2] = 151
+                continue
+            }
+            var c = [Double(paper.0), Double(paper.1), Double(paper.2)]
+            if pattern {
+                let v = 205 + 45 * sin(Double(x) / 9) * cos(Double(y) / 13)
+                c = [v, v, 0.95 * v]
+            }
+            let k = Double(bottom - 1 - y)
+            if let bar, bar.contains(Int(k)) { c = c.map { $0 * 0.9 } }
+            let across = 0.5 + 0.5 * sin(.pi * Double(x - left) / Double(right - left))
+            let stage = k < 120 ? 1 : (k < 140 ? 1 - 0.6 * (k - 120) / 20 : (k < 450 ? 0.4 * (450 - k) / 310 : 0))
+            c = c.map { min(255, $0 * (1 + excess * across * stage)) }
+            pixels[i] = UInt8(c[0].rounded()); pixels[i + 1] = UInt8(c[1].rounded()); pixels[i + 2] = UInt8(c[2].rounded())
+        }
+    }
+    return RasterPage(kind: .rgb, width: width, height: height, resolution: 300, pixels: pixels)
+}
+
+@Suite struct TrailingBandCorrection {
+    private func level(_ page: RasterPage, row: Int, x: Int) -> Double { Double(page.pixels[(row * page.width + x) * 3]) }
+
+    @Test func whitePaperComesBackLevel() throws {
+        let raw = trailingFrame(paper: (220, 221, 219), excess: 0.1)
+        let outline = try #require(SheetDetector.detect(raw, side: .back))
+        let (out, result) = EdgeBand.correct(raw, outline: outline, end: .trailing)
+        #expect(result.method == .relative && result.coverage > 0.9)
+        #expect(result.maxGain < 0.95)
+        for k in [1, 5, 60, 130, 200, 350, 500] {
+            for x in [100, 400, 600, 900, 1100] {
+                #expect(abs(level(out, row: 1349 - k, x: x) - 220) <= 3, "row \(k) from the bottom, x \(x)")
+            }
+        }
+        // Past the band nothing changes.
+        #expect(level(out, row: 600, x: 600) == level(raw, row: 600, x: 600))
+    }
+
+    @Test func aPrintedBarAtTheBottomIsKept() throws {
+        let raw = trailingFrame(paper: (220, 221, 219), excess: 0.06, bar: 20..<110)
+        let outline = try #require(SheetDetector.detect(raw, side: .back))
+        let (out, result) = EdgeBand.correct(raw, outline: outline, end: .trailing)
+        #expect(result.guarded > 0)
+        // Never darker than as scanned: the bar is not taken for band.
+        for x in [100, 600, 1100] {
+            #expect(level(out, row: 1349 - 60, x: x) >= level(raw, row: 1349 - 60, x: x) - 3, "x \(x)")
+        }
+    }
+
+    @Test func aPictureToTheEdgeIsLeftAlone() throws {
+        let raw = trailingFrame(paper: (0, 0, 0), excess: 0.1, pattern: true)
+        let outline = try #require(SheetDetector.detect(raw, side: .back))
+        let (out, result) = EdgeBand.correct(raw, outline: outline, end: .trailing)
+        #expect(result.method == .none)
+        #expect(out.pixels == raw.pixels)
     }
 }

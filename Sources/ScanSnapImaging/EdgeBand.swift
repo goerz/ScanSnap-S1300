@@ -3,17 +3,48 @@
 //
 // The front head reads the first 8 to 10 mm of each sheet up to 18 counts
 // dark, in a pattern that varies across the width and from sheet to sheet,
-// and nothing outside the sheet records it (processing.md §8). It is
-// corrected only relative to the page's own background: per band of
-// columns, the background at the top is compared with the background of
-// the same columns just below the band, and where both are the same color
-// their ratio is the gain. The correction works on the raw frame, where the
-// band lies along the sheet's top edge whatever turn the page gets later.
+// and nothing outside the sheet records it (processing.md §8). The back
+// head reads the last 10 mm of each sheet 20 to 30 counts light, with a
+// tail of about 10 counts out to 25 mm. Both are corrected only relative
+// to the page's own background: per band of columns, the background near
+// the edge is compared with the background of the same columns farther
+// in, and where both are the same color their ratio is the gain. The
+// correction works on the raw frame, where the band lies along the sheet's
+// top (leading) or bottom (trailing) edge whatever turn the page gets
+// later.
 
 import Foundation
 import ScanSnapCore
 
-public enum LeadingBand {
+public enum EdgeBand {
+    /// Which end of the sheet, in the order of the feed.
+    public enum End: String, Sendable {
+        /// The top edge of the frame: the front head's dark band.
+        case leading
+        /// The bottom edge of the frame: the back head's light band.
+        case trailing
+    }
+
+    /// The band's extent and limits at one end, at 300 dpi.
+    struct Shape {
+        let depth: Double
+        let reference: ClosedRange<Double>
+        let gains: ClosedRange<Double>
+        /// The level of a cell near the edge over the reference's.
+        let ratios: ClosedRange<Double>
+        let guardRows: ClosedRange<Double>
+    }
+
+    static func shape(_ end: End) -> Shape {
+        switch end {
+        case .leading:
+            Shape(depth: depthAt300, reference: referenceAt300, gains: 1...1.2, ratios: 0.85...1.04,
+                  guardRows: guardRowsAt300)
+        case .trailing:
+            Shape(depth: 550, reference: 600...900, gains: 0.8...1, ratios: 0.96...1.18, guardRows: 6...560)
+        }
+    }
+
     /// What the correction did.
     public struct Result: Sendable {
         public enum Method: String, Sendable {
@@ -25,12 +56,12 @@ public enum LeadingBand {
         }
 
         public let method: Method
-        /// The largest gain applied (1 when none).
+        /// The gain farthest from 1 that was applied (1 when none).
         public let maxGain: Double
         /// The share of the sheet's width that had a reference of its own.
         public let coverage: Double
         /// Per band of columns, left to right, the gain at each row from
-        /// the top edge (`depth` rows), or nil where nothing was applied.
+        /// the edge (`depth` rows), or nil where nothing was applied.
         public let gains: [[Double]?]
         /// The rows from the top edge the correction covers.
         public let depth: Int
@@ -39,7 +70,8 @@ public enum LeadingBand {
         public var guarded: Int = 0
     }
 
-    /// Band of columns, rows covered, and reference rows at 300 dpi.
+    /// Band of columns, and for the leading end the rows covered and the
+    /// reference rows, at 300 dpi.
     static let bandWidth = 32.0
     static let depthAt300 = 150.0
     static let referenceAt300 = 160.0...440.0
@@ -49,22 +81,29 @@ public enum LeadingBand {
     static let edgeLimit = 5.5
     static let guardRowsAt300 = 6.0...160.0
 
-    /// Corrects the band on a raw front frame; `outline` is the detected
+    /// Corrects the band at `end` of a raw frame; `outline` is the detected
     /// sheet. Returns the frame unchanged with method `.none` when there is
-    /// no top edge or no reference anywhere.
-    public static func correct(_ frame: RasterPage, outline: SheetOutline) -> (page: RasterPage, result: Result) {
+    /// no edge at that end or no reference anywhere.
+    public static func correct(_ frame: RasterPage, outline: SheetOutline, end: End = .leading)
+        -> (page: RasterPage, result: Result) {
         let scale = Double(frame.resolution) / 300
-        let depth = Int((depthAt300 * scale).rounded())
+        let shape = shape(end)
+        let depth = Int((shape.depth * scale).rounded())
         let none = Result(method: .none, maxGain: 1, coverage: 0, gains: [], depth: depth)
-        guard frame.kind != .mono, let topEdge = outline.edges[.top] else { return (frame, none) }
+        guard frame.kind != .mono, let edge = outline.edges[end == .leading ? .top : .bottom] else { return (frame, none) }
         let w = frame.width, h = frame.height, channels = frame.components
-        let middleRow = topEdge.value(at: Double(w) / 2) + 400 * scale
+        let inward = end == .leading ? 1 : -1
+        /// The first row of paper at column `x`, and the row `k` rows in.
+        func edgeRow(_ x: Int) -> Int {
+            end == .leading ? Int(edge.value(at: Double(x)).rounded(.up)) : Int(edge.value(at: Double(x)).rounded(.down))
+        }
+        let middleRow = edge.value(at: Double(w) / 2) + Double(inward) * 400 * scale
         let left = (outline.edges[.left]?.value(at: middleRow) ?? 0) + 12 * scale
         let right = (outline.edges[.right]?.value(at: middleRow) ?? Double(w)) - 12 * scale
         let bandWidth = Self.bandWidth * scale
         let bands = Int(((right - left) / bandWidth).rounded(.down))
         guard bands >= 1 else { return (frame, none) }
-        let refStart = Int(referenceAt300.lowerBound * scale), refEnd = Int(referenceAt300.upperBound * scale)
+        let refStart = Int(shape.reference.lowerBound * scale), refEnd = Int(shape.reference.upperBound * scale)
 
         let pixels = frame.pixels
         func color(_ x: Int, _ y: Int) -> (Double, Double, Double) {
@@ -95,14 +134,14 @@ public enum LeadingBand {
         }
 
         // The background of every single row of each band, for the guard.
-        let guardRows = Int(guardRowsAt300.lowerBound * scale)..<Int(guardRowsAt300.upperBound * scale)
+        let guardRows = Int(shape.guardRows.lowerBound * scale)..<Int(shape.guardRows.upperBound * scale)
         let span = Int((6 * scale).rounded())
         let rowLevels: [[Double?]] = (0..<bands).map { b in
             let x0 = Int(left + Double(b) * bandWidth), x1 = min(w, Int(left + Double(b + 1) * bandWidth))
             return (0..<(guardRows.upperBound + span + 1)).map { k in
                 var points: [(Int, Int)] = []
                 for x in x0..<x1 {
-                    let y = Int(topEdge.value(at: Double(x)).rounded(.up)) + k
+                    let y = edgeRow(x) + inward * k
                     if y >= 0 && y < h { points.append((x, y)) }
                 }
                 // Only rows that are nearly all background: next to the
@@ -147,9 +186,9 @@ public enum LeadingBand {
             func row(_ k: Int, span: Int) -> [(Int, Int)] {
                 var points: [(Int, Int)] = []
                 for x in x0..<x1 {
-                    let top = Int(topEdge.value(at: Double(x)).rounded(.up))
+                    let first = edgeRow(x)
                     for dy in 0..<span {
-                        let y = top + k + dy
+                        let y = first + inward * (k + dy)
                         if y >= 0 && y < h { points.append((x, y)) }
                     }
                 }
@@ -158,7 +197,7 @@ public enum LeadingBand {
             var reference: [(Int, Int)] = []
             for k in stride(from: refStart, to: refEnd, by: 4) { reference += row(k, span: 1) }
             guard let ref = background(reference), ref.share >= 0.5 else { continue }
-            // The top, in cells of three rows. A cell fails on its own (a
+            // The rows near the edge, in cells of three rows. A cell fails on its own (a
             // line of print in it), and failed cells are filled along the
             // rows from their neighbors, as long as no gap is longer than a
             // line of large type and the sharp part at the edge is seen.
@@ -166,14 +205,15 @@ public enum LeadingBand {
                 guard let cell = background(row(max(0, k - 1), span: 3)), cell.share >= 0.4,
                       abs(cell.chroma.0 - ref.chroma.0) < 0.04, abs(cell.chroma.1 - ref.chroma.1) < 0.04,
                       abs(cell.chroma.2 - ref.chroma.2) < 0.04,
-                      cell.level / ref.level > 0.85, cell.level / ref.level < 1.04
+                      shape.ratios.contains(cell.level / ref.level)
                 else { return nil }
                 return cell.level
             }
-            // The guard: a light printed bar or box at the top is background
-            // too, and would be brightened to the paper below. The band is
-            // smooth along the feed; a printed bar ends in a step. Rows above
-            // the lowest step get no gain of their own.
+            // The guard: a light printed bar or box at the edge is
+            // background too, and would be brought to the paper beyond it.
+            // The band is smooth along the feed; a printed bar ends in a
+            // step. Rows nearer the edge than the farthest step get no gain
+            // of their own.
             if let lowestStep = lowestEdge(b) {
                 guarded += 1
                 for k in 0..<min(depth, lowestStep + 1) { levels[k] = nil }
@@ -193,9 +233,10 @@ public enum LeadingBand {
                 default: break
                 }
             }
-            // Smoothed over five rows, never below 1, and going to exactly 1
-            // over the last quarter of the band.
-            var g = levels.map { min(1.2, max(1, ref.level / $0!)) }
+            // Smoothed over five rows, within the end's limits (never
+            // darkening the leading end, never lightening the trailing
+            // one), and going to exactly 1 over the last quarter of the band.
+            var g = levels.map { min(shape.gains.upperBound, max(shape.gains.lowerBound, ref.level / $0!)) }
             g = g.indices.map { k in
                 let lo = max(0, k - 2), hi = min(g.count - 1, k + 2)
                 return g[lo...hi].reduce(0, +) / Double(hi - lo + 1)
@@ -241,19 +282,22 @@ public enum LeadingBand {
             b1 = min(max(b1, firstBand), lastBand)
             if b0 == b1 { t = 0 }
             guard let g0 = smooth[b0] ?? smooth[b1], let g1 = smooth[b1] ?? smooth[b0] else { continue }
-            let top = topEdge.value(at: Double(x))
-            for y in max(0, Int(top.rounded(.down)))..<min(h, Int(top) + depth) {
-                let k = Double(y) - top
+            let edgeAt = edge.value(at: Double(x))
+            let rows = end == .leading
+                ? max(0, Int(edgeAt.rounded(.down)))..<min(h, Int(edgeAt) + depth)
+                : max(0, Int(edgeAt) - depth + 1)..<min(h, Int(edgeAt.rounded(.up)) + 1)
+            for y in rows {
+                let k = Double(inward) * (Double(y) - edgeAt)
                 guard k >= 0 else { continue }
                 let k0 = min(depth - 1, Int(k)), k1 = min(depth - 1, k0 + 1), u = k - Double(k0)
                 let a = g0[k0] + (g0[k1] - g0[k0]) * u, c = g1[k0] + (g1[k1] - g1[k0]) * u
                 let gain = a + (c - a) * t
-                guard gain > 1.0001 else { continue }
+                guard abs(gain - 1) > 0.0001 else { continue }
                 let i = (y * w + x) * channels
                 for ch in 0..<channels { out[i + ch] = UInt8(min(255, (Double(out[i + ch]) * gain).rounded())) }
             }
         }
-        let maxGain = smooth.compactMap { $0?.max() }.max() ?? 1
+        let maxGain = smooth.compactMap { $0 }.joined().max { abs($0 - 1) < abs($1 - 1) } ?? 1
         let page = RasterPage(kind: frame.kind, width: w, height: h, resolution: frame.resolution, pixels: out)
         return (page, Result(method: .relative, maxGain: maxGain, coverage: Double(covered) / Double(bands),
                              gains: smooth, depth: depth, guarded: guarded))
