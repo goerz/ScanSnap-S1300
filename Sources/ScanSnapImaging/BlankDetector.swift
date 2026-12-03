@@ -8,7 +8,10 @@
 // the front's print, mirrored, are show-through and are not counted. A
 // plain ink fraction is not enough: a back with strong show-through and a
 // printed footer read 0.0007, under the old threshold of 0.0015, while the
-// footer's print is far darker than the show-through.
+// footer's print is far darker than the show-through. Holes (punched,
+// stapled, torn) show the backing, at 0.64 to 0.66 of the paper on the
+// back head and 0.75 to 0.77 on the front, inside a dark shadow rim; ink
+// within a rim's width of such a region is not counted.
 
 import ScanSnapCore
 
@@ -20,14 +23,17 @@ public struct InkMeasure: Sendable, Equatable {
     public let marks: Int
     /// Marks left out as show-through from the other side.
     public let showThrough: Int
+    /// Holes found (regions at the backing level), whose rims are not ink.
+    public let holes: Int
     /// The share of pixels inside the margin darker than 85 percent of the
     /// paper that are not counted marks: faint print, show-through, pencil.
     public let faint: Double
 
-    public init(fraction: Double, marks: Int, showThrough: Int, faint: Double) {
+    public init(fraction: Double, marks: Int, showThrough: Int, holes: Int = 0, faint: Double) {
         self.fraction = fraction
         self.marks = marks
         self.showThrough = showThrough
+        self.holes = holes
         self.faint = faint
     }
 
@@ -52,13 +58,27 @@ public enum BlankDetector {
     static let showThroughRatio = 0.6
     /// How far the mirrored front may be off, at 300 dpi.
     static let registrationAt300 = 6
+    /// A pixel is at the backing level within this share of the paper
+    /// (the backing scatters by 0.007, flattening adds a few percent).
+    static let holeTolerance = 0.05
+    /// A hole's solid interior (after a 3 x 3 erosion) has at least and at
+    /// most this many pixels at 300 dpi: from a staple hole to a punch
+    /// hole of 10 mm.
+    static let holeAt300 = 20...20_000
+    /// Ink within this distance of a hole's interior is its shadow rim.
+    static let rimAt300 = 8
+    /// A hole has ink on at least this share of the pixels around it.
+    static let rimShare = 0.1
 
     /// The fraction of counted ink, for a page on its own.
     public static func inkFraction(_ page: RasterPage) -> Double { measure(page).fraction }
 
     /// Measures the ink of `page`; `other` is the other side of the same
     /// sheet, processed, for the show-through test.
-    public static func measure(_ page: RasterPage, other: RasterPage? = nil) -> InkMeasure {
+    ///
+    /// `backing` is the backing's level relative to the paper on the head
+    /// that scanned `page`, for finding holes.
+    public static func measure(_ page: RasterPage, other: RasterPage? = nil, backing: Double? = nil) -> InkMeasure {
         let image = Luminance(page)
         let margin = Int(inset * Double(page.resolution))
         let x0 = margin, x1 = image.width - margin, y0 = margin, y1 = image.height - margin
@@ -66,7 +86,7 @@ public enum BlankDetector {
         guard x1 - x0 > block, y1 - y0 > block else { return empty }
         let w = x1 - x0, h = y1 - y0
 
-        let paper = paperLevels(image, x0: x0, y0: y0, w: w, h: h)
+        let (paper, pagePaper) = paperLevels(image, x0: x0, y0: y0, w: w, h: h)
         let blocksX = (w + block - 1) / block
         var ink = [Bool](repeating: false, count: w * h)
         var faintMask = [Bool](repeating: false, count: w * h)
@@ -79,9 +99,22 @@ public enum BlankDetector {
             }
         }
 
+        let scale = Double(page.resolution) / 300
+        var holes = 0
+        if let backing {
+            let found = holeMask(image, ink: ink, x0: x0, y0: y0, w: w, h: h, level: backing * pagePaper,
+                                 band: holeTolerance * pagePaper, scale: scale)
+            holes = found.count
+            if holes > 0 {
+                for i in 0..<(w * h) where found.mask[i] {
+                    ink[i] = false
+                    faintMask[i] = false
+                }
+            }
+        }
+
         // The other side's print, mirrored the way that fits this page, and
         // widened by the registration tolerance.
-        let scale = Double(page.resolution) / 300
         let radius = max(1, Int((Double(registrationAt300) * scale).rounded()))
         var front: MirroredSide?
         if let other, other.width == page.width, other.height == page.height {
@@ -137,13 +170,100 @@ public enum BlankDetector {
         var faint = 0
         for i in 0..<(w * h) where faintMask[i] && !counted[i] { faint += 1 }
         return InkMeasure(fraction: Double(area) / Double(w * h), marks: marks, showThrough: showThrough,
-                          faint: Double(faint) / Double(w * h))
+                          holes: holes, faint: Double(faint) / Double(w * h))
+    }
+
+    /// The holes of the page: solid regions at the backing `level` of a
+    /// hole's size and shape, widened by the rim. In the inset frame.
+    static func holeMask(_ image: Luminance, ink: [Bool], x0: Int, y0: Int, w: Int, h: Int, level: Double, band: Double,
+                         scale: Double) -> (mask: [Bool], count: Int) {
+        var atBacking = [Bool](repeating: false, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w { atBacking[y * w + x] = abs(image[x0 + x, y0 + y] - level) <= band }
+        }
+        // A 3 x 3 erosion: the anti-aliased contours of print pass through
+        // the backing level but are no more than two pixels wide.
+        let notBacking = atBacking.map { !$0 }
+        let core = dilate(notBacking, w: w, h: h, radius: 1).map { !$0 }
+        let sizes = (Double(holeAt300.lowerBound) * scale * scale)...(Double(holeAt300.upperBound) * scale * scale)
+        var keep = [Bool](repeating: false, count: w * h)
+        var seen = [Bool](repeating: false, count: w * h)
+        var stack: [Int] = [], region: [Int] = []
+        var count = 0
+        let rim = max(1, Int((Double(rimAt300) * scale).rounded()))
+        var mark = [Int32](repeating: 0, count: w * h)
+        var stamp: Int32 = 0
+        for start in 0..<(w * h) where core[start] && !seen[start] {
+            region.removeAll(keepingCapacity: true)
+            stack.append(start)
+            seen[start] = true
+            var minX = w, maxX = 0, minY = h, maxY = 0
+            while let i = stack.popLast() {
+                region.append(i)
+                let x = i % w, y = i / w
+                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let nx = x + dx, ny = y + dy
+                    guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
+                    let j = ny * w + nx
+                    if core[j] && !seen[j] {
+                        seen[j] = true
+                        stack.append(j)
+                    }
+                }
+            }
+            // Round or slotted, and mostly filled: a gray box of the same
+            // level is larger, and print in it leaves it ragged.
+            let bw = Double(maxX - minX + 1), bh = Double(maxY - minY + 1)
+            guard sizes.contains(Double(region.count)), max(bw, bh) <= 3 * min(bw, bh),
+                  Double(region.count) >= 0.5 * bw * bh else { continue }
+            // A hole has a shadow rim: ink around it, if only on one side.
+            // A fold's crease reads at the backing level too, without one.
+            var ringInk = 0, ring = 0
+            for y in max(0, minY - rim)...min(h - 1, maxY + rim) {
+                for x in max(0, minX - rim)...min(w - 1, maxX + rim) where !atBacking[y * w + x] {
+                    ring += 1
+                    if ink[y * w + x] { ringInk += 1 }
+                }
+            }
+            guard ring > 0, Double(ringInk) >= rimShare * Double(ring) else { continue }
+            // A hole's backing is closed in by its rim and the paper, while
+            // a crease is a band across the sheet: the region at the backing
+            // level, unthinned, stays near the hole's interior.
+            let reach = rim + 2
+            let limit = (minX - reach, maxX + reach, minY - reach, maxY + reach)
+            stamp += 1
+            var bounded = true
+            stack.append(region[0])
+            mark[region[0]] = stamp
+            while bounded, let i = stack.popLast() {
+                let x = i % w, y = i / w
+                if x < limit.0 || x > limit.1 || y < limit.2 || y > limit.3 { bounded = false }
+                for dy in -1...1 {
+                    for dx in -1...1 where dx != 0 || dy != 0 {
+                        let nx = x + dx, ny = y + dy
+                        guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
+                        let j = ny * w + nx
+                        if atBacking[j] && mark[j] != stamp {
+                            mark[j] = stamp
+                            stack.append(j)
+                        }
+                    }
+                }
+            }
+            stack.removeAll(keepingCapacity: true)
+            guard bounded else { continue }
+            count += 1
+            for i in region { keep[i] = true }
+        }
+        guard count > 0 else { return (keep, 0) }
+        return (dilate(keep, w: w, h: h, radius: rim), count)
     }
 
     /// The paper level per block: the 90th percentile of a sample, but no
     /// lower than 75 percent of the page's paper, so that a large dark area
     /// still counts as ink.
-    static func paperLevels(_ image: Luminance, x0: Int, y0: Int, w: Int, h: Int) -> [Double] {
+    static func paperLevels(_ image: Luminance, x0: Int, y0: Int, w: Int, h: Int) -> (levels: [Double], page: Double) {
         let blocksX = (w + block - 1) / block, blocksY = (h + block - 1) / block
         var paper = [Double](repeating: 0, count: blocksX * blocksY)
         var values: [Double] = []
@@ -160,7 +280,7 @@ public enum BlankDetector {
             }
         }
         let page = paper.sorted()[paper.count / 2]
-        return paper.map { max($0, 0.75 * page) }
+        return (paper.map { max($0, 0.75 * page) }, page)
     }
 
     /// How dark a mark is: one minus its 5th percentile relative to paper.
@@ -205,7 +325,7 @@ public enum BlankDetector {
     static func mirroredPrint(_ other: RasterPage, onto faint: [Bool], x0: Int, y0: Int, w: Int, h: Int,
                               radius: Int) -> MirroredSide {
         let image = Luminance(other)
-        let paper = paperLevels(image, x0: 0, y0: 0, w: other.width, h: other.height)
+        let paper = paperLevels(image, x0: 0, y0: 0, w: other.width, h: other.height).levels
         let blocksX = (other.width + block - 1) / block
         func dark(_ x: Int, _ y: Int) -> Bool {
             image[x, y] < faintLevel * paper[(y / block) * blocksX + x / block]

@@ -117,6 +117,7 @@ final class ProcessingQueue: @unchecked Sendable {
             + (result.rotation != 0 ? ", turned \(result.rotation)°" : "")
             + String(format: ", ink %.5f in %d marks", result.inkFraction, result.ink.marks)
             + (result.ink.showThrough > 0 ? ", \(result.ink.showThrough) show-through" : "")
+            + (result.ink.holes > 0 ? ", \(result.ink.holes) holes" : "")
             + String(format: ", faint %.4f", result.ink.faint))
         if let multifeed = result.multifeed {
             console.warning("\(name) may be two sheets fed together (\(multifeed)); the page is kept")
@@ -147,6 +148,7 @@ final class ProcessingQueue: @unchecked Sendable {
             "ink": .float(round(result.inkFraction * 1_000_000) / 1_000_000),
             "ink_marks": .integer(Int64(result.ink.marks)),
             "show_through_marks": .integer(Int64(result.ink.showThrough)),
+            "holes": .integer(Int64(result.ink.holes)),
             "faint": .float(round(result.ink.faint * 100000) / 100000),
             "blank": .bool(result.blank),
         ]
@@ -187,7 +189,7 @@ final class ProcessingQueue: @unchecked Sendable {
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
                      "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "band_guarded",
                      "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
-                     "rotation", "ink", "ink_marks", "show_through_marks", "faint", "blank", "left_out"]
+                     "rotation", "ink", "ink_marks", "show_through_marks", "holes", "faint", "blank", "left_out"]
         for entry in entries {
             lines += ["", "[[side]]"]
             let keys = order.filter { entry.record[$0] != nil } + entry.record.keys.filter { !order.contains($0) }.sorted()

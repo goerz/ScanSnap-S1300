@@ -147,3 +147,101 @@ private func side(lines: ClosedRange<Int>? = nil, level: UInt8 = 20, mirrored: B
             == ["dropped the back of sheet 1 as blank, but it holds faint marks (0.0021 of the page)"])
     }
 }
+
+/// A blank 300 dpi back, 1200 x 1500, flattened (paper at 255), with holes
+/// that show the back head's backing (0.65 of paper) inside a shadow rim.
+private func punched(holes: [(x: Int, y: Int, radius: Double)], rim: Double, crescent: Bool = false,
+                     footerAt: Int? = nil) -> RasterPage {
+    let width = 1200, height = 1500
+    var pixels = [UInt8](repeating: 255, count: width * height)
+    for hole in holes {
+        // The interior at the backing level with a little noise, a shadow
+        // rim (all round, or on the side away from the light), and a soft
+        // edge to the paper that passes through the backing level.
+        let reach = Int(hole.radius + rim) + 3
+        for y in (hole.y - reach)...(hole.y + reach) {
+            for x in (hole.x - reach)...(hole.x + reach) {
+                let d = (Double(x - hole.x) * Double(x - hole.x) + Double(y - hole.y) * Double(y - hole.y)).squareRoot()
+                let shaded = !crescent || y > hole.y
+                let i = y * width + x
+                if d <= hole.radius { pixels[i] = UInt8(164 + (x * 7 + y * 13) % 5) }
+                else if d <= hole.radius + rim && shaded { pixels[i] = 100 }
+                else if d <= hole.radius + rim + 1 { pixels[i] = 170 }
+                else if d <= hole.radius + rim + 2 { pixels[i] = 215 }
+            }
+        }
+    }
+    if let footerAt {
+        for g in 0..<10 {
+            for y in 300..<330 {
+                for x in (footerAt + 35 * g)..<(footerAt + 35 * g + 20) { pixels[y * width + x] = 20 }
+            }
+        }
+    }
+    return RasterPage(kind: .gray, width: width, height: height, resolution: 300, pixels: pixels)
+}
+
+@Suite struct HolesInBlankPages {
+    /// Three 7 mm punch holes, centered 0.5 in from the left edge.
+    let punchHoles = [(x: 150, y: 300, radius: 41.0), (x: 150, y: 750, radius: 41.0), (x: 150, y: 1200, radius: 41.0)]
+
+    @Test func punchHolesLeaveTheBackBlank() {
+        let page = punched(holes: punchHoles, rim: 5)
+        // Without the backing level the rims are 2500 px of ink.
+        #expect(BlankDetector.measure(page).fraction > 0.0001)
+        let m = BlankDetector.measure(page, backing: 0.65)
+        #expect(m.holes == 3)
+        #expect(m.marks == 0)
+        #expect(m.faint < InkMeasure.faintFloor)
+    }
+
+    @Test func holesWithAShadowOnOneSideLeaveTheBackBlank() {
+        let m = BlankDetector.measure(punched(holes: punchHoles, rim: 6, crescent: true), backing: 0.65)
+        #expect(m.holes == 3)
+        #expect(m.marks == 0)
+    }
+
+    @Test func stapleHolesLeaveTheBackBlank() {
+        let page = punched(holes: [(x: 400, y: 200, radius: 5), (x: 560, y: 200, radius: 5)], rim: 3)
+        #expect(BlankDetector.measure(page).marks == 2)
+        let m = BlankDetector.measure(page, backing: 0.65)
+        #expect(m.holes == 2)
+        #expect(m.marks == 0)
+    }
+
+    @Test func printNextToAHoleStillCounts() {
+        // A line of print starting 4 px from the rim of the top hole.
+        let page = punched(holes: punchHoles, rim: 5, footerAt: 200)
+        let m = BlankDetector.measure(page, backing: 0.65)
+        #expect(m.marks == 10)
+        #expect(m.fraction > 0.0001)
+    }
+
+    @Test func aGrayBoxAtTheBackingLevelIsNotAHole() {
+        // A 40 x 25 mm gray box with a word in it.
+        var pixels = [UInt8](repeating: 255, count: 1200 * 1500)
+        for y in 400..<700 { for x in 300..<770 { pixels[y * 1200 + x] = 166 } }
+        for g in 0..<8 { for y in 530..<560 { for x in (360 + 45 * g)..<(380 + 45 * g) { pixels[y * 1200 + x] = 20 } } }
+        let page = RasterPage(kind: .gray, width: 1200, height: 1500, resolution: 300, pixels: pixels)
+        let m = BlankDetector.measure(page, backing: 0.65)
+        #expect(m.holes == 0)
+        #expect(m.marks == 8)
+    }
+}
+
+extension HolesInBlankPages {
+    @Test func aCreaseIsNotAHole() {
+        // A fold's crease across the page at the backing level, broken into
+        // patches, with a line of print 4 px above it.
+        var pixels = [UInt8](repeating: 255, count: 1200 * 1500)
+        for x in 100..<1100 where (x / 30) % 3 != 2 {
+            for y in 700..<712 { pixels[y * 1200 + x] = 166 }
+        }
+        for g in 0..<10 { for y in 666..<696 { for x in (300 + 35 * g)..<(320 + 35 * g) { pixels[y * 1200 + x] = 20 } } }
+        let page = RasterPage(kind: .gray, width: 1200, height: 1500, resolution: 300, pixels: pixels)
+        let m = BlankDetector.measure(page, backing: 0.65)
+        #expect(m.holes == 0)
+        #expect(m.marks == 10)
+        #expect(m.fraction == BlankDetector.measure(page).fraction)
+    }
+}

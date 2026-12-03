@@ -113,7 +113,8 @@ public struct PageProcessor: Sendable {
             background = processed.result
             bandNotes.append("background: \(processed.result.reason)")
         }
-        let measure = BlankDetector.measure(output, other: frontPage)
+        let measure = BlankDetector.measure(output, other: frontPage,
+                                            backing: outline.map { $0.backing / max(1, $0.paper) })
         let ink = measure.fraction
         let multifeed = multifeedTolerance.flatMap { tolerance in
             geometry.measured.flatMap { Self.multifeed(width: $0.width, length: $0.length, snap: page.snap,
