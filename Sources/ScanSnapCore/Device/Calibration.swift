@@ -20,11 +20,12 @@ public struct CalibrationTargets: Sendable, Equatable {
     /// The level each head's white strip is brought to per pixel, front and
     /// back. Measured on this scanner (2026-12-03), plain printing paper
     /// reads 1.25 times the strip on the front head and 1.48 times on the
-    /// back, so these put such paper near 232 on both sides, with headroom
-    /// below clipping for brighter stock. (epjitsu uses 185 and 150, which
-    /// pegs thousands of pixels at minimum gain and leaves streaks; 220 on
-    /// both heads clipped most of the paper.)
-    public var white: [Double] = [186, 157]
+    /// back, so these put such paper near 225 on both sides. That leaves
+    /// headroom for brighter stock and photo paper, whose tone the raw pages
+    /// have to keep. (epjitsu uses 185 and 150, which pegs thousands of
+    /// pixels at minimum gain and leaves streaks; 220 on both heads clipped
+    /// most of the paper.)
+    public var white: [Double] = [181, 152]
     /// Per raw channel, the white strip's level relative to `white`. Taken
     /// from the paper-to-strip ratio per channel, which was the same on both
     /// heads, so that white paper comes out neutral. (epjitsu's
