@@ -13,7 +13,13 @@ public protocol OrientationDetector: Sendable {
 
 /// One side, processed.
 public struct ProcessedSide: Sendable {
+    /// The page in its final kind (color, gray, or black and white).
     public let page: RasterPage
+    /// The page before the color mode reduced it, for the show-through
+    /// test on the back of the same sheet.
+    public let tones: RasterPage
+    /// The color mode decision, or nil without tone settings.
+    public let mode: ColorMode.Decision?
     public let geometry: PageGeometry
     /// Clockwise degrees applied.
     public let rotation: Int
@@ -118,14 +124,30 @@ public struct PageProcessor: Sendable {
         let measure = BlankDetector.measure(output, other: frontPage,
                                             backing: outline.map { $0.backing / max(1, $0.paper) })
         let ink = measure.fraction
+        var final = output
+        var mode: ColorMode.Decision?
+        if let image {
+            let decision = image.mode == .auto
+                ? ColorMode.decide(output, background: background)
+                : ColorMode.Decision(mode: image.mode, reason: "image.mode = \(image.mode.rawValue)", color: 0, gray: 0)
+            mode = decision
+            switch decision.mode {
+            case .auto, .color: break
+            case .gray: final = output.toGray()
+            case .mono: final = output.binarized(image.binarize, threshold: image.threshold)
+            }
+            bandNotes.append("\(decision.mode.rawValue): \(decision.reason)")
+        }
         let multifeed = multifeedTolerance.flatMap { tolerance in
             geometry.measured.flatMap { Self.multifeed(width: $0.width, length: $0.length, snap: page.snap,
                                                        snapTolerance: page.snapTolerance, tolerance: tolerance) }
         }
-        return ProcessedSide(page: output, geometry: geometry, rotation: rotation, inkFraction: ink, ink: measure,
+        return ProcessedSide(page: final, tones: output, mode: mode, geometry: geometry, rotation: rotation,
+                             inkFraction: ink, ink: measure,
                              blank: ink < page.blankThreshold, multifeed: multifeed, band: band, background: background,
                              notes: notes + geometry.notes, details: bandNotes,
-                             unchanged: unchanged && band?.method != .relative && background?.decision != .white)
+                             unchanged: unchanged && band?.method != .relative && background?.decision != .white
+                                 && final.kind == raw.kind)
     }
 
     /// The multifeed rule of `scan.multifeed = "length"`: a sheet whose

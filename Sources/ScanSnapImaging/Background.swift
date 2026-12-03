@@ -29,6 +29,9 @@ public enum Background {
         public let paper: (Double, Double, Double)?
         /// The share of tiles with background of their own.
         public let coverage: Double
+        /// The page is on paper whose channels differ by more than
+        /// `neutralSpread`.
+        public var tinted = false
     }
 
     /// Tiles of 4 mm at 300 dpi.
@@ -165,6 +168,11 @@ public enum Background {
             func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
             paper = (median(known.map(\.0)), median(known.map(\.1)), median(known.map(\.2)))
         }
+        var tinted = false
+        if let p = paper, coverage >= paperCoverage {
+            let level = max(p.0, p.1, p.2)
+            tinted = (level - min(p.0, p.1, p.2)) / level > neutralSpread
+        }
         var decision: Result.Decision
         var reason: String
         switch (setting, force) {
@@ -188,7 +196,7 @@ public enum Background {
                 }
             }
         }
-        let result = Result(decision: decision, reason: reason, paper: paper, coverage: coverage)
+        let result = Result(decision: decision, reason: reason, paper: paper, coverage: coverage, tinted: tinted)
         guard decision == .white else { return (page, result) }
         return (flatten(page, map: map), result)
     }

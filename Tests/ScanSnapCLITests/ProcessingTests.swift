@@ -96,3 +96,20 @@ private func path(_ url: URL) -> String { url.resolvingSymlinksInPath().standard
         #expect(path(folder) == path(session))
     }
 }
+
+@Suite struct ProcessedPageFiles {
+    @Test func blackAndWhitePagesRoundTripAsPBM() throws {
+        let width = 21, height = 5
+        let rowBytes = RasterPage.bytesPerRow(.mono, width)
+        let bits = (0..<(rowBytes * height)).map { UInt8(truncatingIfNeeded: $0 &* 37) }
+        let page = RasterPage(kind: .mono, width: width, height: height, resolution: 300, pixels: bits)
+        let url = FileManager.default.temporaryDirectory.appending(path: "scansnap-pbm-\(getpid()).pbm")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try ProcessingQueue.writePPM(page, to: url)
+        let data = try Data(contentsOf: url)
+        #expect(data.starts(with: Data("P4\n21 5\n".utf8)))
+        let back = try RasterPage.readPPM(url, resolution: 300)
+        #expect(back.kind == .mono && back.width == width && back.height == height)
+        #expect(back.pixels == bits)
+    }
+}

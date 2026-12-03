@@ -51,7 +51,8 @@ public struct RasterPage: Sendable {
     }
 
     /// Reads a binary PPM (P6, maxval 255), as the session folder holds them,
-    /// or a binary PGM (P5), as the page processing may write them.
+    /// or a binary PGM (P5) or PBM (P4), as the page processing may write
+    /// them.
     public static func readPPM(_ url: URL, resolution: Int) throws(ReadError) -> RasterPage {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
             throw ReadError(message: "cannot read \(url.path)")
@@ -61,12 +62,13 @@ public struct RasterPage: Sendable {
         var fields: [Int] = []
         var index = data.startIndex
         guard data.count > 2, data[index] == UInt8(ascii: "P"),
-              data[index + 1] == UInt8(ascii: "6") || data[index + 1] == UInt8(ascii: "5") else {
+              (UInt8(ascii: "4")...UInt8(ascii: "6")).contains(data[index + 1]) else {
             throw ReadError(message: "\(url.path) is not a binary PPM")
         }
-        let kind: Kind = data[index + 1] == UInt8(ascii: "6") ? .rgb : .gray
+        let kind: Kind = [UInt8(ascii: "6"): .rgb, UInt8(ascii: "5"): .gray, UInt8(ascii: "4"): .mono][data[index + 1]]!
         index += 2
-        while fields.count < 3 {
+        // A PBM has no maxval.
+        while fields.count < (kind == .mono ? 2 : 3) {
             while index < data.endIndex, data[index] == 0x20 || data[index] == 0x0a || data[index] == 0x0d || data[index] == 0x09 {
                 index += 1
             }
@@ -81,8 +83,16 @@ public struct RasterPage: Sendable {
             fields.append(value)
         }
         index += 1
-        let (width, height, maxval) = (fields[0], fields[1], fields[2])
-        guard maxval == 255, width > 0, height > 0, data.endIndex - index == width * height * (kind == .rgb ? 3 : 1) else {
+        let (width, height) = (fields[0], fields[1])
+        if kind == .mono {
+            guard width > 0, height > 0, data.endIndex - index == bytesPerRow(.mono, width) * height else {
+                throw ReadError(message: "\(url.path): expected \(width) x \(height) 1-bit pixels")
+            }
+            // In a PBM a set bit is black.
+            return RasterPage(kind: .mono, width: width, height: height, resolution: resolution,
+                              pixels: data[index...].map { ~$0 })
+        }
+        guard fields[2] == 255, width > 0, height > 0, data.endIndex - index == width * height * (kind == .rgb ? 3 : 1) else {
             throw ReadError(message: "\(url.path): expected \(width) x \(height) 8-bit \(kind == .rgb ? "RGB" : "gray") pixels")
         }
         return RasterPage(kind: kind, width: width, height: height, resolution: resolution,

@@ -245,3 +245,114 @@ extension HolesInBlankPages {
         #expect(m.fraction == BlankDetector.measure(page).fraction)
     }
 }
+
+/// A flattened 300 dpi color page, 1200 x 1500, white, with five lines of
+/// black text in the middle; `draw` adds to it.
+private func colorPage(fringes: Bool = false, _ draw: (inout [UInt8], Int) -> Void = { _, _ in }) -> RasterPage {
+    let width = 1200, height = 1500
+    var pixels = [UInt8](repeating: 255, count: width * height * 3)
+    for line in 0..<5 {
+        for g in 0..<20 where (g + line) % 6 != 0 {
+            for y in (400 + 60 * line)..<(430 + 60 * line) {
+                for x in (250 + 35 * g)..<(250 + 35 * g + 20) {
+                    let i = (y * width + x) * 3
+                    pixels[i] = 25; pixels[i + 1] = 25; pixels[i + 2] = 25
+                }
+            }
+        }
+    }
+    if fringes {
+        // The LEDs' misregistration: red half a row later, blue half a row
+        // earlier than green, along the feed (a chroma of 115 at the
+        // edges; the scanner's black text reaches 135).
+        let source = pixels
+        for y in 1..<(height - 1) {
+            for x in 0..<width {
+                let i = (y * width + x) * 3, above = ((y - 1) * width + x) * 3, below = ((y + 1) * width + x) * 3
+                pixels[i] = UInt8((Int(source[i]) + Int(source[above])) / 2)
+                pixels[i + 2] = UInt8((Int(source[i + 2]) + Int(source[below + 2])) / 2)
+            }
+        }
+    }
+    draw(&pixels, width)
+    return RasterPage(kind: .rgb, width: width, height: height, resolution: 300, pixels: pixels)
+}
+
+@Suite struct ColorModeDetection {
+    @Test func blackTextIsMono() {
+        #expect(ColorMode.decide(colorPage(), background: nil).mode == .mono)
+        #expect(ColorMode.decide(colorPage(fringes: true), background: nil).mode == .mono)
+    }
+
+    @Test func aBlueSignatureIsColor() {
+        // A ballpoint stroke 3 px wide, 70 mm long.
+        let page = colorPage { pixels, width in
+            for x in 300..<1100 {
+                let yc = 900 + Int(25 * sin(Double(x) / 17))
+                for y in yc..<(yc + 3) {
+                    let i = (y * width + x) * 3
+                    pixels[i] = 40; pixels[i + 1] = 55; pixels[i + 2] = 150
+                }
+            }
+        }
+        let decision = ColorMode.decide(page, background: nil)
+        #expect(decision.mode == .color, "\(decision.reason)")
+    }
+
+    @Test func colorNearTheEdgeDoesNotCount() {
+        // A red mark 10 mm in from the edge (edge shadows and torn tape).
+        let page = colorPage { pixels, width in
+            for y in 600..<700 { for x in 110..<170 { pixels[(y * width + x) * 3 + 1] = 40; pixels[(y * width + x) * 3 + 2] = 40 } }
+        }
+        #expect(ColorMode.decide(page, background: nil).mode == .mono)
+    }
+
+    @Test func aShadedBoxOrAPictureIsGray() {
+        let shaded = colorPage { pixels, width in
+            for y in 1000..<1350 { for x in 250..<950 { for k in 0..<3 { pixels[(y * width + x) * 3 + k] = 217 } } }
+        }
+        #expect(ColorMode.decide(shaded, background: nil).mode == .gray)
+        let picture = colorPage { pixels, width in
+            for y in 1000..<1350 {
+                for x in 250..<950 {
+                    let v = UInt8(120 + 60 * sin(Double(x) / 40) * cos(Double(y) / 50))
+                    for k in 0..<3 { pixels[(y * width + x) * 3 + k] = v }
+                }
+            }
+        }
+        #expect(ColorMode.decide(picture, background: nil).mode == .gray)
+    }
+
+    @Test func tintedPaperIsColor() {
+        let tinted = Background.Result(decision: .keep, reason: "tinted paper", paper: (200, 225, 240), coverage: 0.9,
+                                       tinted: true)
+        #expect(ColorMode.decide(colorPage(), background: tinted).mode == .color)
+    }
+}
+
+@Suite struct Binarization {
+    @Test func sauvolaFollowsUnevenPaperAndKeepsPenStrokes() {
+        // Paper from 150 to 250 across the page, text at 0.3 of the paper,
+        // and a pen stroke at 140 on the light side.
+        let width = 1000, height = 400
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let paper = 150 + 100 * Double(x) / Double(width)
+                var v = paper
+                if y >= 100 && y < 130 && (x / 25) % 2 == 0 { v = 0.3 * paper }
+                if y >= 250 && y < 253 && x > 700 { v = 140 }
+                pixels[y * width + x] = UInt8(v.rounded())
+            }
+        }
+        let page = RasterPage(kind: .gray, width: width, height: height, resolution: 300, pixels: pixels)
+        let mono = page.binarized(.adaptive, threshold: 165)
+        func white(_ x: Int, _ y: Int) -> Bool { mono.pixels[y * RasterPage.bytesPerRow(.mono, width) + x / 8] & (0x80 >> UInt8(x % 8)) != 0 }
+        for x in [10, 500, 990] { #expect(white(x, 50) && white(x, 350), "paper at x \(x)") }
+        for x in [10, 510, 960] { #expect(!white(x, 115), "text at x \(x)") }
+        #expect(!white(850, 251))
+        // A fixed threshold loses the dark side's paper.
+        let fixed = page.binarized(.fixed, threshold: 165)
+        #expect(fixed.pixels[50 * RasterPage.bytesPerRow(.mono, width)] & 0x80 == 0)
+    }
+}

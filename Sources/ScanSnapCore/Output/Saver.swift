@@ -99,13 +99,14 @@ public struct Saver: Sendable {
         public var description: String { message }
     }
 
-    /// The page as the output mode wants it. Until the tone stage exists,
-    /// `auto` keeps color and `mono` is a fixed threshold.
+    /// The page as the output mode wants it. Processed pages arrive in
+    /// their final kind, which this leaves alone; a page saved as scanned
+    /// (its processing failed) is reduced here, and `auto` keeps it as is.
     public func prepare(_ page: RasterPage) -> RasterPage {
         switch settings.image.mode {
         case .auto, .color: page
         case .gray: page.toGray()
-        case .mono: page.toMono(threshold: settings.image.threshold)
+        case .mono: page.binarized(settings.image.binarize, threshold: settings.image.threshold)
         }
     }
 

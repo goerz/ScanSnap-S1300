@@ -164,6 +164,12 @@ final class ProcessingQueue: @unchecked Sendable {
             record["band_coverage"] = .float((band.coverage * 100).rounded() / 100)
             if band.guarded > 0 { record["band_guarded"] = .integer(Int64(band.guarded)) }
         }
+        if let mode = result.mode {
+            record["mode"] = .string(mode.mode.rawValue)
+            record["mode_reason"] = .string(mode.reason)
+            record["color_share"] = .float((mode.color * 1_000_000).rounded() / 1_000_000)
+            record["gray_share"] = .float((mode.gray * 100_000).rounded() / 100_000)
+        }
         if let background = result.background {
             record["background"] = .string(background.decision.rawValue)
             record["background_reason"] = .string(background.reason)
@@ -174,7 +180,7 @@ final class ProcessingQueue: @unchecked Sendable {
         }
         let entry = Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank,
                           faint: result.ink.faint > InkMeasure.faintFloor ? result.ink.faint : nil, record: record)
-        return (entry, g.sheetSize, result.page)
+        return (entry, g.sheetSize, result.tones)
     }
 
     /// What was measured and done, per side; rewritten on every run, while
@@ -188,7 +194,7 @@ final class ProcessingQueue: @unchecked Sendable {
         lines.append("cross_scale = \(TOMLValue.float(processor.calibration.crossScale).tomlLiteral)")
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
                      "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "band_guarded",
-                     "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
+                     "mode", "mode_reason", "color_share", "gray_share", "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
                      "rotation", "ink", "ink_marks", "show_through_marks", "holes", "faint", "blank", "left_out"]
         for entry in entries {
             lines += ["", "[[side]]"]
@@ -203,10 +209,18 @@ final class ProcessingQueue: @unchecked Sendable {
         try? FileManager.default.removeItem(at: folder.appending(path: folderName))
     }
 
+    /// P6 for color, P5 for gray, P4 for black and white (where a set bit
+    /// is black, the opposite of a mono RasterPage).
     static func writePPM(_ page: RasterPage, to url: URL) throws {
-        let magic = page.kind == .rgb ? "P6" : "P5"
-        var data = Data("\(magic)\n\(page.width) \(page.height)\n255\n".utf8)
-        data.append(contentsOf: page.pixels)
+        var data: Data
+        switch page.kind {
+        case .rgb, .gray:
+            data = Data("\(page.kind == .rgb ? "P6" : "P5")\n\(page.width) \(page.height)\n255\n".utf8)
+            data.append(contentsOf: page.pixels)
+        case .mono:
+            data = Data("P4\n\(page.width) \(page.height)\n".utf8)
+            data.append(contentsOf: page.pixels.map { ~$0 })
+        }
         try data.write(to: url)
     }
 }
