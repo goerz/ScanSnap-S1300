@@ -1,0 +1,5 @@
+.build/
+.swiftpm/
+local.mk
+.DS_Store
+*.nal

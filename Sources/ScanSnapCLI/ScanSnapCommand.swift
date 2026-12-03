@@ -1,0 +1,246 @@
+import ArgumentParser
+import Foundation
+import ScanSnapCore
+
+/// The `scansnap` command line.
+public struct ScanSnapCommand: AsyncParsableCommand {
+    public static let configuration = CommandConfiguration(
+        commandName: "scansnap",
+        abstract: "Scan from a ScanSnap S1300 into a PDF or image files.",
+        discussion: """
+        One run is one session. Load paper and press the Scan button; pages are \
+        appended until Enter saves the document. Status goes to stderr, the paths \
+        of the files written go to stdout.
+
+        Settings come from the built-in defaults, then the profile \
+        (~/.config/scansnap/default.toml, or profiles/NAME.toml with --profile), \
+        then the command line: --raw first, then each --set in order, then the \
+        other options.
+        """
+    )
+
+    enum SidesFlag: String, EnumerableFlag {
+        case duplex, simplex
+        static func help(for value: Self) -> ArgumentHelp? {
+            value == .duplex ? "Scan both sides (scan.sides)." : "Scan the front only (scan.sides)."
+        }
+    }
+
+    enum ModeFlag: String, EnumerableFlag {
+        case color, gray, mono, autoColor
+        static func help(for value: Self) -> ArgumentHelp? {
+            value == .autoColor ? "Pick color, gray, or mono per page (image.mode)." : "Set image.mode to \(value.rawValue)."
+        }
+        var mode: String { self == .autoColor ? "auto" : rawValue }
+    }
+
+    enum BlankFlag: String, EnumerableFlag {
+        case keepBlank, dropBlank
+        static func help(for value: Self) -> ArgumentHelp? {
+            value == .keepBlank ? "Keep blank pages (page.blank)." : "Drop blank pages (page.blank)."
+        }
+    }
+
+    @Option(name: [.short, .long], help: ArgumentHelp("Profile name, or a path to a TOML file. The last one counts.", valueName: "name"))
+    var profile: [String] = []
+
+    @Flag(exclusivity: .chooseLast)
+    var sides: SidesFlag?
+
+    @Option(name: [.short, .long], help: ArgumentHelp("150, 200, 300, or 600 (scan.resolution).", valueName: "dpi"))
+    var resolution: Int?
+
+    @Flag(exclusivity: .chooseLast)
+    var mode: ModeFlag?
+
+    @Option(help: ArgumentHelp("auto, a size name, or \"WIDTH x HEIGHT\" (page.size).", valueName: "size"))
+    var paper: String?
+
+    @Option(help: ArgumentHelp("auto, 0, 90, 180, or 270 (page.rotate).", valueName: "value"))
+    var rotate: String?
+
+    @Flag(exclusivity: .chooseLast)
+    var blank: BlankFlag?
+
+    @Flag(help: "Turn off all page geometry and tone processing except the color mode.")
+    var raw = false
+
+    @Flag(inversion: .prefixedNo, exclusivity: .chooseLast, help: "Add a text layer with Vision OCR (ocr.enabled).")
+    var ocr: Bool?
+
+    @Option(help: ArgumentHelp("OCR languages: auto, or BCP 47 tags separated by commas (ocr.languages).", valueName: "tag[,tag]"))
+    var lang: String?
+
+    @Option(name: [.short, .long], help: ArgumentHelp("pdf, jpeg, tiff, or png (output.format).", valueName: "format"))
+    var format: String?
+
+    @Option(name: [.short, .long], help: ArgumentHelp("Where files are saved (output.directory).", valueName: "dir"))
+    var directory: String?
+
+    @Option(name: [.short, .customLong("name")], help: ArgumentHelp("File name template (name.template).", valueName: "template"))
+    var nameTemplate: String?
+
+    @Flag(help: "Open the result in its default application (output.open).")
+    var open = false
+
+    @Option(name: [.short, .customLong("set")], help: ArgumentHelp("Set any profile key; the value is read as TOML. Repeatable.", valueName: "section.key=value"))
+    var set: [String] = []
+
+    @Flag(help: "Scan what is in the chute now, without the button, save, and exit.")
+    var once = false
+
+    @Option(help: ArgumentHelp("Process and save a session folder again.", valueName: "dir"))
+    var reprocess: String?
+
+    @Flag(help: "Exit with status 3 if the scanner is not connected, instead of waiting.")
+    var noWait = false
+
+    @Flag(help: "Print the resolved settings as TOML, with the source of each value, and exit.")
+    var showConfig = false
+
+    @Flag(help: "List the profiles and their descriptions, and exit.")
+    var listProfiles = false
+
+    @Flag(name: [.short, .long], help: "Print only warnings and errors.")
+    var quiet = false
+
+    @Flag(name: [.short, .long], help: "Print protocol and processing details.")
+    var verbose = false
+
+    @Argument(help: ArgumentHelp("Output file, relative to the current directory. Its extension selects the format.", valueName: "output"))
+    var output: String?
+
+    public init() {}
+
+    public func validate() throws {
+        if showConfig && listProfiles {
+            throw ValidationError("--show-config and --list-profiles cannot be combined.")
+        }
+        if once && reprocess != nil {
+            throw ValidationError("--once and --reprocess cannot be combined.")
+        }
+        if quiet && verbose {
+            throw ValidationError("-q and -v cannot be combined.")
+        }
+    }
+
+    /// The command-line settings in the order they apply.
+    func overrides() throws(SettingsError) -> [Override] {
+        var result: [Override] = []
+        if raw { result += Override.raw }
+        for argument in set {
+            result.append(try Override.parseSet(argument))
+        }
+        if let output, format == nil, let f = OutputName.format(of: output) {
+            result.append(Override(path: "output.format", value: .string(f.rawValue), option: "OUTPUT"))
+        }
+        if let sides {
+            result.append(Override(path: "scan.sides", value: .string(sides == .duplex ? "duplex" : "front"), option: "--\(sides.rawValue)"))
+        }
+        if let resolution {
+            result.append(Override(path: "scan.resolution", value: .integer(Int64(resolution)), option: "--resolution"))
+        }
+        if let mode {
+            result.append(Override(path: "image.mode", value: .string(mode.mode), option: mode == .autoColor ? "--auto-color" : "--\(mode.rawValue)"))
+        }
+        if let paper {
+            result.append(Override(path: "page.size", value: .string(paper), option: "--paper"))
+        }
+        if let rotate {
+            let value: TOMLValue = Int64(rotate).map { .integer($0) } ?? .string(rotate)
+            result.append(Override(path: "page.rotate", value: value, option: "--rotate"))
+        }
+        if let blank {
+            result.append(Override(path: "page.blank", value: .string(blank == .keepBlank ? "keep" : "drop"),
+                                   option: blank == .keepBlank ? "--keep-blank" : "--drop-blank"))
+        }
+        if let ocr {
+            result.append(Override(path: "ocr.enabled", value: .bool(ocr), option: ocr ? "--ocr" : "--no-ocr"))
+        }
+        if let lang {
+            let value: TOMLValue = lang == "auto"
+                ? .string("auto")
+                : .array(lang.split(separator: ",").map { .string($0.trimmingCharacters(in: .whitespaces)) })
+            result.append(Override(path: "ocr.languages", value: value, option: "--lang"))
+        }
+        if let format {
+            let normalized = Settings.Format(fileExtension: format)?.rawValue ?? format
+            result.append(Override(path: "output.format", value: .string(normalized), option: "--format"))
+        }
+        if let directory {
+            result.append(Override(path: "output.directory", value: .string(directory), option: "--directory"))
+        }
+        if let nameTemplate {
+            result.append(Override(path: "name.template", value: .string(nameTemplate), option: "--name"))
+        }
+        if open {
+            result.append(Override(path: "output.open", value: .bool(true), option: "--open"))
+        }
+        return result
+    }
+
+    /// Built-in defaults, the profile, and the command line, resolved.
+    func resolveSettings(store: ProfileStore) throws(SettingsError) -> ResolvedSettings {
+        let profile = try store.load(selector: profile.last)
+        return try ResolvedSettings.resolve(profile: profile, overrides: overrides())
+    }
+
+    public mutating func run() async throws {
+        let store = ProfileStore(
+            configDirectory: ProfileStore.defaultConfigDirectory,
+            workingDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
+        )
+        guard let resolved = try execute(store: store, stdout: StandardOutput.shared) else { return }
+        if reprocess != nil || once {
+            throw ExitError(.error, "--once and --reprocess are not implemented yet")
+        }
+        let console = Console(level: quiet ? .quiet : verbose ? .verbose : .normal)
+        let session = Session(settings: resolved.settings, console: console, noWait: noWait)
+        switch try await session.run() {
+        case .finished:
+            throw ExitError(.error, "no pages scanned, nothing saved")
+        case .cancelled:
+            throw ExitError(.cancelled, "cancelled, nothing saved")
+        case let .failed(message):
+            throw ExitError(.error, message)
+        }
+    }
+
+    /// The modes that need no scanner. Returns the settings when a session
+    /// should run, nil when the command is done.
+    func execute(store: ProfileStore, stdout: some TextSink) throws -> ResolvedSettings? {
+        if listProfiles {
+            let listings = store.list()
+            let width = listings.map(\.name.count).max() ?? 0
+            for l in listings {
+                stdout.write(l.name.padding(toLength: width, withPad: " ", startingAt: 0) + "  " + l.description + "\n")
+            }
+            return nil
+        }
+        let resolved = try resolveSettings(store: store)
+        if showConfig {
+            stdout.write(resolved.renderTOML())
+            return nil
+        }
+        return resolved
+    }
+}
+
+/// Somewhere to write text, so tests can capture what goes to stdout.
+public protocol TextSink {
+    func write(_ text: String)
+}
+
+public final class StandardOutput: TextSink, Sendable {
+    public static let shared = StandardOutput()
+    public func write(_ text: String) {
+        FileHandle.standardOutput.write(Data(text.utf8))
+    }
+}
+
+public final class StandardError: TextSink, Sendable {
+    public static let shared = StandardError()
+    public func write(_ text: String) {
+        FileHandle.standardError.write(Data(text.utf8))
+    }
+}
