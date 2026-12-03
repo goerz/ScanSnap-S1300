@@ -6,3 +6,6 @@
 local.mk
 .DS_Store
 *.nal
+# The printer profiles used by Calibration/make_chart.py belong to the print lab
+# (see Calibration/README.md for where to download them).
+Calibration/profiles/

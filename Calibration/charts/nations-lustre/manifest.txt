@@ -1,0 +1,11 @@
+profile: NPL-FUJI-LUSTRE.icc  created 2026-07-27  md5 3572b834f94e58472c92c3316357a5b5
+prints: chart_A.png, chart_B.png, chart_C.png, 4x6 in, 1200x1800 px, 300 ppi, sRGB IEC61966-2.1
+patches: 648 (18x12 per print, 6.0 mm on a 7.0 mm pitch), seed 20261203
+paper white (absolute, D50): L=92.30 a=1.21 b=-6.18
+engine spread dE00: median 0.27, 95% 0.58, max 1.11
+intent risk dE00: median 2.50, 95% 4.67, max 6.11
+md5:
+  7dac2719b928839d09137260b4051f4c  chart_A.png
+  a11960807e36492f5e101823dafe8e2e  chart_B.png
+  7e52821a9df82631662a85bd9fc64fe4  chart_C.png
+  a04c55cc5615d9bacc68344e4f952f59  patches.csv

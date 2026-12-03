@@ -4,3 +4,8 @@ version = 1
 path = ["README.md", "Package.resolved"]
 SPDX-FileCopyrightText = "2026 Michael Goerz"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["Calibration/charts/**"]
+SPDX-FileCopyrightText = "2026 Michael Goerz"
+SPDX-License-Identifier = "MIT OR CC-BY-4.0"
