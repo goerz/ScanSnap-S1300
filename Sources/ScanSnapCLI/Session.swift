@@ -79,7 +79,9 @@ final class Session {
             throw ExitError(.error, "cannot create the session folder: \(error.localizedDescription)")
         }
         installSignalHandlers()
-        startReadingStandardInput()
+        // --once scans what is in the chute and ends by itself; stdin is not
+        // part of it, so a script's closed stdin does not end it early.
+        if !once { startReadingStandardInput() }
         let watcher = DeviceWatcher()
         self.watcher = watcher
         let feed = self.feed
@@ -233,7 +235,13 @@ final class Session {
         }
         return { (scanner: ScanSnapCore.Scanner, usbPower: Bool) throws(DeviceError) -> Void in
             let batch = state.nextBatch()
-            let acquisition = try Acquisition(scanner: scanner, usbPower: usbPower, resolution: resolution, sides: sides)
+            var targets = CalibrationTargets()
+            // For measuring on hardware; not a setting.
+            if let white = ProcessInfo.processInfo.environment["SCANSNAP_WHITE_TARGET"].flatMap(Double.init) {
+                targets.white = white
+            }
+            let acquisition = try Acquisition(scanner: scanner, usbPower: usbPower, resolution: resolution,
+                                              sides: sides, targets: targets)
             acquisition.traceCommands = ProcessInfo.processInfo.environment["SCANSNAP_USB_TRACE"] == "1"
             folder.describe([
                 "resolution": .integer(Int64(resolution)),
