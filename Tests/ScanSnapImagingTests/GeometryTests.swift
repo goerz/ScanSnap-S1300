@@ -219,7 +219,7 @@ private func pageSettings(_ changes: (inout Settings.Page) -> Void = { _ in }) t
         for i in stride(from: 5000, to: plain.count, by: 97_001) { plain[i] = 0 }
         for i in 300_000..<340_000 { plain[i] = 200 }
         let blank = RasterPage(kind: .gray, width: 850, height: 1100, resolution: 100, pixels: plain)
-        #expect(BlankDetector.inkFraction(blank) < 0.0015)
+        #expect(BlankDetector.inkFraction(blank) < 0.0001)
     }
 }
 

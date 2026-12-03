@@ -249,7 +249,7 @@ public enum Schema {
         key("page.rotate", .rotation, .string("auto")),
         SettingKey(path: "page.rotate_back", kind: .rotation, defaultValue: .follows("page.rotate")),
         key("page.blank", .choice(["auto", "keep", "drop"]), .string("auto")),
-        key("page.blank_threshold", .number(0...1), .float(0.0015)),
+        key("page.blank_threshold", .number(0...1), .float(0.0001)),
 
         key("image.mode", .choice(["auto", "color", "gray", "mono"]), .string("auto")),
         key("image.depth", .integerChoice([8, 4, 2]), .integer(8)),

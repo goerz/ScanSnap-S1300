@@ -18,6 +18,8 @@ public struct ProcessedSide: Sendable {
     /// Clockwise degrees applied.
     public let rotation: Int
     public let inkFraction: Double
+    /// The ink measure behind `inkFraction` and `blank`.
+    public let ink: InkMeasure
     /// The verdict: less ink than `page.blank_threshold`. Whether the page
     /// is left out is decided for the whole session at the save.
     public let blank: Bool
@@ -61,7 +63,9 @@ public struct PageProcessor: Sendable {
 
     /// Processes the side `raw` of a sheet; `front` is the front's size when
     /// this is the back of a sheet whose front was processed.
-    public func process(_ raw: RasterPage, side: Side, front: SheetSize? = nil) -> ProcessedSide {
+    /// `frontPage` is the processed front of the same sheet, for the
+    /// show-through test on its back.
+    public func process(_ raw: RasterPage, side: Side, front: SheetSize? = nil, frontPage: RasterPage? = nil) -> ProcessedSide {
         let outline = page.crop || page.deskew != .off ? SheetDetector.detect(raw, side: side) : nil
         // The front head's leading band, corrected on the frame, where it
         // lies along the top edge whatever turn the page gets.
@@ -109,12 +113,13 @@ public struct PageProcessor: Sendable {
             background = processed.result
             bandNotes.append("background: \(processed.result.reason)")
         }
-        let ink = BlankDetector.inkFraction(output)
+        let measure = BlankDetector.measure(output, other: frontPage)
+        let ink = measure.fraction
         let multifeed = multifeedTolerance.flatMap { tolerance in
             geometry.measured.flatMap { Self.multifeed(width: $0.width, length: $0.length, snap: page.snap,
                                                        snapTolerance: page.snapTolerance, tolerance: tolerance) }
         }
-        return ProcessedSide(page: output, geometry: geometry, rotation: rotation, inkFraction: ink,
+        return ProcessedSide(page: output, geometry: geometry, rotation: rotation, inkFraction: ink, ink: measure,
                              blank: ink < page.blankThreshold, multifeed: multifeed, band: band, background: background,
                              notes: notes + geometry.notes, details: bandNotes,
                              unchanged: unchanged && band?.method != .relative && background?.decision != .white)

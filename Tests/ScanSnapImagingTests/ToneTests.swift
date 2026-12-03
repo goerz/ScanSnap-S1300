@@ -74,3 +74,76 @@ private func pixel(_ page: RasterPage, _ x: Int, _ y: Int) -> (Int, Int, Int) {
         #expect(Background.process(white, setting: .keep).result.decision == .keep)
     }
 }
+
+/// A 300 dpi gray sheet side, 1200 x 1500, white paper. `glyphs` are
+/// blocks of 20 x 30 px at level `level`, in lines every 60 rows.
+private func side(lines: ClosedRange<Int>? = nil, level: UInt8 = 20, mirrored: Bool = false,
+                  footer: Bool = false, on base: RasterPage? = nil) -> RasterPage {
+    let width = 1200, height = 1500
+    var pixels = base?.pixels ?? [UInt8](repeating: 255, count: width * height)
+    func block(_ x0: Int, _ y0: Int, _ w: Int, _ h: Int) {
+        for y in y0..<(y0 + h) {
+            for x in x0..<(x0 + w) {
+                let sx = mirrored ? width - 1 - x : x
+                pixels[y * width + sx] = min(pixels[y * width + sx], level)
+            }
+        }
+    }
+    if let lines {
+        for line in lines {
+            for g in 0..<20 where (g * 7 + line) % 5 != 0 {
+                block(150 + 40 * g, 300 + 60 * line, 20, 30)
+            }
+        }
+    }
+    if footer {
+        for g in 0..<10 { block(300 + 35 * g, 1300, 20, 30) }
+    }
+    return RasterPage(kind: .gray, width: width, height: height, resolution: 300, pixels: pixels)
+}
+
+@Suite struct ShowThroughAndBlankBacks {
+    /// The front: ten lines of near-black print.
+    let front = side(lines: 0...9)
+
+    @Test func darkShowThroughIsNotInk() {
+        // The front's print seen through the paper, mirrored, at half its
+        // darkness: dark enough to pass for ink on its own.
+        let back = side(lines: 0...9, level: 137, mirrored: true)
+        #expect(BlankDetector.measure(back).fraction > 0.01)
+        let m = BlankDetector.measure(back, other: front)
+        #expect(m.marks == 0)
+        #expect(m.showThrough > 100)
+        #expect(m.fraction < 0.0001)
+    }
+
+    @Test func aFooterLineMakesTheBackNotBlank() {
+        let back = side(footer: true, on: side(lines: 0...9, level: 137, mirrored: true))
+        let m = BlankDetector.measure(back, other: front)
+        #expect(m.marks == 10)
+        #expect(m.fraction > 0.0001)
+    }
+
+    @Test func printOverTheFrontsPrintIsCounted() {
+        // Text on the back where the front has text too: as dark as the
+        // front's, so it is print, not show-through.
+        let back = side(lines: 0...9, mirrored: true)
+        let m = BlankDetector.measure(back, other: front)
+        #expect(m.showThrough == 0)
+        #expect(m.marks > 100)
+    }
+
+    @Test func droppedPagesWithFaintMarksAreNamed() {
+        let pages = [
+            BlankDecision.Page(sheet: 1, side: .front, blank: false),
+            BlankDecision.Page(sheet: 1, side: .back, blank: true, faint: 0.0021),
+            BlankDecision.Page(sheet: 2, side: .front, blank: false),
+            BlankDecision.Page(sheet: 2, side: .back, blank: true),
+        ]
+        let (drop, report) = BlankDecision.decide(pages, mode: .auto, sides: .duplex)
+        #expect(drop == [1, 3])
+        #expect(report == "single-sided: dropped 2 blank backs")
+        #expect(BlankDecision.faintDrops(pages, drop: drop)
+            == ["dropped the back of sheet 1 as blank, but it holds faint marks (0.0021 of the page)"])
+    }
+}
