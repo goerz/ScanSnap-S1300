@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+//
 // The scan sequence (pull in a sheet, calibrate, then read the sheet in
 // blocks until the scanner reports its end) follows the epjitsu backend of
 // SANE (m. allan noah and contributors).

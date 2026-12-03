@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
 import ArgumentParser
 import Foundation
 import ScanSnapCore

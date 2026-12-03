@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+//
 // The command bytes, the firmware upload sequence, and the meaning of the
 // status bits follow the epjitsu backend of SANE (m. allan noah and
 // contributors).

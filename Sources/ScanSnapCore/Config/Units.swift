@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
 import Foundation
 
 /// A length from a profile, such as `"10mm"`, `"4in"`, or `"0"`.

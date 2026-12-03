@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
 import Foundation
 
 /// The two bulk pipes of the scanner (OUT `0x02`, IN `0x81`). Every call is

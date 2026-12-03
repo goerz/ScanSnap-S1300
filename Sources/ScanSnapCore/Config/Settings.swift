@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
 import Foundation
 
 /// The resolved settings in typed form. Built only from validated values, so

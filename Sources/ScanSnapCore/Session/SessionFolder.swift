@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
 import Foundation
 
 /// The folder that joins acquisition and processing: every raw page as the

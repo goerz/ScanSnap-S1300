@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+//
 // The resolution modes and their line layouts are protocol data from the
 // epjitsu backend of SANE (m. allan noah and contributors).
 

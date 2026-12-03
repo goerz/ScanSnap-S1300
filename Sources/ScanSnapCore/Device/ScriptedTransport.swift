@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
 import Foundation
 
 /// One step of a USB conversation, as recorded or as expected.

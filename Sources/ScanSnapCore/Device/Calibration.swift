@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+//
 // The calibration procedure (analog offset and gain per sensor, then a gain
 // per pixel against the scanner's white strip) follows the epjitsu backend
 // of SANE (m. allan noah and contributors). The white level, the longer white

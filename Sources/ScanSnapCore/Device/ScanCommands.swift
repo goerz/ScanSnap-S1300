@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+//
 // The command bytes and their order follow the epjitsu backend of SANE
 // (m. allan noah and contributors).
 

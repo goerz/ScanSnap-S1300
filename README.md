@@ -63,4 +63,4 @@ Everything this tool knows about the scanner's USB protocol (the commands, the s
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The repository follows the [REUSE](https://reuse.software) specification, so every file states its copyright and license, either in a header or in [REUSE.toml](REUSE.toml).

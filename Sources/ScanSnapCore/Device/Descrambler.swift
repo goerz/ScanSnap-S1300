@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+//
 // The raw line layout is protocol knowledge from the epjitsu backend of SANE
 // (m. allan noah and contributors).
 

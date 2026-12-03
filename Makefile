@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Goerz
+# SPDX-License-Identifier: MIT
+#
 # scansnap: build, install, and test with SwiftPM and the Command Line Tools.
 # `make help` lists the targets. Personal settings live in local.mk (see
 # local.mk.example). Works with GNU make 3.81 (macOS) and later.
@@ -21,6 +24,8 @@ SWIFT ?= swift
 INSTALL ?= install
 MD5 ?= md5 -q
 SWIFTFLAGS ?=
+# The charset-normalizer extra spares reuse the libmagic that macOS lacks.
+REUSE ?= uvx --from 'reuse[charset-normalizer]' reuse
 # The Command Line Tools keep Swift Testing's macro plugin outside the
 # compiler's default search path, so `swift test` needs it named.
 DEVELOPER_DIR ?= $(shell xcode-select -p)
@@ -30,7 +35,7 @@ TESTFLAGS ?= $(if $(wildcard $(TESTING_PLUGINS)),-Xswiftc -plugin-path -Xswiftc 
 RELEASE_BIN = $(shell $(SWIFT) build -c release --show-bin-path)/scansnap
 DEBUG_BIN = $(shell $(SWIFT) build --show-bin-path)/scansnap
 
-.PHONY: all build debug install uninstall firmware test hardware-test lint check clean distclean help
+.PHONY: all build debug install uninstall firmware test hardware-test lint reuse check clean distclean help
 
 ##@ Build
 
@@ -77,7 +82,10 @@ lint: ## Build from scratch and fail on any compiler warning in Sources/ or Test
 	if [ -n "$$warnings" ]; then echo "$$warnings" >&2; exit 1; fi; \
 	echo "No warnings"
 
-check: lint test ## lint, then test
+reuse: ## Check copyright and license information against the REUSE specification
+	$(REUSE) lint
+
+check: lint reuse test ## lint and reuse, then test
 
 ##@ Project
 

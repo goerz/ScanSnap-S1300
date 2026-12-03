@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
 /// The exit codes.
 public enum ExitStatus: Int32, Sendable {
     case saved = 0
