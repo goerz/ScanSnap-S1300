@@ -303,7 +303,8 @@ private func pageSettings(_ changes: (inout Settings.Page) -> Void = { _ in }) t
 /// A front frame at 300 dpi with the leading band: the paper below the top
 /// edge darkened by up to `depth` (fraction), more in the middle than at
 /// the sides, over the first 130 rows.
-private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Bool = false) -> RasterPage {
+private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Bool = false,
+                       bar: (rows: Range<Int>, columns: ClosedRange<Double>)? = nil) -> RasterPage {
     let width = 1200, height = 1000, top = 100, left = 50, right = 1150
     var pixels = [UInt8](repeating: 0, count: width * height * 3)
     for y in 0..<height {
@@ -319,10 +320,17 @@ private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Boo
                 let v = 205 + 45 * sin(Double(x) / 9) * cos(Double(y) / 13)
                 c = [v, v, 0.95 * v]
             }
+            if let bar, bar.rows.contains(y - top), bar.columns.contains(Double(x - left) / Double(right - left)) {
+                // A light gray printed bar.
+                c = c.map { $0 * 0.9 }
+            }
             let k = Double(y - top)
             if k < 130 {
                 let across = 0.4 + 0.6 * sin(.pi * Double(x - left) / Double(right - left))
-                let factor = 1 - depth * across * (k < 25 ? 1 : 0.5) * (k < 100 ? 1 : (130 - k) / 30)
+                // A sharp part that eases into a plateau over rows 20 to 35,
+                // as on the scanner.
+                let stage = k < 20 ? 1 : (k < 35 ? 1 - 0.5 * (k - 20) / 15 : 0.5)
+                let factor = 1 - depth * across * stage * (k < 100 ? 1 : (130 - k) / 30)
                 c = c.map { $0 * factor }
             }
             pixels[i] = UInt8(c[0].rounded()); pixels[i + 1] = UInt8(c[1].rounded()); pixels[i + 2] = UInt8(c[2].rounded())
@@ -367,5 +375,41 @@ private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Boo
         let (out, result) = LeadingBand.correct(raw, outline: outline)
         #expect(result.method == .none)
         #expect(out.pixels == raw.pixels)
+    }
+
+    /// The guard: a light printed bar at the top is not the band.
+    @Test func aFullWidthBarIsLeftAlone() throws {
+        let raw = bandFrame(paper: (232, 233, 231), depth: 0.06, bar: (20..<110, 0...1))
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let (out, result) = LeadingBand.correct(raw, outline: outline)
+        #expect(result.guarded > 0)
+        for x in [100, 400, 600, 900, 1100] {
+            for row in [130, 160, 190] {
+                #expect(abs(levels(out, row: row, x: x).0 - levels(raw, row: row, x: x).0) <= 3, "row \(row) x \(x)")
+            }
+        }
+    }
+
+    @Test func aBarInTheMiddleThirdIsKeptAndTheSidesCorrected() throws {
+        let raw = bandFrame(paper: (232, 233, 231), depth: 0.06, bar: (20..<110, 0.34...0.66))
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let (out, result) = LeadingBand.correct(raw, outline: outline)
+        #expect(result.guarded > 0)
+        // The bar keeps its level against the paper below it.
+        let bar = levels(out, row: 160, x: 600).0, below = levels(out, row: 400, x: 600).0
+        #expect(abs(bar / below - 0.9) < 3 / 232, "bar \(bar), paper below \(below)")
+        // The outer thirds come back to the paper level.
+        for x in [150, 1050] { #expect(abs(levels(out, row: 160, x: x).0 - 232) <= 3, "x \(x)") }
+    }
+
+    @Test func aBarDownPastTheReferenceNeedsNothing() throws {
+        let raw = bandFrame(paper: (232, 233, 231), depth: 0, bar: (0..<600, 0...1))
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let (out, _) = LeadingBand.correct(raw, outline: outline)
+        for x in [100, 600, 1100] {
+            for row in [101, 150, 250] {
+                #expect(abs(levels(out, row: row, x: x).0 - levels(raw, row: row, x: x).0) <= 2, "row \(row) x \(x)")
+            }
+        }
     }
 }

@@ -150,6 +150,7 @@ final class ProcessingQueue: @unchecked Sendable {
             record["band"] = .string(band.method.rawValue)
             record["band_gain"] = .float((band.maxGain * 1000).rounded() / 1000)
             record["band_coverage"] = .float((band.coverage * 100).rounded() / 100)
+            if band.guarded > 0 { record["band_guarded"] = .integer(Int64(band.guarded)) }
         }
         let entry = Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank, record: record)
         return (entry, g.sheetSize)
@@ -165,7 +166,7 @@ final class ProcessingQueue: @unchecked Sendable {
         if let scale = processor.calibration.feedScale { lines.append("feed_scale = \(TOMLValue.float(scale).tomlLiteral)") }
         lines.append("cross_scale = \(TOMLValue.float(processor.calibration.crossScale).tomlLiteral)")
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
-                     "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "width", "height",
+                     "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "band_guarded", "width", "height",
                      "rotation", "ink", "blank", "left_out"]
         for entry in entries {
             lines += ["", "[[side]]"]

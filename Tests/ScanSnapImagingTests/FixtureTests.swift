@@ -244,7 +244,7 @@ private func writePPM(_ page: RasterPage, to url: URL) throws {
                 }
                 let worst = after.flatMap { $0 }.map(abs).max()!
                 let worstBefore = ahead.flatMap { $0 }.map(abs).max()!
-                report("\(name): \(result.method.rawValue), coverage \(String(format: "%.2f", result.coverage)), "
+                report("\(name): \(result.method.rawValue), guarded \(result.guarded), coverage \(String(format: "%.2f", result.coverage)), "
                     + "max gain \(String(format: "%.3f", result.maxGain)), largest deficit \(String(format: "%.1f", worstBefore)) "
                     + "-> \(String(format: "%.1f", worst)) counts, \(String(format: "%.2f", elapsed)) s")
                 if ProcessInfo.processInfo.environment["SCANSNAP_BAND_TABLES"] != nil || name.contains("121546") {

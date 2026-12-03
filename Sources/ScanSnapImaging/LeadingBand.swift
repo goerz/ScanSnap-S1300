@@ -34,12 +34,20 @@ public enum LeadingBand {
         public let gains: [[Double]?]
         /// The rows from the top edge the correction covers.
         public let depth: Int
+        /// Column bands where the background stepped within the top rows (a
+        /// printed bar or box), whose own gains were not used.
+        public var guarded: Int = 0
     }
 
     /// Band of columns, rows covered, and reference rows at 300 dpi.
     static let bandWidth = 32.0
     static let depthAt300 = 150.0
     static let referenceAt300 = 160.0...440.0
+    /// The guard's limit for a printed edge, in counts of `edgeResidue`.
+    /// A step of S counts gives 0.6 S; a steady ramp, as the band is, gives
+    /// 0; the paper's noise over three column bands about 1 count.
+    static let edgeLimit = 5.5
+    static let guardRowsAt300 = 6.0...160.0
 
     /// Corrects the band on a raw front frame; `outline` is the detected
     /// sheet. Returns the frame unchanged with method `.none` when there is
@@ -68,13 +76,14 @@ public enum LeadingBand {
         /// counts below to 12 above the 90th percentile of luminance (paper
         /// noise, the sensor's column stripes, and show-through spread paper
         /// over that much; ink is darker), and their share.
-        func background(_ points: [(Int, Int)]) -> (level: Double, chroma: (Double, Double, Double), share: Double)? {
+        /// `below` narrows the window for the guard.
+        func background(_ points: [(Int, Int)], below: Double = 20) -> (level: Double, chroma: (Double, Double, Double), share: Double)? {
             guard points.count >= 16 else { return nil }
             let colors = points.map { color($0.0, $0.1) }
             let levels = colors.map { ($0.0 + $0.1 + $0.2) / 3 }.sorted()
             let p90 = levels[Int(0.9 * Double(levels.count - 1))]
             var sum = (0.0, 0.0, 0.0), count = 0
-            for c in colors where (-20...12).contains((c.0 + c.1 + c.2) / 3 - p90) {
+            for c in colors where (-below...12).contains((c.0 + c.1 + c.2) / 3 - p90) {
                 sum = (sum.0 + c.0, sum.1 + c.1, sum.2 + c.2)
                 count += 1
             }
@@ -85,7 +94,54 @@ public enum LeadingBand {
                     Double(count) / Double(points.count))
         }
 
+        // The background of every single row of each band, for the guard.
+        let guardRows = Int(guardRowsAt300.lowerBound * scale)..<Int(guardRowsAt300.upperBound * scale)
+        let span = Int((6 * scale).rounded())
+        let rowLevels: [[Double?]] = (0..<bands).map { b in
+            let x0 = Int(left + Double(b) * bandWidth), x1 = min(w, Int(left + Double(b + 1) * bandWidth))
+            return (0..<(guardRows.upperBound + span + 1)).map { k in
+                var points: [(Int, Int)] = []
+                for x in x0..<x1 {
+                    let y = Int(topEdge.value(at: Double(x)).rounded(.up)) + k
+                    if y >= 0 && y < h { points.append((x, y)) }
+                }
+                // Only rows that are nearly all background: next to the
+                // letters of a line of text, paper reads a few counts dark.
+                guard let row = background(points, below: 8), row.share >= 0.8 else { return nil }
+                return row.level
+            }
+        }
+        /// The lowest row of band `b` where the background, averaged over
+        /// the band and its neighbors, steps like a printed edge.
+        func lowestEdge(_ b: Int) -> Int? {
+            let group = [b - 1, b, b + 1].filter { $0 >= 0 && $0 < bands }
+            func level(_ k: Int) -> Double? {
+                // The band itself, with whichever neighbors have a value (at
+                // the sideways end of a bar the mixed rows have none).
+                guard rowLevels[b][k] != nil else { return nil }
+                let values = group.compactMap { rowLevels[$0][k] }
+                return values.reduce(0, +) / Double(values.count)
+            }
+            func mean(_ rows: ClosedRange<Int>) -> Double? {
+                let values = rows.compactMap(level)
+                return values.count == rows.count ? values.reduce(0, +) / Double(values.count) : nil
+            }
+            let near = max(1, span / 2)
+            var lowest: Int?
+            for k in guardRows {
+                // The change across the middle rows, less the share of it a
+                // steady ramp would give (4 of 10 rows between centers).
+                guard let a = mean((k - near)...(k - 1)), let c = mean((k + 1)...(k + near)),
+                      let a2 = mean((k - span)...(k - span + near - 1)), let c2 = mean((k + span - near + 1)...(k + span))
+                else { continue }
+                let residue = (c - a) - Double(near + 1) / Double(2 * span - near + 1) * (c2 - a2)
+                if abs(residue) > edgeLimit { lowest = k }
+            }
+            return lowest
+        }
+
         var gains: [[Double]?] = Array(repeating: nil, count: bands)
+        var guarded = 0
         for b in 0..<bands {
             let x0 = Int(left + Double(b) * bandWidth), x1 = min(w, Int(left + Double(b + 1) * bandWidth))
             func row(_ k: Int, span: Int) -> [(Int, Int)] {
@@ -113,6 +169,14 @@ public enum LeadingBand {
                       cell.level / ref.level > 0.85, cell.level / ref.level < 1.04
                 else { return nil }
                 return cell.level
+            }
+            // The guard: a light printed bar or box at the top is background
+            // too, and would be brightened to the paper below. The band is
+            // smooth along the feed; a printed bar ends in a step. Rows above
+            // the lowest step get no gain of their own.
+            if let lowestStep = lowestEdge(b) {
+                guarded += 1
+                for k in 0..<min(depth, lowestStep + 1) { levels[k] = nil }
             }
             let valid = levels.indices.filter { levels[$0] != nil }
             let maxGap = Int(40 * scale)
@@ -144,7 +208,9 @@ public enum LeadingBand {
             gains[b] = g
         }
         let covered = gains.filter { $0 != nil }.count
-        guard covered > 0 else { return (frame, Result(method: .none, maxGain: 1, coverage: 0, gains: gains, depth: depth)) }
+        guard covered > 0 else {
+            return (frame, Result(method: .none, maxGain: 1, coverage: 0, gains: gains, depth: depth, guarded: guarded))
+        }
 
         // Bands without a reference take their neighbors' gains only when
         // there are neighbors on both sides.
@@ -190,6 +256,6 @@ public enum LeadingBand {
         let maxGain = smooth.compactMap { $0?.max() }.max() ?? 1
         let page = RasterPage(kind: frame.kind, width: w, height: h, resolution: frame.resolution, pixels: out)
         return (page, Result(method: .relative, maxGain: maxGain, coverage: Double(covered) / Double(bands),
-                             gains: smooth, depth: depth))
+                             gains: smooth, depth: depth, guarded: guarded))
     }
 }
