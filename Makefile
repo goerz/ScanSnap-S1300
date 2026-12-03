@@ -9,8 +9,12 @@
 
 PREFIX ?= $(HOME)/.local
 CONFIG_DIR ?= $(HOME)/.config/scansnap
-# The firmware file for `make firmware`, 1300_0C26.nal.
+# The firmware file for `make firmware`, 1300_0C26.nal. Empty means: look in
+# CONFIG_DIR/firmware, then in ScanSnap Manager.
 FIRMWARE ?=
+FIRMWARE_SEARCH = $(CONFIG_DIR)/firmware/1300_0C26.nal \
+	/Applications/ScanSnap/ScanSnap\ Manager.app/Contents/Resources/Firmware/1300_0C26.nal
+EMBEDDED_FIRMWARE = Sources/ScanSnapFirmware/firmware.nal
 FIRMWARE_MD5 := 0132e3264bab0d64eb81b39b564fde6e
 # Raw session folders for the imaging tests (personal documents, never in the
 # repository): a colon-separated list of directories.
@@ -24,6 +28,9 @@ SWIFT ?= swift
 INSTALL ?= install
 MD5 ?= md5 -q
 SWIFTFLAGS ?=
+# SwiftPM caches Package.swift by its text; without this it would not see the
+# embedded firmware arrive or leave.
+MANIFEST_CACHE ?= --manifest-cache none
 # The charset-normalizer extra spares reuse the libmagic that macOS lacks.
 REUSE ?= uvx --from 'reuse[charset-normalizer]' reuse
 # The Command Line Tools keep Swift Testing's macro plugin outside the
@@ -35,16 +42,16 @@ TESTFLAGS ?= $(if $(wildcard $(TESTING_PLUGINS)),-Xswiftc -plugin-path -Xswiftc 
 RELEASE_BIN = $(shell $(SWIFT) build -c release --show-bin-path)/scansnap
 DEBUG_BIN = $(shell $(SWIFT) build --show-bin-path)/scansnap
 
-.PHONY: all build debug install uninstall firmware test hardware-test lint reuse check clean distclean help
+.PHONY: all build debug install uninstall firmware no-firmware test hardware-test lint reuse check clean distclean help
 
 ##@ Build
 
 all build: ## Release build of scansnap
-	$(SWIFT) build -c release --product scansnap $(SWIFTFLAGS)
+	$(SWIFT) build -c release --product scansnap $(MANIFEST_CACHE) $(SWIFTFLAGS)
 	@echo "Built $(RELEASE_BIN)"
 
 debug: ## Debug build of scansnap
-	$(SWIFT) build --product scansnap $(SWIFTFLAGS)
+	$(SWIFT) build --product scansnap $(MANIFEST_CACHE) $(SWIFTFLAGS)
 	@echo "Built $(DEBUG_BIN)"
 
 ##@ Use
@@ -57,26 +64,34 @@ install: build ## Install scansnap into PREFIX/bin
 uninstall: ## Remove PREFIX/bin/scansnap; keep the configuration and firmware
 	rm -f "$(PREFIX)/bin/scansnap"
 
-firmware: ## Copy FIRMWARE (1300_0C26.nal) into CONFIG_DIR/firmware after checking its md5
-	@[ -n "$(FIRMWARE)" ] || { echo "set FIRMWARE to the path of 1300_0C26.nal (in local.mk or on the command line)" >&2; exit 1; }
-	@sum=$$($(MD5) "$(FIRMWARE)") || exit 1; \
-	if [ "$$sum" != "$(FIRMWARE_MD5)" ]; then echo "$(FIRMWARE): md5 $$sum, expected $(FIRMWARE_MD5)" >&2; exit 1; fi
-	$(INSTALL) -d "$(CONFIG_DIR)/firmware"
-	$(INSTALL) -m 644 "$(FIRMWARE)" "$(CONFIG_DIR)/firmware/1300_0C26.nal"
+firmware: ## Find 1300_0C26.nal (FIRMWARE, or the usual places), check its md5, and use it in builds and at runtime
+	@file="$(FIRMWARE)"; \
+	if [ -z "$$file" ]; then for f in $(FIRMWARE_SEARCH); do [ -f "$$f" ] && { file="$$f"; break; }; done; fi; \
+	[ -n "$$file" ] || { echo "no 1300_0C26.nal found; set FIRMWARE to its path (in local.mk or on the command line)" >&2; exit 1; }; \
+	sum=$$($(MD5) "$$file") || exit 1; \
+	if [ "$$sum" != "$(FIRMWARE_MD5)" ]; then echo "$$file: md5 $$sum, expected $(FIRMWARE_MD5)" >&2; exit 1; fi; \
+	echo "Using $$file"; \
+	$(INSTALL) -m 644 "$$file" "$(EMBEDDED_FIRMWARE)" && \
+	$(INSTALL) -d "$(CONFIG_DIR)/firmware" && \
+	{ [ "$$file" -ef "$(CONFIG_DIR)/firmware/1300_0C26.nal" ] || $(INSTALL) -m 644 "$$file" "$(CONFIG_DIR)/firmware/1300_0C26.nal"; }
+	@echo "Builds now embed the firmware: never publish such a binary. 'make no-firmware' undoes this."
+
+no-firmware: ## Build without the firmware embedded (it is still loaded from CONFIG_DIR at runtime)
+	rm -f "$(EMBEDDED_FIRMWARE)"
 
 ##@ Test
 
 test: ## Unit tests (no scanner needed)
-	SCANSNAP_FIXTURES="$(FIXTURES)" $(SWIFT) test $(TESTFLAGS) $(SWIFTFLAGS)
+	SCANSNAP_FIXTURES="$(FIXTURES)" $(SWIFT) test $(MANIFEST_CACHE) $(TESTFLAGS) $(SWIFTFLAGS)
 
 hardware-test: ## Tests that drive the scanner; needs it connected, the chute open, and you at it
-	SCANSNAP_HARDWARE=1 SCANSNAP_FIXTURES="$(FIXTURES)" $(SWIFT) test -c release $(TESTFLAGS) $(SWIFTFLAGS) --no-parallel --filter Hardware
+	SCANSNAP_HARDWARE=1 SCANSNAP_FIXTURES="$(FIXTURES)" $(SWIFT) test -c release $(MANIFEST_CACHE) $(TESTFLAGS) $(SWIFTFLAGS) --no-parallel --filter Hardware
 
 ##@ Check
 
 lint: ## Build from scratch and fail on any compiler warning in Sources/ or Tests/
 	@$(SWIFT) package clean
-	@out=$$($(SWIFT) build --build-tests $(TESTFLAGS) $(SWIFTFLAGS) 2>&1); status=$$?; \
+	@out=$$($(SWIFT) build --build-tests $(MANIFEST_CACHE) $(TESTFLAGS) $(SWIFTFLAGS) 2>&1); status=$$?; \
 	warnings=$$(grep -E "^$(CURDIR)/(Sources|Tests)/.*: warning:" <<<"$$out" | sort -u); \
 	if [ $$status -ne 0 ]; then echo "$$out" >&2; exit $$status; fi; \
 	if [ -n "$$warnings" ]; then echo "$$warnings" >&2; exit 1; fi; \

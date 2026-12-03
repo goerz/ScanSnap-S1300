@@ -24,7 +24,7 @@ The S1300 has no firmware of its own: the computer uploads 64 KB to it every tim
 ~/.config/scansnap/firmware/1300_0C26.nal
 ```
 
-or let `make firmware FIRMWARE=/path/to/1300_0C26.nal` copy it there. The tool refuses any file whose md5 is not `0132e3264bab0d64eb81b39b564fde6e`.
+or run `make firmware`, which finds the file there or in an installed ScanSnap Manager (or takes `FIRMWARE=/path/to/1300_0C26.nal`), checks it, and puts a copy into the source tree. Builds made after that carry the firmware inside the binary, so the installed tool needs no separate file. PFU's license does not allow passing the firmware on, so never publish or share such a binary; `make no-firmware` removes the copy again. The tool refuses any firmware whose md5 is not `0132e3264bab0d64eb81b39b564fde6e`.
 
 ## A first scan
 

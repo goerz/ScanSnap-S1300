@@ -3,7 +3,18 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 
+import Foundation
 import PackageDescription
+
+// The firmware is embedded when `make firmware` has put a checked copy into
+// Sources/ScanSnapFirmware (git-ignored). SwiftPM caches this manifest by its
+// text, so the Makefile builds with `--manifest-cache none` to notice the file
+// arriving or leaving.
+// The copy keeps a name SwiftPM can turn into an accessor.
+let firmwareFile = "firmware.nal"
+let embedsFirmware = FileManager.default.fileExists(
+    atPath: Context.packageDirectory + "/Sources/ScanSnapFirmware/" + firmwareFile
+)
 
 let package = Package(
     name: "ScanSnap",
@@ -32,11 +43,18 @@ let package = Package(
             name: "ScanSnapMac",
             dependencies: ["ScanSnapCore", "ScanSnapImaging"]
         ),
+        // The scanner firmware, when a local copy is present at build time.
+        .target(
+            name: "ScanSnapFirmware",
+            resources: embedsFirmware ? [.embedInCode(firmwareFile)] : [],
+            swiftSettings: embedsFirmware ? [.define("SCANSNAP_EMBEDDED_FIRMWARE")] : []
+        ),
         // The command line: options, settings resolution, the session.
         .target(
             name: "ScanSnapCLI",
             dependencies: [
                 "ScanSnapCore",
+                "ScanSnapFirmware",
                 "ScanSnapImaging",
                 "ScanSnapMac",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),

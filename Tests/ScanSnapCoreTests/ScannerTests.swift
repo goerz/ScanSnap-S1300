@@ -239,3 +239,9 @@ let identityReply: [UInt8] = Array("FUJITSU ScanSnap S1300   ".utf8) + [UInt8](r
         #expect(t.isComplete)
     }
 }
+
+@Suite struct FirmwareLoading {
+    @Test func embeddedFirmwareIsCheckedToo() {
+        #expect(throws: DeviceError.self) { try Firmware.load(embedded: [UInt8](repeating: 0, count: 0x10100)) }
+    }
+}

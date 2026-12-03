@@ -18,6 +18,15 @@ public struct Firmware: Sendable {
         payload.reduce(0) { $0 &+ $1 }
     }
 
+    /// The firmware built into the binary if there is one, otherwise the
+    /// file at `defaultURL`. Either is refused unless its md5 matches.
+    public static func load(embedded: [UInt8]?) throws(DeviceError) -> Firmware {
+        if let embedded {
+            return try Firmware(fileData: embedded, origin: "the firmware built into scansnap")
+        }
+        return try Firmware(contentsOf: defaultURL)
+    }
+
     public static var defaultURL: URL {
         ProfileStore.defaultConfigDirectory.appending(path: "firmware/\(fileName)")
     }

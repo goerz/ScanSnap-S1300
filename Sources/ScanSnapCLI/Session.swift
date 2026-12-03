@@ -4,6 +4,7 @@
 import Foundation
 import IOKit
 import ScanSnapCore
+import ScanSnapFirmware
 import ScanSnapMac
 
 /// A scanner that appeared on the bus, and how to open it.
@@ -49,7 +50,7 @@ struct DeviceEnvironment: Sendable {
                 continuation.onTermination = { _ in task.cancel() }
             }
         },
-        firmware: { () throws(DeviceError) -> Firmware in try Firmware(contentsOf: Firmware.defaultURL) }
+        firmware: { () throws(DeviceError) -> Firmware in try Firmware.load(embedded: EmbeddedFirmware.fileData) }
     )
 
     private static func connection(_ service: io_service_t) -> ScannerConnection {
