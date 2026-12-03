@@ -29,6 +29,7 @@ public final class ScannerMonitor: Sendable {
     private let firmware: @Sendable () throws(DeviceError) -> Firmware
     private let stopRequested = Atomic<Bool>(false)
     private let scanRequested = Atomic<Bool>(false)
+    private let feedStopRequested = Atomic<Bool>(false)
     public let pollInterval: TimeInterval
     /// Whether a button press with paper in the chute starts a scan.
     public let scanOnButton: Bool
@@ -52,6 +53,18 @@ public final class ScannerMonitor: Sendable {
     }
 
     public var isStopRequested: Bool { stopRequested.load(ordering: .sequentiallyConsistent) }
+
+    /// Asks a running scan to pull in no further sheet. The sheet being read
+    /// is finished, and the monitor goes on polling. Safe from any thread.
+    public func stopFeed() {
+        feedStopRequested.store(true, ordering: .sequentiallyConsistent)
+    }
+
+    /// Whether the scan should end after the current sheet: the feed or the
+    /// whole monitor was asked to stop.
+    public var shouldEndFeed: Bool {
+        isStopRequested || feedStopRequested.load(ordering: .sequentiallyConsistent)
+    }
 
     /// The attach sequence. Returns the `.connected` event.
     public func attach(_ scanner: Scanner) throws(DeviceError) -> ScannerEvent {
@@ -101,7 +114,8 @@ public final class ScannerMonitor: Sendable {
                     if now != last { scanner.trace?("1b 33: \(hex(now.bytes))  \(now.summary)") }
                     last = now
                     let requested = scanRequested.exchange(false, ordering: .sequentiallyConsistent)
-                    if let scan, requested || (scanOnButton && pressed && now.paperInHopper) {
+                    if let scan, !isStopRequested, requested || (scanOnButton && pressed && now.paperInHopper) {
+                        feedStopRequested.store(false, ordering: .sequentiallyConsistent)
                         try scan(scanner, usbPower)
                         // Read the sensors afresh, so the next poll reports
                         // what the scan left (an empty chute, usually).

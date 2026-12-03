@@ -46,13 +46,19 @@ let package = Package(
             name: "scansnap",
             dependencies: ["ScanSnapCLI"]
         ),
+        // A scanner in software, for the tests of both layers.
+        .target(
+            name: "ScanSnapTestSupport",
+            dependencies: ["ScanSnapCore"],
+            path: "Tests/ScanSnapTestSupport"
+        ),
         .testTarget(
             name: "ScanSnapCoreTests",
-            dependencies: ["ScanSnapCore"]
+            dependencies: ["ScanSnapCore", "ScanSnapTestSupport"]
         ),
         .testTarget(
             name: "ScanSnapCLITests",
-            dependencies: ["ScanSnapCLI", "ScanSnapCore"]
+            dependencies: ["ScanSnapCLI", "ScanSnapCore", "ScanSnapTestSupport"]
         ),
     ],
     swiftLanguageModes: [.v6]

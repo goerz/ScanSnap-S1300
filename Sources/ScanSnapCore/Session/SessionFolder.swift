@@ -19,6 +19,9 @@ public final class SessionFolder: @unchecked Sendable {
     private var batches: [[String: TOMLValue]] = []
     private var records: [[String: TOMLValue]] = []
     private var errors: [String] = []
+    /// A descriptor of the folder holding an exclusive `flock` while the
+    /// session runs, so that the cleanup of a concurrent run passes it by.
+    private var lockDescriptor: Int32 = -1
 
     public static var defaultRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -39,6 +42,7 @@ public final class SessionFolder: @unchecked Sendable {
             do {
                 try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
                 let folder = SessionFolder(url: url, created: date, settingsTOML: settingsTOML)
+                folder.holdFolder()
                 try folder.writeRecord()
                 return folder
             } catch CocoaError.fileWriteFileExists {
@@ -55,6 +59,75 @@ public final class SessionFolder: @unchecked Sendable {
         header["created"] = .string(ISO8601DateFormatter().string(from: created))
     }
 
+    deinit { unlock() }
+
+    private func holdFolder() {
+        let fd = open(url.path, O_RDONLY)
+        guard fd >= 0 else { return }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            lockDescriptor = fd
+        } else {
+            close(fd)
+        }
+    }
+
+    /// Releases the folder for cleanup by later runs.
+    public func unlock() {
+        guard lockDescriptor >= 0 else { return }
+        close(lockDescriptor)
+        lockDescriptor = -1
+    }
+
+    /// Whether a running session holds the folder.
+    static func isInUse(_ url: URL) -> Bool {
+        let fd = open(url.path, O_RDONLY)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            flock(fd, LOCK_UN)
+            return false
+        }
+        return errno == EWOULDBLOCK
+    }
+
+    /// When a session folder was created, from its name
+    /// (`YYYY-MM-DD-HHMMSS`, maybe with `-N`). Nil for any other name, which
+    /// the cleanup never touches.
+    public static func creationDate(ofFolderNamed name: String) -> Date? {
+        let parts = name.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 4 || parts.count == 5,
+              parts[0].count == 4, parts[1].count == 2, parts[2].count == 2, parts[3].count == 6,
+              parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) })
+        else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        return formatter.date(from: parts[0...3].joined(separator: "-"))
+    }
+
+    /// Removes the session folders under `root` created more than `age`
+    /// before `now`, except `keeping` and those a running session holds.
+    /// Returns the folders removed.
+    @discardableResult
+    public static func removeExpired(root: URL = defaultRoot, olderThan age: TimeSpan, now: Date = Date(),
+                                     keeping: URL? = nil) -> [URL] {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
+        ) else { return [] }
+        let kept = keeping?.standardizedFileURL.resolvingSymlinksInPath().path
+        var removed: [URL] = []
+        for url in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                  let created = creationDate(ofFolderNamed: url.lastPathComponent),
+                  now.timeIntervalSince(created) > age.seconds,
+                  url.standardizedFileURL.resolvingSymlinksInPath().path != kept,
+                  !isInUse(url)
+            else { continue }
+            if (try? FileManager.default.removeItem(at: url)) != nil { removed.append(url) }
+        }
+        return removed
+    }
+
     /// Facts about the scanner and the scan for the `[session]` table.
     public func describe(_ values: [String: TOMLValue]) {
         lock.withLock { header.merge(values) { $1 } }
@@ -65,12 +138,22 @@ public final class SessionFolder: @unchecked Sendable {
         String(format: "sheet-%03d-%@.ppm", sheet, side.rawValue)
     }
 
-    /// Records a calibration (one per batch).
-    public func recordBatch(_ batch: Int, calibration: CalibrationReport?, targets: CalibrationTargets) {
-        var t: [String: TOMLValue] = ["batch": .integer(Int64(batch))]
+    /// Records a batch: the state of acquisition that the raw pages depend
+    /// on (calibration version, targets, resolution, power, firmware), so
+    /// that a stored correction can tell whether it fits them, and what the
+    /// calibration found.
+    public func recordBatch(_ batch: Int, calibration: CalibrationReport?, targets: CalibrationTargets,
+                            resolution: Int, usbPower: Bool) {
+        var t: [String: TOMLValue] = [
+            "batch": .integer(Int64(batch)),
+            "calibration_version": .integer(Int64(Acquisition.calibrationVersion)),
+            "white_target": .array(targets.white.map { .float($0) }),
+            "channel_balance": .array(targets.channelBalance.map { .float($0) }),
+            "resolution": .integer(Int64(resolution)),
+            "power": .string(usbPower ? "usb" : "ac"),
+            "firmware_md5": .string(Firmware.md5),
+        ]
         if let c = calibration {
-            t["white_target"] = .array(targets.white.map { .float($0) })
-            t["channel_balance"] = .array(targets.channelBalance.map { .float($0) })
             t["analog_offset"] = .array(c.analogOffset.map { .integer(Int64($0)) })
             t["analog_gain"] = .array(c.analogGain.map { .integer(Int64($0)) })
             t["fine_rounds"] = .integer(Int64(c.fineRounds))
@@ -148,7 +231,7 @@ public final class SessionFolder: @unchecked Sendable {
         table(header, order: ["created", "model", "power", "resolution", "native_resolution", "front_lead_in_lines"])
         for b in batches {
             lines += ["", "[[session.batch]]"]
-            table(b, order: ["batch"])
+            table(b, order: ["batch", "calibration_version", "white_target", "channel_balance", "resolution", "power", "firmware_md5"])
         }
         for r in records {
             lines += ["", "[[session.page]]"]
@@ -159,7 +242,7 @@ public final class SessionFolder: @unchecked Sendable {
 
     /// Binary PPM (P6), 8 bits per channel.
     static func writePPM(_ page: PageBuffer, to url: URL) throws {
-        var data = Data("P6\n\(page.width) \(page.height)\n255\n".utf8)
+        var data = Data(PPMHeader.text(width: page.width, height: page.height).utf8)
         page.withPixels { data.append($0) }
         try data.write(to: url)
     }

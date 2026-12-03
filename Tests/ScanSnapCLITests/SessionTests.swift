@@ -1,0 +1,268 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import Synchronization
+import Testing
+@testable import ScanSnapCLI
+@testable import ScanSnapCore
+import ScanSnapTestSupport
+
+/// A scanner on a simulated bus: it arrives when the session starts watching,
+/// and the test drives the session through `send` and the simulator.
+final class SimulatedBus: @unchecked Sendable {
+    let transport: any USBTransport
+    let released = Atomic<Int>(0)
+
+    init(_ transport: any USBTransport) {
+        self.transport = transport
+    }
+
+    var environment: DeviceEnvironment {
+        DeviceEnvironment(
+            isPresent: { true },
+            watch: {
+                AsyncStream { continuation in
+                    continuation.yield(.arrived(self.connection))
+                }
+            },
+            firmware: { () throws(DeviceError) -> Firmware in Firmware(uncheckedPayload: []) }
+        )
+    }
+
+    var connection: ScannerConnection {
+        ScannerConnection(open: { _ in self.transport }, release: { self.released.add(1, ordering: .sequentiallyConsistent) })
+    }
+}
+
+/// Runs a session against `bus` while `drive` acts on it, and returns how it
+/// ended, what it printed, and the folder root.
+private func runSession(
+    _ bus: SimulatedBus, once: Bool = false, arguments: [String] = [],
+    drive: @escaping @Sendable (Session, Capture) async throws -> Void
+) async throws -> (outcome: SessionMachine.Outcome, output: String, session: Session, root: URL) {
+    let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-session-\(UUID().uuidString)")
+    let resolved = try settings(["--simplex"] + arguments)
+    let capture = Capture()
+    let console = Console(level: .verbose, sink: capture, isTerminal: false)
+    var options = Session.Options()
+    options.once = once
+    options.attachTerminal = false
+    options.interactive = true
+    options.folderRoot = root
+    options.environment = [:]
+    let session = Session(settings: resolved.settings, console: console, options: options,
+                          settingsTOML: resolved.renderTOML(), devices: bus.environment)
+    let driver = Task {
+        do {
+            try await drive(session, capture)
+        } catch {
+            // End the session rather than hang the test.
+            session.send(.interrupt)
+            session.send(.interrupt)
+        }
+    }
+    let outcome = try await session.run()
+    driver.cancel()
+    _ = session.closeFolder()
+    return (outcome, capture.text, session, root)
+}
+
+/// Waits until the session has printed `text`.
+private func until(_ capture: Capture, prints text: String, seconds: Double = 20) async throws {
+    let end = Date().addingTimeInterval(seconds)
+    while !capture.snapshot.contains(text) {
+        guard Date() < end else {
+            Issue.record("timed out waiting for \"\(text)\"; output so far:\n\(capture.snapshot)")
+            throw CancellationError()
+        }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+}
+
+private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner {
+    let mode = try #require(ScanMode.select(resolution: 300, usbPower: false))
+    return SimulatedScanner(mode: mode, sheets: sheets, sheetLines: lines)
+}
+
+@Suite(.serialized) struct SessionRuns {
+    @Test func buttonScansAndEnterFinishes() async throws {
+        let sim = try simulator(sheets: 2)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "chute empty, 2 pages so far")
+            session.send(.line(""))
+        }
+        #expect(result.outcome == .finished(name: nil))
+        #expect(result.session.pageFiles.map(\.lastPathComponent) == ["sheet-001-front.ppm", "sheet-002-front.ppm"])
+        #expect(result.output.contains("scansnap: scanning, sheet 2 (1 pages)"))
+        #expect(result.output.contains(SessionMachine.savePrompt))
+        #expect(bus.released.load(ordering: .sequentiallyConsistent) == 1)
+        // The lamp went off after the stack.
+        #expect(sim.commands.contains(0xd0))
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func interruptDuringTheFeedStopsAfterTheSheetAndKeepsWaiting() async throws {
+        let sim = try simulator(sheets: 4, lines: 400)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "scanning, sheet 1")
+            session.send(.interrupt)
+            try await until(out, prints: "feed stopped, 1 pages so far")
+            // Back to waiting: the button scans the rest.
+            sim.pressButton()
+            try await until(out, prints: "chute empty, 4 pages so far")
+            session.send(.endOfInput)
+        }
+        #expect(result.outcome == .finished(name: nil))
+        #expect(result.session.pageFiles.count == 4)
+        #expect(sim.sheetsInChute == 0)
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func interruptWhileWaitingCancelsAndKeepsThePages() async throws {
+        let sim = try simulator(sheets: 1)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "chute empty, 1 pages so far")
+            session.send(.interrupt)
+        }
+        #expect(result.outcome == .cancelled)
+        let folder = try #require(result.session.folder)
+        #expect(FileManager.default.fileExists(atPath: folder.url.appending(path: "sheet-001-front.ppm").path))
+        do {
+            try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome,
+                                         console: Console(level: .quiet, sink: Capture()), stdout: Capture())
+            Issue.record("a cancelled session must not exit 0")
+        } catch let error as ExitError {
+            #expect(error.status == .cancelled)
+            #expect(error.message.contains("scansnap --reprocess \(folder.url.path)"))
+        }
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func closingTheChuteMidSheetDiscardsThatSheetAndFinishes() async throws {
+        let sim = try simulator(sheets: 3, lines: 200)
+        sim.fail(atBlock: 3, .unplug)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { _, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+        }
+        #expect(result.outcome == .finished(name: nil))
+        #expect(result.session.pageFiles.isEmpty)
+        #expect(result.output.contains("warning: the chute closed while reading sheet 1. That sheet is discarded"))
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func aJamIsReportedAndTheSessionGoesOn() async throws {
+        let sim = try simulator(sheets: 2, lines: 200)
+        sim.fail(atBlock: 2, .jam)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "reload the stack from sheet 1 and press Scan")
+            try await until(out, prints: "0 pages so far.")
+            // The jammed sheet is reloaded with the rest.
+            sim.load(sheets: 1)
+            sim.pressButton()
+            try await until(out, prints: "chute empty, 2 pages so far")
+            session.send(.line("statement"))
+        }
+        #expect(result.outcome == .finished(name: "statement"))
+        #expect(result.session.pageFiles.map(\.lastPathComponent) == ["sheet-001-front.ppm", "sheet-002-front.ppm"])
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func closingTheChuteWithoutFinishOnCloseKeepsWaiting() async throws {
+        let sim = try simulator(sheets: 1)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus, arguments: ["-s", "scan.finish_on_close=false"]) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "chute empty, 1 pages so far")
+            sim.unplug()
+            try await until(out, prints: "waiting for the scanner (open the chute to continue)")
+            try await Task.sleep(for: .milliseconds(200))
+            session.send(.terminate)
+        }
+        #expect(result.outcome == .finished(name: nil))
+        #expect(result.session.pageFiles.count == 1)
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func onceWithAnEmptyChuteSavesNothing() async throws {
+        let sim = try simulator(sheets: 0)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus, once: true) { _, _ in }
+        #expect(result.outcome == .finished(name: nil))
+        #expect(result.session.folder == nil)
+        #expect(throws: ExitError.self) {
+            try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome,
+                                         console: Console(level: .quiet, sink: Capture()), stdout: Capture())
+        }
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func onceScansTheStackAndPrintsThePages() async throws {
+        let sim = try simulator(sheets: 2)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus, once: true) { _, _ in }
+        #expect(result.outcome == .finished(name: nil))
+        let stdout = Capture()
+        try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome,
+                                     console: Console(level: .quiet, sink: Capture()), stdout: stdout)
+        #expect(stdout.snapshot.split(separator: "\n").map { ($0 as Substring).hasSuffix(".ppm") } == [true, true])
+        try? FileManager.default.removeItem(at: result.root)
+    }
+}
+
+@Suite struct ConsolePrompt {
+    @Test func statusLinesKeepThePromptLast() {
+        let out = Capture()
+        let console = Console(level: .normal, sink: out, isTerminal: true)
+        console.showPrompt("Save as: ")
+        console.status("paper in the chute")
+        #expect(out.snapshot == "Save as: \r\u{1b}[Kscansnap: paper in the chute\nSave as: ")
+        console.promptAnswered(endOfInput: true)
+        console.status("done")
+        #expect(out.snapshot.hasSuffix("Save as: \nscansnap: done\n"))
+    }
+}
+
+@Suite struct RecordedSessions {
+    /// `scansnap --once` with an empty chute, as recorded on the S1300 on
+    /// 2026-12-03 (firmware already loaded, AC power): connect, five ingest
+    /// attempts answered "no paper", no lamp, and the session ends with no
+    /// pages. The status polls between the steps depend on timing, and the
+    /// text of the identity reply is reconstructed (the log kept its length).
+    @Test func onceWithAnEmptyChute() async throws {
+        let ingest: [USBStep] = [.write([0x1b, 0xd4]), .read([0x06]), .write([0x01]), .read([0x15])]
+        let script = ScriptedTransport(
+            [
+                .readError(.timeout),
+                .write([0x1b, 0x03]), .read([0x98, 0x42]),
+                .write([0x1b, 0x13]), .read(Array("FUJITSU ScanSnap S1300     0M00".utf8) + [0]),
+                .write([0x1b, 0x03]), .read([0x18, 0x00]),
+                .write([0x1b, 0x33]), .read([0x40, 0x70, 0x00, 0x00]),
+            ] + Array(repeating: ingest, count: 5).flatMap { $0 },
+            idle: (write: [0x1b, 0x33], reply: [0x40, 0x70, 0x00, 0x00])
+        )
+        let bus = SimulatedBus(script)
+        let result = try await runSession(bus, once: true) { _, _ in }
+        #expect(script.failure == nil)
+        #expect(script.isComplete)
+        #expect(script.closed)
+        #expect(result.outcome == .finished(name: nil))
+        #expect(result.session.folder == nil)
+        #expect(result.output.contains("ScanSnap S1300 connected, firmware loaded"))
+    }
+}

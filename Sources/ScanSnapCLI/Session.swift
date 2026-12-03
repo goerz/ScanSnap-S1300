@@ -6,51 +6,119 @@ import IOKit
 import ScanSnapCore
 import ScanSnapMac
 
+/// A scanner that appeared on the bus, and how to open it.
+struct ScannerConnection: Sendable {
+    /// Opens the device. A device that went away throws
+    /// `.transport(.disconnected)`.
+    let open: @Sendable (_ trace: (@Sendable (String) -> Void)?) throws(DeviceError) -> any USBTransport
+    /// Called once the connection is no longer needed, opened or not.
+    let release: @Sendable () -> Void
+}
+
+/// Where scanners come from: the USB bus, or a simulation in tests.
+struct DeviceEnvironment: Sendable {
+    enum Notice: Sendable {
+        case arrived(ScannerConnection)
+        case removed
+    }
+
+    /// Whether a scanner is connected right now.
+    let isPresent: @Sendable () -> Bool
+    /// Arrivals and removals; a scanner already connected arrives at once.
+    let watch: @Sendable () -> AsyncStream<Notice>
+    let firmware: @Sendable () throws(DeviceError) -> Firmware
+
+    /// The real scanner, through IOKit and IOUSBHost.
+    static let usb = DeviceEnvironment(
+        isPresent: {
+            guard let service = DeviceWatcher.currentDevice() else { return false }
+            IOObjectRelease(service)
+            return true
+        },
+        watch: {
+            AsyncStream { continuation in
+                let watcher = DeviceWatcher()
+                let task = Task {
+                    for await event in watcher.events {
+                        switch event {
+                        case let .arrived(service): continuation.yield(.arrived(connection(service)))
+                        case .removed: continuation.yield(.removed)
+                        }
+                    }
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
+        },
+        firmware: { () throws(DeviceError) -> Firmware in try Firmware(contentsOf: Firmware.defaultURL) }
+    )
+
+    private static func connection(_ service: io_service_t) -> ScannerConnection {
+        ScannerConnection(
+            open: { (trace: (@Sendable (String) -> Void)?) throws(DeviceError) -> any USBTransport in
+                do {
+                    return try IOUSBHostTransport.open(service: service, retryFor: 5, trace: trace)
+                } catch OpenError.gone {
+                    throw .transport(.disconnected)
+                } catch {
+                    throw .transport(.failed(String(describing: error)))
+                }
+            },
+            release: { IOObjectRelease(service) }
+        )
+    }
+}
+
 /// Everything the session reacts to, merged into one stream.
 enum SessionInput: Sendable {
-    case device(DeviceWatcher.Event)
-    case scanner(ScannerEvent)
-    /// The device thread ended and released the device.
-    case released
-    /// A scan of the chute ended; `sheets` is 0 when it was empty.
-    case batchFinished(sheets: Int)
-    case line(String)
-    case endOfInput
-    case signal(Int32)
+    case device(DeviceEnvironment.Notice)
+    case event(SessionMachine.Input)
 }
 
 /// One run of `scansnap`: wait for the scanner, connect, and react to the
-/// button, the keyboard, signals, and the chute. Scans go to the session
-/// folder; saving a document arrives in M4.
-final class Session {
+/// button, the keyboard, signals, and the chute, as `SessionMachine`
+/// decides. Scans go to the session folder; saving a document arrives in M4.
+final class Session: @unchecked Sendable {
+    struct Options {
+        var noWait = false
+        var once = false
+        /// Read lines from stdin and handle SIGINT, SIGTERM, SIGHUP. Off in
+        /// tests, which send the inputs themselves.
+        var attachTerminal = true
+        var interactive = isatty(0) != 0
+        var folderRoot = SessionFolder.defaultRoot
+        var environment = ProcessInfo.processInfo.environment
+    }
+
     let settings: Settings
     let console: Console
-    let noWait: Bool
-    let once: Bool
+    let options: Options
     let settingsTOML: String
+    let devices: DeviceEnvironment
     private let state = ScanState()
     private(set) var folder: SessionFolder?
+    private var machine: SessionMachine
 
     private let inputs: AsyncStream<SessionInput>
     private let feed: AsyncStream<SessionInput>.Continuation
     private var signalSources: [any DispatchSourceSignal] = []
-    private var watcher: DeviceWatcher?
     private var monitor: ScannerMonitor?
-    private var connected = false
 
-    init(settings: Settings, console: Console, noWait: Bool, once: Bool, settingsTOML: String) {
+    init(settings: Settings, console: Console, options: Options, settingsTOML: String,
+         devices: DeviceEnvironment = .usb) {
         self.settings = settings
         self.console = console
-        self.noWait = noWait
-        self.once = once
+        self.options = options
         self.settingsTOML = settingsTOML
+        self.devices = devices
+        machine = SessionMachine(once: options.once, finishOnClose: settings.scan.finishOnClose,
+                                 interactive: options.interactive)
         (inputs, feed) = AsyncStream.makeStream(of: SessionInput.self, bufferingPolicy: .unbounded)
     }
 
-    enum Outcome {
-        case finished
-        case cancelled
-        case failed(String)
+    /// Feeds an input to the session, as stdin and the signal handlers do.
+    /// Safe from any thread.
+    func send(_ input: SessionMachine.Input) {
+        feed.yield(.event(input))
     }
 
     /// The raw page files written so far.
@@ -61,6 +129,7 @@ final class Session {
     func closeFolder() -> [String] {
         guard let folder else { return [] }
         let errors = folder.waitUntilWritten()
+        folder.unlock()
         if state.files.isEmpty {
             try? FileManager.default.removeItem(at: folder.url)
             self.folder = nil
@@ -68,167 +137,108 @@ final class Session {
         return errors
     }
 
-    func run() async throws -> Outcome {
-        if let present = DeviceWatcher.currentDevice() {
-            IOObjectRelease(present)
-        } else if noWait {
-            throw ExitError(.noScanner, "no scanner connected (open the chute to power it on)")
-        } else {
+    func run() async throws -> SessionMachine.Outcome {
+        if !devices.isPresent() {
+            if options.noWait {
+                throw ExitError(.noScanner, "no scanner connected (open the chute to power it on)")
+            }
             console.status("waiting for the scanner (open the chute to power it on)")
         }
         do {
-            folder = try SessionFolder.create(settingsTOML: settingsTOML)
+            folder = try SessionFolder.create(root: options.folderRoot, settingsTOML: settingsTOML)
         } catch {
             throw ExitError(.error, "cannot create the session folder: \(error.localizedDescription)")
         }
-        installSignalHandlers()
-        // --once scans what is in the chute and ends by itself; stdin is not
-        // part of it, so a script's closed stdin does not end it early.
-        if !once { startReadingStandardInput() }
-        let watcher = DeviceWatcher()
-        self.watcher = watcher
-        let feed = self.feed
-        Task.detached {
-            for await event in watcher.events { feed.yield(.device(event)) }
+        if options.attachTerminal {
+            installSignalHandlers()
+            // --once scans what is in the chute and ends by itself; stdin is
+            // not part of it, so a script's closed stdin does not end it early.
+            if !options.once { startReadingStandardInput() }
         }
-
-        var finishing: Outcome?
-        var deviceThreadRunning = false
         defer { removeSignalHandlers() }
+        let feed = self.feed
+        let notices = devices.watch()
+        let watching = Task.detached {
+            for await notice in notices { feed.yield(.device(notice)) }
+        }
+        defer { watching.cancel() }
 
         for await input in inputs {
+            let effects: [SessionMachine.Effect]
             switch input {
-            case let .device(.arrived(service)):
-                guard !deviceThreadRunning, finishing == nil else {
-                    IOObjectRelease(service)
-                    continue
+            case let .device(.arrived(connection)):
+                effects = machine.handle(.scannerArrived)
+                if effects.contains(.startDevice) {
+                    startDeviceThread(connection)
+                } else {
+                    connection.release()
                 }
-                deviceThreadRunning = true
-                startDeviceThread(service: service)
-
             case .device(.removed):
                 console.detail("scanner removed from the bus")
-
-            case let .scanner(event):
-                if let outcome = handle(event) { finishing = finishing ?? outcome }
-
-            case let .batchFinished(sheets):
-                if once {
-                    if finishing == nil { finishing = .finished }
-                    _ = stopDevice(running: deviceThreadRunning)
-                } else if sheets == 0 {
-                    console.status("the chute is empty. Load paper and press Scan.")
-                } else {
-                    console.status("chute empty, \(state.pageCount) pages so far. Load more and press Scan, or save.")
+                continue
+            case let .event(event):
+                switch event {
+                case .line: console.promptAnswered()
+                case .endOfInput: console.promptAnswered(endOfInput: true)
+                default: break
                 }
-
-            case .released:
-                deviceThreadRunning = false
-                monitor = nil
-                connected = false
-                if let finishing { return finishing }
-
-            case .line, .endOfInput:
-                if finishing == nil { finishing = .finished }
-                if !stopDevice(running: deviceThreadRunning) { return finishing! }
-
-            case let .signal(number):
-                let outcome: Outcome = number == SIGINT ? .cancelled : .finished
-                if finishing == nil { finishing = outcome }
-                if !stopDevice(running: deviceThreadRunning) { return finishing! }
+                effects = machine.handle(event)
+            }
+            for effect in effects {
+                switch effect {
+                case let .status(message): console.status(message)
+                case let .detail(message): console.detail(message)
+                case let .warning(message): console.warning(message)
+                case let .prompt(text): console.showPrompt(text)
+                case .startDevice: break
+                case .requestScan: monitor?.requestScan()
+                case .stopFeed: monitor?.stopFeed()
+                case .stopDevice: monitor?.stop()
+                case let .end(outcome): return outcome
+                }
             }
         }
-        return finishing ?? .finished
+        return .finished(name: nil)
     }
 
-    /// Asks the device thread to stop. Returns false if none is running.
-    private func stopDevice(running: Bool) -> Bool {
-        guard running else { return false }
-        monitor?.stop()
-        return true
-    }
-
-    /// Reports a scanner event; returns an outcome when it ends the session.
-    private func handle(_ event: ScannerEvent) -> Outcome? {
-        switch event {
-        case let .connected(model, uploaded, usbPower):
-            connected = true
-            let name = model.isEmpty ? "ScanSnap S1300" : model
-            folder?.describe(["model": .string(name), "power": .string(usbPower ? "usb" : "ac")])
-            console.status("\(name) connected, firmware loaded")
-            console.detail(uploaded ? "firmware uploaded" : "firmware was already loaded")
-            console.detail(usbPower ? "power: USB bus" : "power: AC adapter")
-            if once {
-                console.status("scanning the chute")
-            } else {
-                console.status("ready. Load paper and press Scan. Enter saves, Ctrl+C cancels.")
-            }
-        case let .buttonPressed(paper):
-            if !paper {
-                console.status("Scan pressed, but the chute is empty. Load paper and press Scan.")
-            }
-        case .paperLoaded: console.status("paper in the chute")
-        case .paperRemoved: console.status("chute empty")
-        case .coverOpened: console.status("the cover is open; close it to continue")
-        case .coverClosed: console.status("cover closed")
-        case .asleep: console.detail("scanner asleep (it wakes on the next command)")
-        case .awake: console.detail("scanner awake")
-        case .disconnected:
-            if connected {
-                console.status("chute closed")
-            } else {
-                console.status("the scanner disconnected while connecting")
-            }
-            if settings.scan.finishOnClose { return .finished }
-            console.status("waiting for the scanner (open the chute to continue)")
-        case let .failed(error):
-            return .failed(error.description)
-        case .stopped:
-            break
-        }
-        return nil
-    }
-
-    private func startDeviceThread(service: io_service_t) {
-        let monitor = ScannerMonitor { () throws(DeviceError) -> Firmware in
-            try Firmware(contentsOf: Firmware.defaultURL)
-        }
+    private func startDeviceThread(_ connection: ScannerConnection) {
+        let firmware = devices.firmware
+        let monitor = ScannerMonitor { () throws(DeviceError) -> Firmware in try firmware() }
         self.monitor = monitor
-        if once { monitor.requestScan() }
         let scan = scanAction(monitor: monitor)
         let feed = self.feed
         let console = self.console
         let verbose = console.level == .verbose
         let start = Date()
-        let stamp: @Sendable (String) -> Void = { console.detail(String(format: "usb %7.3f s: ", Date().timeIntervalSince(start)) + $0) }
+        let stamp: @Sendable (String) -> Void = {
+            console.detail(String(format: "usb %7.3f s: ", Date().timeIntervalSince(start)) + $0)
+        }
         Task.detached { () async -> Void in
             await DeviceThread.run(name: "scansnap.usb") { () -> Void in
-                defer { IOObjectRelease(service) }
-                let transport: IOUSBHostTransport
-                do {
-                    transport = try IOUSBHostTransport.open(service: service, retryFor: 5, trace: verbose ? { stamp($0) } : nil)
-                } catch OpenError.gone {
-                    feed.yield(.scanner(.disconnected))
-                    return
+                defer { connection.release() }
+                let transport: any USBTransport
+                do throws(DeviceError) {
+                    transport = try connection.open(verbose ? stamp : nil)
                 } catch {
-                    feed.yield(.scanner(.failed(.transport(.failed(String(describing: error))))))
+                    feed.yield(.event(.scanner(error.isDisconnect ? .disconnected : .failed(error))))
                     return
                 }
                 defer { transport.close() }
                 let scanner = Scanner(transport: transport)
-                if verbose { scanner.trace = { stamp($0) } }
-                monitor.run(scanner, report: { feed.yield(.scanner($0)) }, scan: scan)
+                if verbose { scanner.trace = stamp }
+                monitor.run(scanner, report: { feed.yield(.event(.scanner($0))) }, scan: scan)
             }
-            feed.yield(.released)
+            feed.yield(.event(.released))
         }
     }
 
     /// What the device thread does when a scan is asked for: scan the stack
-    /// into the session folder, then report how many sheets it read.
+    /// into the session folder, then report how many sheets it read. A feed
+    /// error that leaves the scanner on the bus is reported and the session
+    /// goes on; a disconnect ends the monitor.
     private func scanAction(monitor: ScannerMonitor) -> @Sendable (ScanSnapCore.Scanner, Bool) throws(DeviceError) -> Void {
         let state = self.state
         let feed = self.feed
-        let console = self.console
         let folder = self.folder!
         let resolution = settings.scan.resolution
         let sides: [Side] = switch settings.scan.sides {
@@ -236,40 +246,51 @@ final class Session {
         case .front: [.front]
         case .back: [.back]
         }
-        return { (scanner: ScanSnapCore.Scanner, usbPower: Bool) throws(DeviceError) -> Void in
+        var targets = CalibrationTargets()
+        // For measuring on hardware; not a setting. "FRONT,BACK", or one
+        // value for both heads.
+        if let text = options.environment["SCANSNAP_WHITE_TARGET"] {
+            let values = text.split(separator: ",").compactMap { Double($0) }
+            if values.count == 1 { targets.white = [values[0], values[0]] }
+            if values.count == 2 { targets.white = values }
+        }
+        let traceCommands = options.environment["SCANSNAP_USB_TRACE"] == "1"
+        return { [targets] (scanner: ScanSnapCore.Scanner, usbPower: Bool) throws(DeviceError) -> Void in
             let batch = state.nextBatch()
-            var targets = CalibrationTargets()
-            // For measuring on hardware; not a setting.
-            // "FRONT,BACK" or one value for both.
-            if let text = ProcessInfo.processInfo.environment["SCANSNAP_WHITE_TARGET"] {
-                let values = text.split(separator: ",").compactMap { Double($0) }
-                if values.count == 1 { targets.white = [values[0], values[0]] }
-                if values.count == 2 { targets.white = values }
-            }
             let acquisition = try Acquisition(scanner: scanner, usbPower: usbPower, resolution: resolution,
                                               sides: sides, targets: targets)
-            acquisition.traceCommands = ProcessInfo.processInfo.environment["SCANSNAP_USB_TRACE"] == "1"
+            acquisition.traceCommands = traceCommands
             folder.describe([
                 "resolution": .integer(Int64(resolution)),
                 "native_resolution": .array([.integer(Int64(acquisition.mode.xResolution)),
                                              .integer(Int64(acquisition.mode.yResolution))]),
                 "front_lead_in_lines": .integer(Int64(resolution / 2)),
             ])
-            var calibrated = false
-            let sheets = try acquisition.scanStack(
-                firstSheet: state.sheetCount + 1,
-                shouldStop: { monitor.isStopRequested },
-                sheetStarted: { number in
-                    if !calibrated {
-                        calibrated = true
-                        folder.recordBatch(batch, calibration: acquisition.calibration, targets: acquisition.targets)
-                    }
-                    console.status("scanning, sheet \(number) (\(state.pageCount) pages)")
-                },
-                sheetDone: { sheet in
-                    state.add(folder.add(sheet, batch: batch, resolution: resolution))
-                })
-            feed.yield(.batchFinished(sheets: sheets))
+            let sheetsBefore = state.sheetCount
+            feed.yield(.event(.batchStarted))
+            var recorded = false
+            do throws(DeviceError) {
+                _ = try acquisition.scanStack(
+                    firstSheet: sheetsBefore + 1,
+                    shouldStop: { monitor.shouldEndFeed },
+                    sheetStarted: { number in
+                        if !recorded {
+                            recorded = true
+                            folder.recordBatch(batch, calibration: acquisition.calibration, targets: acquisition.targets,
+                                               resolution: resolution, usbPower: usbPower)
+                        }
+                        feed.yield(.event(.sheetStarted(number: number, pages: state.pageCount)))
+                    },
+                    sheetDone: { sheet in
+                        state.add(folder.add(sheet, batch: batch, resolution: resolution))
+                    })
+            } catch {
+                if error.isDisconnect { throw error }
+                feed.yield(.event(.feedError(sheet: state.sheetCount + 1, message: error.description)))
+                // Whatever the failed exchange left in the pipe.
+                _ = scanner.drainStaleInput()
+            }
+            feed.yield(.event(.batchFinished(sheets: state.sheetCount - sheetsBefore, pages: state.pageCount)))
         }
     }
 
@@ -280,13 +301,14 @@ final class Session {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
             let feed = self.feed
-            source.setEventHandler { feed.yield(.signal(number)) }
+            source.setEventHandler { feed.yield(.event(number == SIGINT ? .interrupt : .terminate)) }
             source.resume()
             signalSources.append(source)
         }
     }
 
     private func removeSignalHandlers() {
+        guard !signalSources.isEmpty else { return }
         for source in signalSources { source.cancel() }
         signalSources = []
         for number in [SIGINT, SIGTERM, SIGHUP] { signal(number, SIG_DFL) }
@@ -296,9 +318,9 @@ final class Session {
         let feed = self.feed
         let thread = Thread {
             while let line = readLine(strippingNewline: true) {
-                feed.yield(.line(line))
+                feed.yield(.event(.line(line)))
             }
-            feed.yield(.endOfInput)
+            feed.yield(.event(.endOfInput))
         }
         thread.name = "scansnap.stdin"
         thread.start()

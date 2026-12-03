@@ -7,8 +7,11 @@ import Testing
 @testable import ScanSnapCore
 
 final class Capture: TextSink, @unchecked Sendable {
-    var text = ""
-    func write(_ s: String) { text += s }
+    private let lock = NSLock()
+    private var buffer = ""
+    func write(_ s: String) { lock.withLock { buffer += s } }
+    var text: String { lock.withLock { buffer } }
+    var snapshot: String { text }
 }
 
 func emptyStore() throws -> ProfileStore {

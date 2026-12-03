@@ -2,7 +2,7 @@
 
 A command-line replacement for ScanSnap Manager, for one scanner: the Fujitsu ScanSnap S1300 (USB `04c5:11ed`) on an Apple silicon Mac. It talks to the scanner directly over USB, cleans up the pages (crop, deskew, white paper, black-and-white where that suffices), adds a text layer with Apple's on-device OCR, and proposes a file name from the content with the on-device language model. Nothing leaves the machine, and it runs no external programs.
 
-**Status:** under construction. Profiles, settings, and `--show-config` work. Scanning works up to raw pages in the session folder; processing and saving documents do not exist yet.
+**Status:** under construction. Profiles, settings, and `--show-config` work. Scanning sessions work (button, Enter, Ctrl+C, the chute, `--once`, `--reprocess`) up to raw pages in the session folder; processing and saving documents do not exist yet.
 
 ## Build and install
 
@@ -34,7 +34,7 @@ Quit ScanSnap Manager if it is running, because it holds the scanner exclusively
 scansnap
 ```
 
-Open the paper chute (it is the scanner's power switch). The Scan button light stops flashing and stays on once the tool has connected. Load paper face down, top edge first, and press Scan. Load more and press Scan again to add pages. Press Enter to save under the proposed name, or type a name first. Ctrl+C during a feed stops the feed; Ctrl+C while waiting cancels without saving, and the raw pages stay in `~/Library/Caches/scansnap/sessions/` for `scansnap --reprocess`.
+Open the paper chute (it is the scanner's power switch). The Scan button light stops flashing and stays on once the tool has connected. Load paper face down, top edge first, and press Scan. Load more and press Scan again to add pages. Press Enter to save under the proposed name, or type a name first. Ctrl+C during a feed stops it once the sheet being read is out; Ctrl+C while waiting cancels without saving, and the raw pages stay in `~/Library/Caches/scansnap/sessions/` for `scansnap --reprocess`.
 
 Status goes to stderr and the saved file's path to stdout, so `open "$(scansnap)"` works. For scripts, `scansnap --once` scans whatever is in the chute without waiting for the button.
 

@@ -41,6 +41,12 @@ public struct ScannedSheet: Sendable {
 /// blocks into pages runs on a queue of its own, so the reads keep up with
 /// the paper.
 public final class Acquisition {
+    /// The version of the calibration behavior: the targets, the procedure,
+    /// and the flat-field. Raised whenever any of them changes, so that
+    /// corrections measured on raw pages of one version are not applied to
+    /// raw pages of another. Version 1 is the per-head targets of 2026-12-03.
+    public static let calibrationVersion = 1
+
     public let scanner: Scanner
     public let mode: ScanMode
     public let resolution: Int

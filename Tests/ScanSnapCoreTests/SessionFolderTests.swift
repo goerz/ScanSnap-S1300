@@ -45,4 +45,82 @@ import Testing
         settingsOnly["session"] = nil
         _ = try Schema.validate(table: settingsOnly, origin: "session.toml")
     }
+
+    @Test func batchRecordsTheAcquisitionState() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try SessionFolder.create(root: root, settingsTOML: "")
+        folder.recordBatch(1, calibration: nil, targets: CalibrationTargets(), resolution: 300, usbPower: false)
+        _ = folder.waitUntilWritten()
+        let table = try TOMLReader.parse(String(contentsOf: folder.url.appending(path: "session.toml"), encoding: .utf8))
+        guard case let .table(session)? = table["session"], case let .array(batches)? = session["batch"],
+              case let .table(batch)? = batches.first else {
+            Issue.record("no [[session.batch]]")
+            return
+        }
+        #expect(batch["calibration_version"] == .integer(Int64(Acquisition.calibrationVersion)))
+        #expect(batch["white_target"] == .array(CalibrationTargets().white.map { .float($0) }))
+        #expect(batch["channel_balance"] == .array(CalibrationTargets().channelBalance.map { .float($0) }))
+        #expect(batch["resolution"] == .integer(300))
+        #expect(batch["power"] == .string("ac"))
+        #expect(batch["firmware_md5"] == .string(Firmware.md5))
+    }
+
+    @Test func readsAFolderBack() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try SessionFolder.create(root: root, settingsTOML: "")
+        for number in 1...2 {
+            let front = PageBuffer(width: 5, capacity: 4)
+            front.height = 4
+            let back = PageBuffer(width: 5, capacity: 4)
+            back.height = 3
+            folder.add(ScannedSheet(number: number, pages: [(side: .front, page: front), (side: .back, page: back)],
+                                    linesRead: 4, linesReported: 4, blocks: 1, seconds: 0), batch: 1, resolution: 150)
+        }
+        #expect(folder.waitUntilWritten().isEmpty)
+        let record = try SessionRecord.read(folder.url)
+        #expect(record.pages.map(\.file.lastPathComponent) == [
+            "sheet-001-front.ppm", "sheet-001-back.ppm", "sheet-002-front.ppm", "sheet-002-back.ppm",
+        ])
+        #expect(record.pages[1].side == .back && record.pages[1].height == 3 && record.pages[1].resolution == 150)
+
+        // A truncated page is refused.
+        let handle = try FileHandle(forWritingTo: record.pages[3].file)
+        try handle.truncate(atOffset: 20)
+        try handle.close()
+        #expect(throws: SessionRecord.ReadError.self) { try SessionRecord.read(folder.url) }
+        #expect(throws: SessionRecord.ReadError.self) { try SessionRecord.read(root) }
+    }
+
+    @Test func folderNamesGiveTheirDate() {
+        #expect(SessionFolder.creationDate(ofFolderNamed: "2026-12-03-120803") != nil)
+        #expect(SessionFolder.creationDate(ofFolderNamed: "2026-12-03-120803-2") != nil)
+        #expect(SessionFolder.creationDate(ofFolderNamed: "notes") == nil)
+        #expect(SessionFolder.creationDate(ofFolderNamed: "2026-12-03") == nil)
+        #expect(SessionFolder.creationDate(ofFolderNamed: "2026-12-03-12080x") == nil)
+    }
+
+    @Test func expiredFoldersAreRemovedButNotHeldOrForeignOnes() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let day: TimeInterval = 86400
+        let old = try SessionFolder.create(root: root, date: now - 40 * day, settingsTOML: "")
+        old.unlock()
+        let held = try SessionFolder.create(root: root, date: now - 41 * day, settingsTOML: "")
+        let kept = try SessionFolder.create(root: root, date: now - 42 * day, settingsTOML: "")
+        kept.unlock()
+        let recent = try SessionFolder.create(root: root, date: now - 2 * day, settingsTOML: "")
+        recent.unlock()
+        let foreign = root.appending(path: "notes")
+        try FileManager.default.createDirectory(at: foreign, withIntermediateDirectories: true)
+
+        let removed = SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now, keeping: kept.url)
+        #expect(removed.map(\.lastPathComponent) == [old.url.lastPathComponent])
+        let left = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
+        #expect(left == Set([held.url.lastPathComponent, kept.url.lastPathComponent, recent.url.lastPathComponent, "notes"]))
+        held.unlock()
+        #expect(SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now, keeping: kept.url).count == 1)
+    }
 }

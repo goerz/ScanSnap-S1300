@@ -194,35 +194,92 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             workingDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
         )
         guard let resolved = try execute(store: store, stdout: StandardOutput.shared) else { return }
-        if reprocess != nil {
-            throw ExitError(.error, "--reprocess is not implemented yet")
-        }
         let console = Console(level: quiet ? .quiet : verbose ? .verbose : .normal)
-        let session = Session(settings: resolved.settings, console: console, noWait: noWait, once: once,
-                              settingsTOML: resolved.renderTOML())
+        let settings = resolved.settings
+        let root = SessionFolder.defaultRoot
+
+        if let reprocess {
+            let url = Self.sessionFolderURL(reprocess, root: root)
+            Self.removeExpiredSessions(settings: settings, root: root, keeping: url, console: console)
+            let record: SessionRecord
+            do {
+                record = try SessionRecord.read(url)
+            } catch {
+                throw ExitError(.error, error.message)
+            }
+            guard !record.pages.isEmpty else {
+                throw ExitError(.error, "\(url.path) holds no pages, nothing saved")
+            }
+            // Processing and saving arrive in M4 to M6; until then the raw
+            // pages are the result.
+            for page in record.pages { StandardOutput.shared.write(page.file.path + "\n") }
+            console.status("found \(record.pages.count) raw pages in \(url.path) (saving a document arrives in milestone M4)")
+            return
+        }
+
+        Self.removeExpiredSessions(settings: settings, root: root, keeping: nil, console: console)
+        var options = Session.Options()
+        options.noWait = noWait
+        options.once = once
+        options.folderRoot = root
+        let session = Session(settings: settings, console: console, options: options, settingsTOML: resolved.renderTOML())
         let outcome = try await session.run()
+        try Self.conclude(session: session, outcome: outcome, console: console, stdout: StandardOutput.shared)
+    }
+
+    /// Reports how a session ended and turns it into the exit status.
+    static func conclude(session: Session, outcome: SessionMachine.Outcome, console: Console,
+                         stdout: some TextSink) throws {
         for error in session.closeFolder() { console.warning("could not write \(error)") }
         let files = session.pageFiles
         switch outcome {
-        case .finished:
+        case let .finished(name):
             guard let folder = session.folder, !files.isEmpty else {
                 throw ExitError(.error, "no pages scanned, nothing saved")
             }
             // Saving a document arrives in M4; until then the raw pages are
             // the result.
-            for file in files { StandardOutput.shared.write(file.path + "\n") }
+            if let name { console.detail("name typed at the prompt: \(name)") }
+            for file in files { stdout.write(file.path + "\n") }
             console.status("kept \(files.count) raw pages in \(folder.url.path) (saving a document arrives in milestone M4)")
         case .cancelled:
-            if let folder = session.folder {
-                throw ExitError(.cancelled, "cancelled, nothing saved; the raw pages are in \(folder.url.path)")
+            guard let folder = session.folder else {
+                throw ExitError(.cancelled, "cancelled, nothing saved")
             }
-            throw ExitError(.cancelled, "cancelled, nothing saved")
+            throw ExitError(.cancelled, "cancelled, nothing saved. The \(files.count) raw pages are in \(folder.url.path); "
+                + "to save them: scansnap --reprocess \(shellQuoted(folder.url.path))")
         case let .failed(message):
             if let folder = session.folder {
-                console.status("the raw pages read so far are in \(folder.url.path)")
+                console.status("the \(files.count) raw pages read so far are in \(folder.url.path); "
+                    + "to save them: scansnap --reprocess \(shellQuoted(folder.url.path))")
             }
             throw ExitError(.error, message)
         }
+    }
+
+    /// `--reprocess` takes a path, or the bare name of a folder in the
+    /// session root.
+    static func sessionFolderURL(_ argument: String, root: URL) -> URL {
+        let cwd = URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
+        let url = PathExpansion.url(for: argument, relativeTo: cwd)
+        if !argument.contains("/"), !FileManager.default.fileExists(atPath: url.path) {
+            return root.appending(path: argument, directoryHint: .isDirectory)
+        }
+        return url
+    }
+
+    /// `output.keep_raw` as a duration: remove older session folders.
+    static func removeExpiredSessions(settings: Settings, root: URL, keeping: URL?, console: Console) {
+        guard case let .duration(age) = settings.output.keepRaw else { return }
+        let removed = SessionFolder.removeExpired(root: root, olderThan: age, keeping: keeping)
+        if !removed.isEmpty {
+            console.detail("removed \(removed.count) session folder(s) older than output.keep_raw")
+        }
+    }
+
+    static func shellQuoted(_ path: String) -> String {
+        let plain = path.allSatisfy { $0.isLetter || $0.isNumber || "/._-+~@%:,".contains($0) }
+        return plain ? path : "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     /// The modes that need no scanner. Returns the settings when a session

@@ -4,6 +4,7 @@
 import Foundation
 import Testing
 @testable import ScanSnapCore
+import ScanSnapTestSupport
 
 @Suite struct ScanModes {
     @Test func tableShape() {

@@ -35,9 +35,15 @@ public final class ScriptedTransport: USBTransport, @unchecked Sendable {
     /// The first mismatch, if any.
     public private(set) var failure: String?
     public private(set) var closed = false
+    /// An exchange the host may repeat any number of times between the
+    /// scripted steps (the status poll, whose count depends on timing). It
+    /// is answered without consuming a step whenever it is not the next one.
+    private let idle: (write: [UInt8], reply: [UInt8])?
+    private var idleReply: [UInt8]?
 
-    public init(_ steps: [USBStep]) {
+    public init(_ steps: [USBStep], idle: (write: [UInt8], reply: [UInt8])? = nil) {
         self.steps = steps
+        self.idle = idle
     }
 
     /// True when every step ran and nothing went wrong.
@@ -57,6 +63,11 @@ public final class ScriptedTransport: USBTransport, @unchecked Sendable {
     public func write(_ data: [UInt8], timeout: TimeInterval) throws(TransportError) {
         lock.lock()
         defer { lock.unlock() }
+        let isNext = position < steps.count && steps[position] == .write(data)
+        if let idle, data == idle.write, !isNext, idleReply == nil {
+            idleReply = idle.reply
+            return
+        }
         guard position < steps.count else {
             log.append(.write(data))
             throw fail("unexpected write after the script ended: \(USBStep.write(data))")
@@ -78,6 +89,10 @@ public final class ScriptedTransport: USBTransport, @unchecked Sendable {
     public func read(length: Int, timeout: TimeInterval) throws(TransportError) -> [UInt8] {
         lock.lock()
         defer { lock.unlock() }
+        if let reply = idleReply {
+            idleReply = nil
+            return reply
+        }
         guard position < steps.count else {
             throw fail("unexpected read after the script ended")
         }

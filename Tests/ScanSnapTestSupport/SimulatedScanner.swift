@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
-@testable import ScanSnapCore
+import ScanSnapCore
 
 /// A scanner in software: answers the scan commands the way the S1300 does,
 /// with a simple optical model, so calibration and the block loop can run
@@ -13,12 +13,35 @@ import Foundation
 /// register (0xff lowest) multiplies the signal. Calibration lines see the
 /// white strip; scan lines see a sheet that is a little brighter, with a dark
 /// stripe at columns 10 to 19 of each head.
-final class SimulatedScanner: USBTransport {
-    let mode: ScanMode
-    var sheetsInChute: Int
-    var sheetLines: Int
+///
+/// Tests on other threads can load paper, press the button, unplug the
+/// scanner, or make a sheet jam; every call is serialized.
+public final class SimulatedScanner: USBTransport, @unchecked Sendable {
+    public let mode: ScanMode
+    public var sheetLines: Int
+    private let lock = NSLock()
+    private var chute: Int
+    private var log: [UInt8] = []
+    private var button = false
+    private var unplugged = false
+    private var blocksThisSheet = 0
+    private var fault: (block: Int, kind: Fault)?
+
+    public enum Fault: Sendable { case jam, unplug }
+
+    /// Sheets waiting in the chute.
+    public var sheetsInChute: Int { lock.withLock { chute } }
     /// Every command written, for checking the order.
-    private(set) var commands: [UInt8] = []
+    public var commands: [UInt8] { lock.withLock { log } }
+
+    public func load(sheets: Int) { lock.withLock { chute += sheets } }
+    /// The next `1b 33` reports the button.
+    public func pressButton() { lock.withLock { button = true } }
+    /// The chute closes: every later transfer fails with `.disconnected`.
+    public func unplug() { lock.withLock { unplugged = true } }
+    /// At block `block` (from 1) of the next sheet, the paper jams (the
+    /// block never arrives and the sheet is lost) or the chute closes.
+    public func fail(atBlock block: Int, _ kind: Fault) { lock.withLock { fault = (block, kind) } }
 
     private var output: [UInt8] = []
     private var awaiting: Awaiting?
@@ -32,16 +55,19 @@ final class SimulatedScanner: USBTransport {
 
     enum Awaiting { case window, lamp, coarse, table, ingest, header(UInt8), calibrationData }
 
-    static let dimColumn = 100
+    public static let dimColumn = 100
 
-    init(mode: ScanMode, sheets: Int, sheetLines: Int) {
+    public init(mode: ScanMode, sheets: Int, sheetLines: Int) {
         self.mode = mode
-        sheetsInChute = sheets
+        chute = sheets
         self.sheetLines = sheetLines
         gains = [UInt8](repeating: 0xff, count: 2 * mode.calibrationPlaneWidth * 3)
     }
 
-    func write(_ data: [UInt8], timeout: TimeInterval) throws(TransportError) {
+    public func write(_ data: [UInt8], timeout: TimeInterval) throws(TransportError) {
+        lock.lock()
+        defer { lock.unlock() }
+        if unplugged { throw .disconnected }
         if let waiting = awaiting {
             awaiting = nil
             switch waiting {
@@ -57,8 +83,8 @@ final class SimulatedScanner: USBTransport {
             case .table:
                 ack()
             case .ingest:
-                if sheetsInChute > 0 {
-                    sheetsInChute -= 1
+                if chute > 0 {
+                    chute -= 1
                     sheetIn = true
                     ack()
                 } else {
@@ -74,10 +100,13 @@ final class SimulatedScanner: USBTransport {
             return
         }
         guard data.count == 2, data[0] == 0x1b else { throw .failed("unexpected write \(hex(data))") }
-        commands.append(data[1])
+        log.append(data[1])
         switch data[1] {
         case 0x03: output += [0x18, 0x00]
-        case 0x33: output += [sheetsInChute > 0 ? 0x00 : 0x40, 0x70, 0x00, 0x00]
+        case 0x13: output += Array("FUJITSU ScanSnap S1300     0M00".utf8) + [0]
+        case 0x33:
+            output += [chute > 0 ? 0x00 : 0x40, button ? 0x71 : 0x70, 0x00, 0x00]
+            button = false
         case 0xd1: ack(); awaiting = .window
         case 0xd0: ack(); awaiting = .lamp
         case 0xc6: ack(); awaiting = .coarse
@@ -92,8 +121,22 @@ final class SimulatedScanner: USBTransport {
             guard sheetIn else { throw .failed("1b d6 without a sheet") }
             ack()
             linesSent = 0
+            blocksThisSheet = 0
             statusSent = false
         case 0xd3:
+            blocksThisSheet += 1
+            if let fault, fault.block == blocksThisSheet {
+                self.fault = nil
+                sheetIn = false
+                switch fault.kind {
+                case .unplug:
+                    unplugged = true
+                    throw .disconnected
+                case .jam:
+                    ack()
+                    return
+                }
+            }
             ack()
             let whole = (sheetLines + mode.blockHeight - 1) / mode.blockHeight * mode.blockHeight
             let lines = min(mode.blockHeight, (statusSent ? whole : mode.maxHeight) - linesSent)
@@ -109,7 +152,10 @@ final class SimulatedScanner: USBTransport {
         }
     }
 
-    func read(length: Int, timeout: TimeInterval) throws(TransportError) -> [UInt8] {
+    public func read(length: Int, timeout: TimeInterval) throws(TransportError) -> [UInt8] {
+        lock.lock()
+        defer { lock.unlock() }
+        if unplugged { throw .disconnected }
         guard !output.isEmpty else { throw .timeout }
         let n = min(length, output.count)
         let chunk = Array(output[0..<n])
@@ -117,7 +163,7 @@ final class SimulatedScanner: USBTransport {
         return chunk
     }
 
-    func close() {}
+    public func close() {}
 
     private func ack() { output.append(0x06) }
 
