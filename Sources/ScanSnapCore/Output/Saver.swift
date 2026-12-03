@@ -168,8 +168,8 @@ public struct Saver: Sendable {
         }
     }
 
-    /// The page as a PDF image stream. Mono pages are zlib-compressed until
-    /// the Group 4 encoder exists.
+    /// The page as a PDF image stream: JPEG or Flate for gray and color
+    /// pages, Group 4 or Flate for mono pages.
     func pdfImage(_ page: RasterPage) throws(SaveError) -> PDFImage {
         let gray = page.kind != .rgb
         if page.kind != .mono && settings.output.pdf.colorCompression == .jpeg {
@@ -179,6 +179,10 @@ public struct Saver: Sendable {
             } catch {
                 throw SaveError(message: error.message)
             }
+        }
+        if page.kind == .mono && settings.output.pdf.monoCompression == .g4 {
+            return PDFImage(width: page.width, height: page.height, gray: true, bitsPerComponent: 1,
+                            filter: .ccittG4, data: Data(Group4.encode(page)))
         }
         return PDFImage(width: page.width, height: page.height, gray: gray, bitsPerComponent: page.bitsPerComponent,
                         filter: .flate, data: Zlib.compress(page.pixels))

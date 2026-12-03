@@ -249,9 +249,16 @@ private func writePPM(_ url: URL, width: Int, height: Int, value: (Int, Int) -> 
         let saver = Saver(settings: try defaults(["image.mode": .string("mono")]), encoder: FakeEncoder())
         let plan = OutputPlan(directory: dir, stem: "m", format: .pdf, pageCount: 1, split: 0, counterDigits: 3)
         let files = try saver.save([(page, 300)], plan: plan, metadata: nil)
-        let data = try Data(contentsOf: files[0])
-        let text = String(decoding: data, as: UTF8.self)
-        #expect(text.contains("/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode"))
+        let text = String(decoding: try Data(contentsOf: files[0]), as: UTF8.self)
+        #expect(text.contains("/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode"))
+        #expect(text.contains("/DecodeParms << /K -1 /Columns 16 /Rows 2 /BlackIs1 false >>"))
+        // output.pdf.mono_compression = "flate"
+        let flate = Saver(settings: try defaults(["image.mode": .string("mono"), "output.pdf.mono_compression": .string("flate")]),
+                          encoder: FakeEncoder())
+        let other = OutputPlan(directory: dir, stem: "f", format: .pdf, pageCount: 1, split: 0, counterDigits: 3)
+        let flateText = String(decoding: try Data(contentsOf: try flate.save([(page, 300)], plan: other, metadata: nil)[0]),
+                               as: UTF8.self)
+        #expect(flateText.contains("/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode"))
         #expect(saver.prepare(try RasterPage.readPPM(page, resolution: 300)).pixels == [0x00, 0xff, 0x00, 0xff])
     }
 
