@@ -299,3 +299,73 @@ private func pageSettings(_ changes: (inout Settings.Page) -> Void = { _ in }) t
         #expect(abs(geometry.feedScale - 1.008) < 0.005)
     }
 }
+
+/// A front frame at 300 dpi with the leading band: the paper below the top
+/// edge darkened by up to `depth` (fraction), more in the middle than at
+/// the sides, over the first 130 rows.
+private func bandFrame(paper: (UInt8, UInt8, UInt8), depth: Double, pattern: Bool = false) -> RasterPage {
+    let width = 1200, height = 1000, top = 100, left = 50, right = 1150
+    var pixels = [UInt8](repeating: 0, count: width * height * 3)
+    for y in 0..<height {
+        for x in 0..<width {
+            let i = (y * width + x) * 3
+            guard y >= top, x >= left, x < right else {
+                pixels[i] = 178; pixels[i + 1] = 184; pixels[i + 2] = 181
+                continue
+            }
+            var c = [Double(paper.0), Double(paper.1), Double(paper.2)]
+            if pattern {
+                // A picture to the edge: no paper anywhere.
+                let v = 205 + 45 * sin(Double(x) / 9) * cos(Double(y) / 13)
+                c = [v, v, 0.95 * v]
+            }
+            let k = Double(y - top)
+            if k < 130 {
+                let across = 0.4 + 0.6 * sin(.pi * Double(x - left) / Double(right - left))
+                let factor = 1 - depth * across * (k < 25 ? 1 : 0.5) * (k < 100 ? 1 : (130 - k) / 30)
+                c = c.map { $0 * factor }
+            }
+            pixels[i] = UInt8(c[0].rounded()); pixels[i + 1] = UInt8(c[1].rounded()); pixels[i + 2] = UInt8(c[2].rounded())
+        }
+    }
+    return RasterPage(kind: .rgb, width: width, height: height, resolution: 300, pixels: pixels)
+}
+
+@Suite struct LeadingBandCorrection {
+    private func levels(_ page: RasterPage, row: Int, x: Int) -> (Double, Double, Double) {
+        let i = (row * page.width + x) * 3
+        return (Double(page.pixels[i]), Double(page.pixels[i + 1]), Double(page.pixels[i + 2]))
+    }
+
+    @Test func whitePaperComesBackLevel() throws {
+        let raw = bandFrame(paper: (232, 233, 231), depth: 0.1)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let (out, result) = LeadingBand.correct(raw, outline: outline)
+        #expect(result.method == .relative && result.coverage > 0.9)
+        for row in [101, 105, 120, 150, 190, 220] {
+            for x in [100, 400, 600, 900, 1100] {
+                let c = levels(out, row: row, x: x)
+                #expect(abs(c.0 - 232) <= 3 && abs(c.2 - 231) <= 3, "row \(row) x \(x): \(c)")
+            }
+        }
+        // Below the band nothing changes.
+        #expect(levels(out, row: 400, x: 600) == levels(raw, row: 400, x: 600))
+    }
+
+    @Test func tintedPaperKeepsItsColor() throws {
+        let raw = bandFrame(paper: (200, 225, 240), depth: 0.1)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let (out, result) = LeadingBand.correct(raw, outline: outline)
+        #expect(result.method == .relative)
+        let c = levels(out, row: 110, x: 600)
+        #expect(abs(c.0 - 200) <= 3 && abs(c.1 - 225) <= 3 && abs(c.2 - 240) <= 3, "\(c)")
+    }
+
+    @Test func aPictureToTheEdgeIsLeftAlone() throws {
+        let raw = bandFrame(paper: (0, 0, 0), depth: 0.1, pattern: true)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let (out, result) = LeadingBand.correct(raw, outline: outline)
+        #expect(result.method == .none)
+        #expect(out.pixels == raw.pixels)
+    }
+}

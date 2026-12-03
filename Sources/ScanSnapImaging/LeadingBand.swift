@@ -1,0 +1,195 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+//
+// The front head reads the first 8 to 10 mm of each sheet up to 18 counts
+// dark, in a pattern that varies across the width and from sheet to sheet,
+// and nothing outside the sheet records it (processing.md §8). It is
+// corrected only relative to the page's own background: per band of
+// columns, the background at the top is compared with the background of
+// the same columns just below the band, and where both are the same color
+// their ratio is the gain. The correction works on the raw frame, where the
+// band lies along the sheet's top edge whatever turn the page gets later.
+
+import Foundation
+import ScanSnapCore
+
+public enum LeadingBand {
+    /// What the correction did.
+    public struct Result: Sendable {
+        public enum Method: String, Sendable {
+            /// Gains from the page's own background.
+            case relative
+            /// No usable background at the top (a borderless picture), or no
+            /// top edge: left alone.
+            case none
+        }
+
+        public let method: Method
+        /// The largest gain applied (1 when none).
+        public let maxGain: Double
+        /// The share of the sheet's width that had a reference of its own.
+        public let coverage: Double
+        /// Per band of columns, left to right, the gain at each row from
+        /// the top edge (`depth` rows), or nil where nothing was applied.
+        public let gains: [[Double]?]
+        /// The rows from the top edge the correction covers.
+        public let depth: Int
+    }
+
+    /// Band of columns, rows covered, and reference rows at 300 dpi.
+    static let bandWidth = 32.0
+    static let depthAt300 = 150.0
+    static let referenceAt300 = 160.0...440.0
+
+    /// Corrects the band on a raw front frame; `outline` is the detected
+    /// sheet. Returns the frame unchanged with method `.none` when there is
+    /// no top edge or no reference anywhere.
+    public static func correct(_ frame: RasterPage, outline: SheetOutline) -> (page: RasterPage, result: Result) {
+        let scale = Double(frame.resolution) / 300
+        let depth = Int((depthAt300 * scale).rounded())
+        let none = Result(method: .none, maxGain: 1, coverage: 0, gains: [], depth: depth)
+        guard frame.kind != .mono, let topEdge = outline.edges[.top] else { return (frame, none) }
+        let w = frame.width, h = frame.height, channels = frame.components
+        let middleRow = topEdge.value(at: Double(w) / 2) + 400 * scale
+        let left = (outline.edges[.left]?.value(at: middleRow) ?? 0) + 12 * scale
+        let right = (outline.edges[.right]?.value(at: middleRow) ?? Double(w)) - 12 * scale
+        let bandWidth = Self.bandWidth * scale
+        let bands = Int(((right - left) / bandWidth).rounded(.down))
+        guard bands >= 1 else { return (frame, none) }
+        let refStart = Int(referenceAt300.lowerBound * scale), refEnd = Int(referenceAt300.upperBound * scale)
+
+        let pixels = frame.pixels
+        func color(_ x: Int, _ y: Int) -> (Double, Double, Double) {
+            let i = (y * w + x) * channels
+            if channels == 1 { let v = Double(pixels[i]); return (v, v, v) }
+            return (Double(pixels[i]), Double(pixels[i + 1]), Double(pixels[i + 2]))
+        }
+        /// The background of a set of pixels: the mean color of those from 20
+        /// counts below to 12 above the 90th percentile of luminance (paper
+        /// noise, the sensor's column stripes, and show-through spread paper
+        /// over that much; ink is darker), and their share.
+        func background(_ points: [(Int, Int)]) -> (level: Double, chroma: (Double, Double, Double), share: Double)? {
+            guard points.count >= 16 else { return nil }
+            let colors = points.map { color($0.0, $0.1) }
+            let levels = colors.map { ($0.0 + $0.1 + $0.2) / 3 }.sorted()
+            let p90 = levels[Int(0.9 * Double(levels.count - 1))]
+            var sum = (0.0, 0.0, 0.0), count = 0
+            for c in colors where (-20...12).contains((c.0 + c.1 + c.2) / 3 - p90) {
+                sum = (sum.0 + c.0, sum.1 + c.1, sum.2 + c.2)
+                count += 1
+            }
+            guard count > 0 else { return nil }
+            let level = (sum.0 + sum.1 + sum.2) / Double(3 * count)
+            guard level > 20 else { return nil }
+            return (level, (sum.0 / Double(count) / level, sum.1 / Double(count) / level, sum.2 / Double(count) / level),
+                    Double(count) / Double(points.count))
+        }
+
+        var gains: [[Double]?] = Array(repeating: nil, count: bands)
+        for b in 0..<bands {
+            let x0 = Int(left + Double(b) * bandWidth), x1 = min(w, Int(left + Double(b + 1) * bandWidth))
+            func row(_ k: Int, span: Int) -> [(Int, Int)] {
+                var points: [(Int, Int)] = []
+                for x in x0..<x1 {
+                    let top = Int(topEdge.value(at: Double(x)).rounded(.up))
+                    for dy in 0..<span {
+                        let y = top + k + dy
+                        if y >= 0 && y < h { points.append((x, y)) }
+                    }
+                }
+                return points
+            }
+            var reference: [(Int, Int)] = []
+            for k in stride(from: refStart, to: refEnd, by: 4) { reference += row(k, span: 1) }
+            guard let ref = background(reference), ref.share >= 0.5 else { continue }
+            // The top, in cells of three rows. A cell fails on its own (a
+            // line of print in it), and failed cells are filled along the
+            // rows from their neighbors, as long as no gap is longer than a
+            // line of large type and the sharp part at the edge is seen.
+            var levels: [Double?] = (0..<depth).map { k in
+                guard let cell = background(row(max(0, k - 1), span: 3)), cell.share >= 0.4,
+                      abs(cell.chroma.0 - ref.chroma.0) < 0.04, abs(cell.chroma.1 - ref.chroma.1) < 0.04,
+                      abs(cell.chroma.2 - ref.chroma.2) < 0.04,
+                      cell.level / ref.level > 0.85, cell.level / ref.level < 1.04
+                else { return nil }
+                return cell.level
+            }
+            let valid = levels.indices.filter { levels[$0] != nil }
+            let maxGap = Int(40 * scale)
+            guard Double(valid.count) >= 0.5 * Double(depth), let first = valid.first, first <= Int(6 * scale),
+                  zip(valid, valid.dropFirst()).allSatisfy({ $1 - $0 <= maxGap }),
+                  depth - 1 - valid.last! <= maxGap
+            else { continue }
+            for k in 0..<depth where levels[k] == nil {
+                let l = valid.last { $0 < k }, r = valid.first { $0 > k }
+                switch (l, r) {
+                case let (l?, r?): levels[k] = levels[l]! + (levels[r]! - levels[l]!) * Double(k - l) / Double(r - l)
+                case let (l?, nil): levels[k] = levels[l]
+                case let (nil, r?): levels[k] = levels[r]
+                default: break
+                }
+            }
+            // Smoothed over five rows, never below 1, and going to exactly 1
+            // over the last quarter of the band.
+            var g = levels.map { min(1.2, max(1, ref.level / $0!)) }
+            g = g.indices.map { k in
+                let lo = max(0, k - 2), hi = min(g.count - 1, k + 2)
+                return g[lo...hi].reduce(0, +) / Double(hi - lo + 1)
+            }
+            let taperStart = 0.75 * Double(depth)
+            for k in g.indices where Double(k) > taperStart {
+                let t = (Double(k) - taperStart) / (Double(depth) - taperStart)
+                g[k] = 1 + (g[k] - 1) * 0.5 * (1 + cos(.pi * min(1, t)))
+            }
+            gains[b] = g
+        }
+        let covered = gains.filter { $0 != nil }.count
+        guard covered > 0 else { return (frame, Result(method: .none, maxGain: 1, coverage: 0, gains: gains, depth: depth)) }
+
+        // Bands without a reference take their neighbors' gains only when
+        // there are neighbors on both sides.
+        var filled = gains
+        for b in 0..<bands where gains[b] == nil {
+            guard let l = (0..<b).last(where: { gains[$0] != nil }), let r = (b + 1..<bands).first(where: { gains[$0] != nil })
+            else { continue }
+            let t = Double(b - l) / Double(r - l)
+            filled[b] = zip(gains[l]!, gains[r]!).map { $0 + ($1 - $0) * t }
+        }
+        // Across bands: a three-band average, so that band borders don't
+        // show.
+        let smooth: [[Double]?] = filled.indices.map { b in
+            guard filled[b] != nil else { return nil }
+            let near = [b - 1, b, b + 1].filter { $0 >= 0 && $0 < bands }.compactMap { filled[$0] }
+            return (0..<depth).map { k in near.reduce(0) { $0 + $1[k] } / Double(near.count) }
+        }
+
+        var out = pixels
+        let firstBand = smooth.firstIndex { $0 != nil }!, lastBand = smooth.lastIndex { $0 != nil }!
+        let sheetLeft = Int(max(0, left - 12 * scale)), sheetRight = Int(min(Double(w), right + 12 * scale))
+        for x in sheetLeft..<sheetRight {
+            // The band position of this column, between band centers.
+            let position = (Double(x) - left) / bandWidth - 0.5
+            var b0 = Int(position.rounded(.down)), b1 = b0 + 1
+            var t = position - Double(b0)
+            b0 = min(max(b0, firstBand), lastBand)
+            b1 = min(max(b1, firstBand), lastBand)
+            if b0 == b1 { t = 0 }
+            guard let g0 = smooth[b0] ?? smooth[b1], let g1 = smooth[b1] ?? smooth[b0] else { continue }
+            let top = topEdge.value(at: Double(x))
+            for y in max(0, Int(top.rounded(.down)))..<min(h, Int(top) + depth) {
+                let k = Double(y) - top
+                guard k >= 0 else { continue }
+                let k0 = min(depth - 1, Int(k)), k1 = min(depth - 1, k0 + 1), u = k - Double(k0)
+                let a = g0[k0] + (g0[k1] - g0[k0]) * u, c = g1[k0] + (g1[k1] - g1[k0]) * u
+                let gain = a + (c - a) * t
+                guard gain > 1.0001 else { continue }
+                let i = (y * w + x) * channels
+                for ch in 0..<channels { out[i + ch] = UInt8(min(255, (Double(out[i + ch]) * gain).rounded())) }
+            }
+        }
+        let maxGain = smooth.compactMap { $0?.max() }.max() ?? 1
+        let page = RasterPage(kind: frame.kind, width: w, height: h, resolution: frame.resolution, pixels: out)
+        return (page, Result(method: .relative, maxGain: maxGain, coverage: Double(covered) / Double(bands),
+                             gains: smooth, depth: depth))
+    }
+}

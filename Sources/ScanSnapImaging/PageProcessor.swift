@@ -23,7 +23,12 @@ public struct ProcessedSide: Sendable {
     public let blank: Bool
     /// Why the sheet may be two sheets fed together, or nil.
     public let multifeed: String?
+    /// The front's leading band correction, or nil for a back or without a
+    /// detected top edge.
+    public let band: LeadingBand.Result?
     public let notes: [String]
+    /// Things worth saying with -v only.
+    public let details: [String]
     /// The page is the raw frame as it was (nothing to crop, turn, or
     /// straighten).
     public let unchanged: Bool
@@ -53,6 +58,19 @@ public struct PageProcessor: Sendable {
     /// this is the back of a sheet whose front was processed.
     public func process(_ raw: RasterPage, side: Side, front: SheetSize? = nil) -> ProcessedSide {
         let outline = page.crop || page.deskew != .off ? SheetDetector.detect(raw, side: side) : nil
+        // The front head's leading band, corrected on the frame, where it
+        // lies along the top edge whatever turn the page gets.
+        var raw = raw
+        var band: LeadingBand.Result?
+        var bandNotes: [String] = []
+        if side == .front, let outline, outline.edges[.top] != nil {
+            let corrected = LeadingBand.correct(raw, outline: outline)
+            raw = corrected.page
+            band = corrected.result
+            if corrected.result.method == .none {
+                bandNotes.append("no paper background at the top, so the leading band is left alone")
+            }
+        }
         func plan(_ rotation: Int) -> PageGeometry {
             GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: side,
                                  settings: page, resolution: raw.resolution, calibration: calibration,
@@ -85,8 +103,8 @@ public struct PageProcessor: Sendable {
                                                        snapTolerance: page.snapTolerance, tolerance: tolerance) }
         }
         return ProcessedSide(page: output, geometry: geometry, rotation: rotation, inkFraction: ink,
-                             blank: ink < page.blankThreshold, multifeed: multifeed, notes: notes + geometry.notes,
-                             unchanged: unchanged)
+                             blank: ink < page.blankThreshold, multifeed: multifeed, band: band,
+                             notes: notes + geometry.notes, details: bandNotes, unchanged: unchanged && band?.method != .relative)
     }
 
     /// The multifeed rule of `scan.multifeed = "length"`: a sheet whose

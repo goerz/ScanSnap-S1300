@@ -168,3 +168,99 @@ private func writePPM(_ page: RasterPage, to url: URL) throws {
     data.append(contentsOf: page.pixels)
     try data.write(to: url)
 }
+
+/// The front's leading band (processing.md §8): how much of each front the
+/// relative correction covers, what is left of the band afterwards, and the
+/// mean band over all fronts with its sheet-to-sheet scatter, which decides
+/// whether a fixed correction is worth storing.
+@Suite(.serialized, .enabled(if: fixtures != nil)) struct NativeLeadingBand {
+    /// Per column group and row from the top edge: the background level
+    /// against the same columns 400 to 800 rows further down, as the 90th
+    /// percentile of luminance.
+    private func deficits(_ page: RasterPage, outline: SheetOutline, rows: [Int], groups: Int) -> [[Double]] {
+        let image = Luminance(page)
+        let top = outline.edges[.top]!
+        let mid = top.value(at: Double(page.width) / 2) + 400
+        let left = Int(outline.edges[.left]?.value(at: mid) ?? 0) + 60
+        let right = Int(outline.edges[.right]?.value(at: mid) ?? Double(page.width)) - 60
+        let width = (right - left) / groups
+        return (0..<groups).map { g in
+            let xs = Array(stride(from: left + g * width, to: left + (g + 1) * width, by: 1))
+            func p90(_ k: Int, span: Int) -> Double {
+                var values: [Double] = []
+                for x in xs {
+                    let y0 = Int(top.value(at: Double(x)).rounded(.up)) + k
+                    for y in y0..<(y0 + span) where y < page.height { values.append(image[x, y]) }
+                }
+                values.sort()
+                return values[Int(0.9 * Double(values.count - 1))]
+            }
+            let reference = p90(400, span: 400)
+            return rows.map { p90($0, span: 2) - reference }
+        }
+    }
+
+    @Test func correctionAndScatter() throws {
+        let rows = [0, 3, 6, 10, 15, 20, 30, 45, 60, 80, 100, 120, 140, 160, 200]
+        let groups = 7
+        var before: [[[Double]]] = []
+        var estimates: [[[Double]]] = []
+        func table(_ values: [[Double]]) -> String {
+            rows.indices.map { r in
+                String(format: "  +%3d |", rows[r]) + (0..<groups).map { String(format: " %+5.1f", values[$0][r]) }.joined()
+            }.joined(separator: "\n")
+        }
+        for record in try sessions() {
+            for page in record.pages where page.side == .front {
+                let raw = try RasterPage.readPPM(page.file, resolution: page.resolution)
+                guard let outline = SheetDetector.detect(raw, side: .front), outline.edges[.top] != nil else { continue }
+                let name = "\(record.url.lastPathComponent)/\(page.file.lastPathComponent)"
+                let started = Date()
+                let (corrected, result) = LeadingBand.correct(raw, outline: outline)
+                let elapsed = Date().timeIntervalSince(started)
+                if let outputFolder {
+                    // The top of the frame, raw and corrected.
+                    let rows = min(raw.height, 700) * raw.width * raw.components
+                    for (suffix, frame) in [("raw", raw), ("band", corrected)] {
+                        try writePPM(RasterPage(kind: frame.kind, width: frame.width, height: min(frame.height, 700),
+                                                resolution: frame.resolution, pixels: Array(frame.pixels[0..<rows])),
+                                     to: outputFolder.appending(path: "\(record.url.lastPathComponent)-\(page.file.deletingPathExtension().lastPathComponent)-top-\(suffix).ppm"))
+                    }
+                }
+                let ahead = deficits(raw, outline: outline, rows: rows, groups: groups)
+                let after = deficits(corrected, outline: outline, rows: rows, groups: groups)
+                before.append(ahead)
+                // The method's own estimate, as counts on paper of 230:
+                // 7 column groups, mean over the bands with gains.
+                if result.method == .relative {
+                    let per = max(1, result.gains.count / groups)
+                    estimates.append((0..<groups).map { g in
+                        let bands = result.gains[(g * per)..<min(result.gains.count, (g + 1) * per)].compactMap { $0 }
+                        return rows.map { r in
+                            guard r < result.depth, !bands.isEmpty else { return 0 }
+                            return bands.reduce(0) { $0 - 230 * (1 - 1 / $1[r]) } / Double(bands.count)
+                        }
+                    })
+                }
+                let worst = after.flatMap { $0 }.map(abs).max()!
+                let worstBefore = ahead.flatMap { $0 }.map(abs).max()!
+                report("\(name): \(result.method.rawValue), coverage \(String(format: "%.2f", result.coverage)), "
+                    + "max gain \(String(format: "%.3f", result.maxGain)), largest deficit \(String(format: "%.1f", worstBefore)) "
+                    + "-> \(String(format: "%.1f", worst)) counts, \(String(format: "%.2f", elapsed)) s")
+                if ProcessInfo.processInfo.environment["SCANSNAP_BAND_TABLES"] != nil || name.contains("121546") {
+                    report("coverage by band: " + result.gains.map { $0 == nil ? "." : "#" }.joined())
+                    report("before, rows by column groups:\n" + table(ahead) + "\nafter:\n" + table(after))
+                }
+            }
+        }
+        for (label, set) in [("measured deficit", before), ("the correction's own estimate", estimates)] where set.count > 1 {
+            let n = Double(set.count)
+            let mean = (0..<groups).map { g in rows.indices.map { r in set.reduce(0) { $0 + $1[g][r] } / n } }
+            let sd = (0..<groups).map { g in
+                rows.indices.map { r in sqrt(set.reduce(0) { $0 + pow($1[g][r] - mean[g][r], 2) } / (n - 1)) }
+            }
+            report("\(label), mean band over \(set.count) fronts:\n" + table(mean)
+                + "\nsheet-to-sheet standard deviation:\n" + table(sd))
+        }
+    }
+}

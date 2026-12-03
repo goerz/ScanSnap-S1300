@@ -104,6 +104,7 @@ final class ProcessingQueue: @unchecked Sendable {
         }
         let result = processor.process(raw, side: side, front: front)
         for note in result.notes { console.status("\(name): \(note)") }
+        for detail in result.details { console.detail("\(name): \(detail)") }
         let g = result.geometry
         console.detail("\(name): " + String(format: "%+.2f° from %@", g.angle, g.angleSource)
             + ", \(result.page.width) x \(result.page.height)" + (g.snapped.map { " (\($0))" } ?? "")
@@ -145,6 +146,11 @@ final class ProcessingQueue: @unchecked Sendable {
             record["measured_length_mm"] = .float((measured.length * 10).rounded() / 10)
         }
         if let multifeed = result.multifeed { record["multifeed"] = .string(multifeed) }
+        if let band = result.band {
+            record["band"] = .string(band.method.rawValue)
+            record["band_gain"] = .float((band.maxGain * 1000).rounded() / 1000)
+            record["band_coverage"] = .float((band.coverage * 100).rounded() / 100)
+        }
         let entry = Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank, record: record)
         return (entry, g.sheetSize)
     }
@@ -159,7 +165,8 @@ final class ProcessingQueue: @unchecked Sendable {
         if let scale = processor.calibration.feedScale { lines.append("feed_scale = \(TOMLValue.float(scale).tomlLiteral)") }
         lines.append("cross_scale = \(TOMLValue.float(processor.calibration.crossScale).tomlLiteral)")
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
-                     "measured_length_mm", "snapped", "multifeed", "width", "height", "rotation", "ink", "blank", "left_out"]
+                     "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "width", "height",
+                     "rotation", "ink", "blank", "left_out"]
         for entry in entries {
             lines += ["", "[[side]]"]
             let keys = order.filter { entry.record[$0] != nil } + entry.record.keys.filter { !order.contains($0) }.sorted()
