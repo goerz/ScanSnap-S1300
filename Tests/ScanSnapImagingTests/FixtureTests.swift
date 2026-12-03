@@ -98,11 +98,11 @@ private func report(_ line: String) {
                 let raw = try RasterPage.readPPM(page.file, resolution: page.resolution)
                 let name = "\(record.url.lastPathComponent)/\(page.file.lastPathComponent)"
                 guard let outline = SheetDetector.detect(raw, side: page.side) else { continue }
+                let context = try #require(SheetDetector.context(raw, side: page.side))
                 let image = Luminance(raw)
-                let margin = outline.paper - outline.backing
                 var parts: [String] = []
                 for edge in [SheetOutline.Edge.left, .right] {
-                    let points = SheetDetector.edgePoints(image, edge: edge, backing: outline.backing, margin: margin)
+                    let points = SheetDetector.edgePoints(context, edge: edge)
                     guard let line = outline.edges[edge] else { continue }
                     let residuals = points.map { ($0.0, $0.1 - line.value(at: $0.0)) }.filter { abs($0.1) < 15 }
                     // The bend: medians over 200-row stretches, so that single

@@ -52,6 +52,9 @@ public struct LostMarks: Sendable {
     /// Faint marks left out because the other side has them too, mirrored:
     /// a fold's crease, a stain through the paper.
     public var throughSheet = 0
+    /// Faint marks left out as a crease: on a straight line across more
+    /// than half the sheet, with a bright band along it.
+    public var creases = 0
 }
 
 public enum BlankDetector {
@@ -74,6 +77,10 @@ public enum BlankDetector {
     /// A pixel is at the backing level within this share of the paper
     /// (the backing scatters by 0.007, flattening adds a few percent).
     static let holeTolerance = 0.05
+    /// Holes are looked for only where the backing is this much darker than
+    /// the paper at most (0.65 to 0.76 on white paper): on blue or gray
+    /// paper the backing cannot be told from the paper.
+    static let maxHoleBacking = 0.85
     /// A hole's solid interior (after a 3 x 3 erosion) has at least and at
     /// most this many pixels at 300 dpi: from a staple hole to a punch
     /// hole of 10 mm.
@@ -131,14 +138,30 @@ public enum BlankDetector {
         }
     }
 
-    /// How far the other side may be off, for lost marks, at 300 dpi.
-    static let lostRegistrationAt300 = 4
+    /// How far the other side may be off, for lost marks, at 300 dpi: a
+    /// fold shades the two sides up to 8 pixels apart.
+    static let lostRegistrationAt300 = 8
+    /// The other side deviates at a mark's mirrored position when its 3 x 3
+    /// mean differs from its paper by this share, either way (a crease is
+    /// dark on one side of the fold and bright on the other; the paper's
+    /// noise in such a mean is about 0.005).
+    static let deviation = 0.05
+    /// A crease: faint pieces on a straight line (within `creaseBandAt300`
+    /// of it, its slope at most `creaseSlope`) that span more than half the
+    /// sheet, with paper brighter by `creaseBright` of the paper level in a
+    /// band beside them (8 to 24 pixels off, against 40 to 80 pixels off).
+    static let creaseBandAt300 = 6.0
+    static let creaseSlope = 0.02
+    static let creaseBright = 0.01
 
     /// The faint marks of `tones` that the black-and-white `mono` leaves
     /// out: connected, stroke-like (filling at most half their bounding
     /// box, or four times as long as wide), not holes, and not the print
-    /// of `other`, the other side, showing through.
-    public static func lostMarks(tones: RasterPage, mono: RasterPage, other: RasterPage?, backing: Double?) -> LostMarks {
+    /// of `other`, the other side, showing through or marked there too, and
+    /// not on a crease. `unflattened` is the page before its background was
+    /// flattened, where a crease's bright band is not clipped.
+    public static func lostMarks(tones: RasterPage, mono: RasterPage, other: RasterPage?, backing: Double?,
+                                 unflattened: RasterPage? = nil) -> LostMarks {
         let none = LostMarks(fraction: 0, marks: 0, showThrough: 0)
         guard mono.kind == .mono, mono.width == tones.width, mono.height == tones.height else { return none }
         let image = Luminance(tones)
@@ -169,14 +192,14 @@ public enum BlankDetector {
         }
         let near = dilate(black, w: w, h: h, radius: max(1, Int((Double(lostClearanceAt300) * scale).rounded())))
         for i in 0..<(w * h) where near[i] { faint[i] = false }
-        if let backing {
+        if let backing, backing <= maxHoleBacking {
             let holes = holeMask(image, ink: ink, x0: x0, y0: y0, w: w, h: h, level: backing * pagePaper,
                                  band: holeTolerance * pagePaper, scale: scale)
             if holes.count > 0 { for i in 0..<(w * h) where holes.mask[i] { faint[i] = false } }
         }
         // The other side, mirrored the way that fits, pixel by pixel: where
-        // it has ink, and where it is faint, each widened by the
-        // registration tolerance.
+        // it has ink, and where it deviates from its paper (darker or
+        // brighter), each widened by the registration tolerance.
         let radius = max(1, Int((Double(registrationAt300) * scale).rounded()))
         let slack = max(1, Int((Double(lostRegistrationAt300) * scale).rounded()))
         var front: MirroredSide?
@@ -186,15 +209,22 @@ public enum BlankDetector {
             front = side
             otherInk = [Bool](repeating: false, count: w * h)
             otherFaint = [Bool](repeating: false, count: w * h)
-            for i in 0..<(w * h) {
-                let rel = Double(side.relative[i])
-                otherInk[i] = rel < inkLevel
-                otherFaint[i] = rel < lostLevel
+            for y in 0..<h {
+                for x in 0..<w {
+                    let i = y * w + x
+                    otherInk[i] = Double(side.relative[i]) < inkLevel
+                    var sum: Float = 0, n: Float = 0
+                    for dy in max(0, y - 1)...min(h - 1, y + 1) {
+                        for dx in max(0, x - 1)...min(w - 1, x + 1) { sum += side.relative[dy * w + dx]; n += 1 }
+                    }
+                    otherFaint[i] = abs(Double(sum / n) - 1) > deviation
+                }
             }
             otherInk = dilate(otherInk, w: w, h: h, radius: slack)
             otherFaint = dilate(otherFaint, w: w, h: h, radius: slack)
         }
         var throughSheet = 0
+        var kept: [(pixels: [Int], minX: Int, maxX: Int, minY: Int, maxY: Int)] = []
         let minimum = Int((lostAt300 * scale * scale).rounded())
         var seen = [Bool](repeating: false, count: w * h)
         var stack: [Int] = [], component: [Int] = []
@@ -238,11 +268,106 @@ public enum BlankDetector {
                     continue
                 }
             }
+            kept.append((component, minX, maxX, minY, maxY))
+        }
+        let plain = unflattened.flatMap { $0.width == tones.width && $0.height == tones.height ? Luminance($0) : nil }
+        let creases = creaseMarks(kept.map { ($0.minX, $0.maxX, $0.minY, $0.maxY) }, image: plain ?? image, x0: x0, y0: y0,
+                                  w: w, h: h, scale: scale)
+        for (index, mark) in kept.enumerated() where !creases.contains(index) {
             marks += 1
-            area += component.count
+            area += mark.pixels.count
         }
         return LostMarks(fraction: Double(area) / Double(w * h), marks: marks, showThrough: showThrough,
-                         throughSheet: throughSheet)
+                         throughSheet: throughSheet, creases: creases.count)
+    }
+
+    /// The marks (bounding boxes in the inset frame) that lie on a crease:
+    /// elongated pieces on one straight line, along or across the page,
+    /// that together span more than half of it, with a bright band beside
+    /// the line. A ruled line has no bright band and stays.
+    static func creaseMarks(_ boxes: [(minX: Int, maxX: Int, minY: Int, maxY: Int)], image: Luminance,
+                            x0: Int, y0: Int, w: Int, h: Int, scale: Double) -> Set<Int> {
+        var cleared = Set<Int>()
+        for across in [true, false] {
+            // In line coordinates: u along the line, v across it.
+            let length = across ? w : h
+            let candidates = boxes.indices.filter { i in
+                let b = boxes[i]
+                let bw = b.maxX - b.minX + 1, bh = b.maxY - b.minY + 1
+                return across ? bw >= 3 * bh : bh >= 3 * bw
+            }
+            guard !candidates.isEmpty else { continue }
+            func center(_ i: Int) -> (u: Double, v: Double, extent: (Double, Double)) {
+                let b = boxes[i]
+                return across
+                    ? (Double(b.minX + b.maxX) / 2, Double(b.minY + b.maxY) / 2, (Double(b.minX), Double(b.maxX + 1)))
+                    : (Double(b.minY + b.maxY) / 2, Double(b.minX + b.maxX) / 2, (Double(b.minY), Double(b.maxY + 1)))
+            }
+            let band = creaseBandAt300 * max(1, scale)
+            let steps = 20
+            var used = Set<Int>()
+            while true {
+                // The line through most of the remaining pieces' span.
+                var best: (members: [Int], span: Double, slope: Double, offset: Double)?
+                for seed in candidates where !used.contains(seed) {
+                    let c = center(seed)
+                    for k in -steps...steps {
+                        let slope = creaseSlope * Double(k) / Double(steps)
+                        let members = candidates.filter { i in
+                            guard !used.contains(i) else { return false }
+                            let p = center(i)
+                            return abs(p.v - (c.v + slope * (p.u - c.u))) <= band
+                        }
+                        let low = members.map { center($0).extent.0 }.min()!, high = members.map { center($0).extent.1 }.max()!
+                        if high - low > best?.span ?? 0 {
+                            best = (members, high - low, slope, c.v - slope * c.u)
+                        }
+                    }
+                }
+                guard let line = best, line.span > 0.5 * Double(length) else { break }
+                used.formUnion(line.members)
+                if brightBeside(line.members.map { center($0).extent }, slope: line.slope, offset: line.offset,
+                                across: across, image: image, x0: x0, y0: y0, w: w, h: h, scale: scale) {
+                    cleared.formUnion(line.members)
+                }
+            }
+        }
+        return cleared
+    }
+
+    /// Whether the paper beside a line `v = offset + slope u` (over the
+    /// pieces' extents) is brighter, on either side, than the paper further
+    /// off, by `creaseBright` of that paper: medians, so that print nearby
+    /// does not count.
+    static func brightBeside(_ extents: [(Double, Double)], slope: Double, offset: Double, across: Bool,
+                             image: Luminance, x0: Int, y0: Int, w: Int, h: Int, scale: Double) -> Bool {
+        let s = max(1, scale)
+        func strip(_ from: Double, _ to: Double) -> Double? {
+            var values: [Double] = []
+            for (a, b) in extents {
+                var u = a
+                while u < b {
+                    let center = offset + slope * u
+                    var d = from
+                    while d < to {
+                        let v = Int((center + d).rounded())
+                        let x = across ? Int(u) : v, y = across ? v : Int(u)
+                        if x >= 0, x < w, y >= 0, y < h { values.append(image[x0 + x, y0 + y]) }
+                        d += 2
+                    }
+                    u += 2
+                }
+            }
+            guard values.count > 20 else { return nil }
+            values.sort()
+            return values[values.count / 2]
+        }
+        for sign in [1.0, -1.0] {
+            let near = sign > 0 ? strip(8 * s, 24 * s) : strip(-24 * s, -8 * s)
+            let far = sign > 0 ? strip(40 * s, 80 * s) : strip(-80 * s, -40 * s)
+            if let near, let far, near - far >= creaseBright * far { return true }
+        }
+        return false
     }
 
     /// The fraction of counted ink, for a page on its own.
@@ -276,7 +401,7 @@ public enum BlankDetector {
 
         let scale = Double(page.resolution) / 300
         var holes = 0
-        if let backing {
+        if let backing, backing <= maxHoleBacking {
             let found = holeMask(image, ink: ink, x0: x0, y0: y0, w: w, h: h, level: backing * pagePaper,
                                  band: holeTolerance * pagePaper, scale: scale)
             holes = found.count
@@ -578,9 +703,10 @@ public enum BlankDecision {
     /// "auto" looks at each face across the session: when every back is
     /// blank the stack was single-sided and the backs go; when any back has
     /// content every page stays, blank backs included, so that the fronts
-    /// stay on odd pages. The same holds for the fronts (a stack loaded the
-    /// wrong way up). A sheet blank on both sides keeps one face. With one
-    /// side scanned, "auto" keeps everything.
+    /// stay on odd pages, except a blank last page, which goes. The same
+    /// holds for the fronts (a stack loaded the wrong way up). A sheet blank
+    /// on both sides keeps one face. With one side scanned, "auto" keeps
+    /// everything.
     /// One line for every dropped page that held faint marks, so that a
     /// wrong verdict can be noticed and undone with --reprocess.
     public static func faintDrops(_ pages: [Page], drop: Set<Int>) -> [String] {
@@ -615,9 +741,12 @@ public enum BlankDecision {
                 return (Set(fronts), "single-sided, loaded the other way up: dropped \(count(fronts.count, "blank front"))")
             }
             let blanks = pages.filter(\.blank).count
-            guard blanks > 0 else { return ([], nil) }
+            guard blanks > 0, let last = pages.indices.last else { return ([], nil) }
             let content = backs.first { !pages[$0].blank }.map { pages[$0].sheet }!
-            return ([], "double-sided (back of sheet \(content) has content): kept \(count(blanks, "blank page"))")
+            let dropLast = pages[last].blank
+            let kept = blanks - (dropLast ? 1 : 0)
+            return (dropLast ? [last] : [], "double-sided (back of sheet \(content) has content): kept \(count(kept, "blank page"))"
+                + (dropLast ? ", dropped the blank last page" : ""))
         }
     }
 

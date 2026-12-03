@@ -32,6 +32,11 @@ public enum Background {
         /// The page is on paper whose channels differ by more than
         /// `neutralSpread`.
         public var tinted = false
+        /// When flattened: the paper's noise per channel (the median over
+        /// the tiles of the standard deviation of their background pixels),
+        /// and the share of the paper level that became 255.
+        public var noise: (Double, Double, Double)? = nil
+        public var whitePoint: (Double, Double, Double)? = nil
     }
 
     /// Tiles of 4 mm at 300 dpi.
@@ -47,6 +52,11 @@ public enum Background {
     static let neutralSpread = 0.03
     /// The page has a paper background when this share of its tiles do.
     static let paperCoverage = 0.4
+    /// The white point (processing.md §8): the paper less this many times
+    /// its noise becomes 255, so that the paper's grain goes white; held
+    /// between these shares of the paper level.
+    static let whiteNoise = 2.5
+    static let whiteRange = 0.93...0.97
 
     /// The tile map: per tile the background color, or nil.
     struct TileMap {
@@ -54,6 +64,9 @@ public enum Background {
         let columns: Int
         let rows: Int
         var values: [(Double, Double, Double)?]
+        /// The paper's noise per channel: the median over the tiles with
+        /// background of its standard deviation there.
+        var noise: (Double, Double, Double) = (0, 0, 0)
     }
 
     static func tileMap(_ page: RasterPage) -> (map: TileMap, paperLevel: Double) {
@@ -83,11 +96,12 @@ public enum Background {
         let floor = backgroundFloor * paperLevel
 
         var values: [(Double, Double, Double)?] = Array(repeating: nil, count: columns * rows)
+        var deviations: [(Double, Double, Double)] = []
         for ty in 0..<rows {
             for tx in 0..<columns {
                 let p90 = tileP90[ty * columns + tx]
                 let low = max(floor, p90 - 20), high = p90 + 12
-                var sum = (0.0, 0.0, 0.0), count = 0, total = 0
+                var sum = (0.0, 0.0, 0.0), squares = (0.0, 0.0, 0.0), count = 0, total = 0
                 for y in ty * tile..<min(page.height, (ty + 1) * tile) {
                     for x in tx * tile..<min(w, (tx + 1) * tile) {
                         let i = (y * w + x) * channels
@@ -96,8 +110,11 @@ public enum Background {
                         guard l >= low && l <= high else { continue }
                         if channels == 1 {
                             sum.0 += l
+                            squares.0 += l * l
                         } else {
-                            sum = (sum.0 + Double(pixels[i]), sum.1 + Double(pixels[i + 1]), sum.2 + Double(pixels[i + 2]))
+                            let v = (Double(pixels[i]), Double(pixels[i + 1]), Double(pixels[i + 2]))
+                            sum = (sum.0 + v.0, sum.1 + v.1, sum.2 + v.2)
+                            squares = (squares.0 + v.0 * v.0, squares.1 + v.1 * v.1, squares.2 + v.2 * v.2)
                         }
                         count += 1
                     }
@@ -105,9 +122,17 @@ public enum Background {
                 guard Double(count) >= minimumShare * Double(total) else { continue }
                 let n = Double(count)
                 values[ty * columns + tx] = channels == 1 ? (sum.0 / n, sum.0 / n, sum.0 / n) : (sum.0 / n, sum.1 / n, sum.2 / n)
+                func sd(_ s: Double, _ q: Double) -> Double { (max(0, q / n - (s / n) * (s / n))).squareRoot() }
+                let d0 = sd(sum.0, squares.0)
+                deviations.append(channels == 1 ? (d0, d0, d0) : (d0, sd(sum.1, squares.1), sd(sum.2, squares.2)))
             }
         }
-        return (TileMap(tile: tile, columns: columns, rows: rows, values: values), paperLevel)
+        var map = TileMap(tile: tile, columns: columns, rows: rows, values: values)
+        if !deviations.isEmpty {
+            func median(_ v: [Double]) -> Double { v.sorted()[v.count / 2] }
+            map.noise = (median(deviations.map(\.0)), median(deviations.map(\.1)), median(deviations.map(\.2)))
+        }
+        return (map, paperLevel)
     }
 
     /// Fills the tiles without background from their neighbors, ring by
@@ -196,9 +221,44 @@ public enum Background {
                 }
             }
         }
-        let result = Result(decision: decision, reason: reason, paper: paper, coverage: coverage, tinted: tinted)
+        var result = Result(decision: decision, reason: reason, paper: paper, coverage: coverage, tinted: tinted)
         guard decision == .white else { return (page, result) }
+        result.noise = map.noise
+        result.whitePoint = whitePoint(paper: paper ?? (255, 255, 255), noise: map.noise)
         return (flatten(page, map: map), result)
+    }
+
+    /// The flattened page with the white point set: each channel divided
+    /// by its share. Only for the output: the measurements (ink, faint
+    /// marks, the color mode) work on the flattened page, whose paper is at
+    /// 255 on average.
+    public static func whitened(_ page: RasterPage, white: (Double, Double, Double)) -> RasterPage {
+        guard page.kind != .mono else { return page }
+        let channels = page.components
+        let tables = [white.0, white.1, white.2].map { share in
+            (0...255).map { UInt8(min(255, (Double($0) / share).rounded())) }
+        }
+        var pixels = page.pixels
+        if channels == 1 {
+            let table = tables[0]
+            for i in pixels.indices { pixels[i] = table[Int(pixels[i])] }
+        } else {
+            for i in stride(from: 0, to: pixels.count, by: channels) {
+                pixels[i] = tables[0][Int(pixels[i])]
+                pixels[i + 1] = tables[1][Int(pixels[i + 1])]
+                pixels[i + 2] = tables[2][Int(pixels[i + 2])]
+            }
+        }
+        return RasterPage(kind: page.kind, width: page.width, height: page.height, resolution: page.resolution, pixels: pixels)
+    }
+
+    /// Per channel, the share of the paper level that becomes 255: the
+    /// paper less `whiteNoise` times its noise, within `whiteRange`.
+    static func whitePoint(paper: (Double, Double, Double), noise: (Double, Double, Double)) -> (Double, Double, Double) {
+        func share(_ p: Double, _ n: Double) -> Double {
+            min(whiteRange.upperBound, max(whiteRange.lowerBound, p > 0 ? 1 - whiteNoise * n / p : 1))
+        }
+        return (share(paper.0, noise.0), share(paper.1, noise.1), share(paper.2, noise.2))
     }
 
     /// Divides the page by the smoothed tile map, bilinearly interpolated

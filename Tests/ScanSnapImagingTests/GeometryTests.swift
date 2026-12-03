@@ -133,7 +133,9 @@ private func pageSettings(_ changes: (inout Settings.Page) -> Void = { _ in }) t
     }
 
     @Test func crookedEstimatesAreNotTrusted() throws {
-        let raw = frame(theta: 7)
+        // A frame wide enough for the turned sheet: one as wide as the
+        // frame is a failed detection.
+        let raw = frame(theta: 7, width: 1100, height: 1400)
         let outline = try #require(SheetDetector.detect(raw, side: .front))
         let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
                                             settings: try pageSettings(), resolution: 100, calibration: .none)
@@ -249,10 +251,13 @@ private func pageSettings(_ changes: (inout Settings.Page) -> Void = { _ in }) t
         #expect(report == "single-sided: dropped 3 blank backs")
     }
 
-    @Test func oneBackWithContentKeepsEveryPage() {
+    @Test func oneBackWithContentKeepsEveryPageButABlankLastOne() {
         let (drop, report) = BlankDecision.decide(pages([(false, true), (false, false), (true, true)]), mode: .auto, sides: .duplex)
-        #expect(drop.isEmpty)
-        #expect(report == "double-sided (back of sheet 2 has content): kept 3 blank pages")
+        #expect(drop == [5])
+        #expect(report == "double-sided (back of sheet 2 has content): kept 2 blank pages, dropped the blank last page")
+        let (none, kept) = BlankDecision.decide(pages([(false, true), (false, false), (false, false)]), mode: .auto, sides: .duplex)
+        #expect(none.isEmpty)
+        #expect(kept == "double-sided (back of sheet 2 has content): kept 1 blank page")
     }
 
     @Test func aStackLoadedTheOtherWayUpLosesItsFronts() {

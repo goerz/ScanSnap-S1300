@@ -4,8 +4,9 @@
 // Despeckle and edge cleanup (processing.md §10): on a black-and-white page,
 // connected black components smaller than `image.despeckle` pixels are
 // removed, and so are long thin components that hug the border (the shadow
-// of the sheet's edge). On every page the `image.edge_fill` margin is filled
-// with the paper.
+// of the sheet's edge). On every page, what lies outside the sheet's edges
+// within the `image.edge_fill` margin is filled with the paper: the backing
+// and the edge's shadow go, print close to the edge stays.
 
 import ScanSnapCore
 
@@ -26,22 +27,27 @@ public enum Cleanup {
     static let borderLengthAt300 = 236
 
     /// Cleans `page`; `paper` is the color to fill the margin with (white
-    /// when nil).
+    /// when nil), and `onSheet` tells the output pixels that show the sheet,
+    /// which stay (nil: the whole margin is filled).
     public static func clean(_ page: RasterPage, despeckle: Int, edgeFill: Length,
-                             paper: (Double, Double, Double)? = nil) -> (page: RasterPage, result: Result) {
+                             paper: (Double, Double, Double)? = nil,
+                             onSheet: ((Int, Int) -> Bool)? = nil) -> (page: RasterPage, result: Result) {
         let margin = max(0, Int((edgeFill.inches * Double(page.resolution)).rounded()))
-        var page = fillEdges(page, margin: margin, paper: paper)
+        var page = fillEdges(page, margin: margin, paper: paper, onSheet: onSheet)
         guard page.kind == .mono else { return (page, Result(specks: 0, borders: 0)) }
         let (cleaned, specks, borders) = removeComponents(page, minimum: despeckle)
         page = cleaned
         return (page, Result(specks: specks, borders: borders))
     }
 
-    static func fillEdges(_ page: RasterPage, margin: Int, paper: (Double, Double, Double)?) -> RasterPage {
+    static func fillEdges(_ page: RasterPage, margin: Int, paper: (Double, Double, Double)?,
+                          onSheet: ((Int, Int) -> Bool)? = nil) -> RasterPage {
         guard margin > 0 else { return page }
         let w = page.width, h = page.height
         var pixels = page.pixels
-        func inMargin(_ x: Int, _ y: Int) -> Bool { x < margin || y < margin || x >= w - margin || y >= h - margin }
+        func inMargin(_ x: Int, _ y: Int) -> Bool {
+            (x < margin || y < margin || x >= w - margin || y >= h - margin) && !(onSheet?(x, y) ?? false)
+        }
         switch page.kind {
         case .mono:
             let rowBytes = RasterPage.bytesPerRow(.mono, w)

@@ -141,8 +141,18 @@ public struct PageGeometry: Sendable {
     public var measured: (width: Double, length: Double)? = nil
     /// Things worth saying on stderr (fallbacks).
     public let notes: [String]
+    /// Where the sheet ends in the frame, when it was cropped.
+    public var boundary: SheetBoundary? = nil
 
     public func source(x: Double, y: Double) -> SIMD2<Double> { origin + x * dx + y * dy }
+
+    /// Whether the output pixel `(x, y)` shows the sheet (true without a
+    /// crop).
+    public func onSheet(x: Int, y: Int) -> Bool {
+        guard let boundary else { return true }
+        let p = source(x: Double(x) + 0.5, y: Double(y) + 0.5)
+        return boundary.contains(x: p.x, y: p.y)
+    }
 }
 
 public enum GeometryPlanner {
@@ -220,7 +230,36 @@ public enum GeometryPlanner {
         }
         let measuredWidth = right - left
         var measuredLength = bottom - top
-        let centerU = (left + right) / 2
+        // The outermost extent of each edge, so that the crop takes nothing
+        // of the sheet where an edge is not straight or not square to the
+        // others (a worn card, a bowed end, the shear): from the edge's
+        // points, all but the outermost 3 percent, which may be dust, or
+        // without points from the fitted line at the corners.
+        let ends = (top: outline.edges[.top]?.value(at: midX) ?? 0,
+                    bottom: outline.edges[.bottom].map { $0.value(at: midX) + 1 } ?? h,
+                    left: outline.edges[.left]?.value(at: midY) ?? 0,
+                    right: outline.edges[.right].map { $0.value(at: midY) + 1 } ?? w)
+        func extent(_ edge: SheetOutline.Edge, _ line: EdgeLine) -> Double {
+            let outward = edge == .right || edge == .bottom
+            let pad = outward ? 1.0 : 0
+            func project(_ t: Double, _ position: Double) -> Double {
+                edge == .left || edge == .right ? sheetPoint(position + pad, t).x : sheetPoint(t, position + pad).y
+            }
+            let values = line.points.isEmpty
+                ? (edge == .left || edge == .right ? [ends.top, ends.bottom] : [ends.left, ends.right]).map { project($0, line.value(at: $0)) }
+                : line.points.map { project($0.x, $0.y) }.sorted()
+            return line.points.isEmpty
+                ? (outward ? values.max()! : values.min()!)
+                : values[Int((outward ? 0.97 : 0.03) * Double(values.count - 1))]
+        }
+        var outer = (left: left, right: right, top: top, bottom: bottom)
+        if let line = outline.edges[.left] { outer.left = min(left, extent(.left, line)) }
+        if let line = outline.edges[.right] { outer.right = max(right, extent(.right, line)) }
+        if let line = outline.edges[.top] { outer.top = min(top, extent(.top, line)) }
+        if let line = outline.edges[.bottom] { outer.bottom = max(bottom, extent(.bottom, line)) }
+        let outerWidth = outer.right - outer.left
+        let outerLength = outer.bottom - outer.top
+        let centerU = (outer.left + outer.right) / 2
 
         // Size and feed scale.
         var outWidth = Int(measuredWidth.rounded())
@@ -257,9 +296,12 @@ public enum GeometryPlanner {
                     snapped = best.size.description + (best.sideways ? " sideways" : "")
                     outWidth = Int((best.across * pixelsPerMM).rounded())
                     outHeight = Int((best.along * pixelsPerMM).rounded())
-                    feedScale = measuredLength / Double(outHeight)
+                    // The sheet's length fills the page; where an end is
+                    // not square, the outermost point does.
+                    feedScale = max(measuredLength, outerLength) / Double(outHeight)
                 } else {
-                    outHeight = Int((measuredLength / feedScale).rounded())
+                    outWidth = Int(outerWidth.rounded())
+                    outHeight = Int((outerLength / feedScale).rounded())
                 }
             }
             if side == .back && outline.edges[.top] == nil {
@@ -268,20 +310,21 @@ public enum GeometryPlanner {
         }
 
         // The output's center in sheet coordinates (feed scale 1).
-        let centerV = anchorBottom ? bottom - Double(outHeight) * feedScale / 2 : (top + bottom) / 2
+        let centerV = anchorBottom ? outer.bottom - Double(outHeight) * feedScale / 2 : (outer.top + outer.bottom) / 2
         let center = toImage * SIMD2(centerU, centerV)
         let scale = Matrix2(a: 1, b: 0, c: 0, d: feedScale)
         let map = scale * toImage
         // The sheet within the output, in output pixels before the rotation.
-        let sheetTop = anchorBottom ? Double(outHeight) - (bottom - top) / feedScale : (Double(outHeight) - measuredLength / feedScale) / 2
+        let sheetTop = anchorBottom ? Double(outHeight) - outerLength / feedScale
+            : (Double(outHeight) - max(measuredLength, outerLength) / feedScale) / 2
         // Inset by a pixel, so that the interpolation does not reach the
         // half-shadowed pixels at the edge.
         let inset = 1.0
         let sheetRect = (
-            x0: (Double(outWidth) - measuredWidth) / 2 + inset,
+            x0: (Double(outWidth) - outerWidth) / 2 + inset,
             y0: max(0, sheetTop) + inset,
-            x1: (Double(outWidth) + measuredWidth) / 2 - inset,
-            y1: (anchorBottom ? Double(outHeight) : (Double(outHeight) + measuredLength / feedScale) / 2) - inset
+            x1: (Double(outWidth) + outerWidth) / 2 - inset,
+            y1: (anchorBottom ? Double(outHeight) : (Double(outHeight) + max(measuredLength, outerLength) / feedScale) / 2) - inset
         )
         var geometry = finish(width: outWidth, height: outHeight, center: center, map: map, sheet: sheetRect,
                               rotation: rotation, angle: theta, angleSource: source, feedScale: feedScale, snapped: snapped,
@@ -289,6 +332,7 @@ public enum GeometryPlanner {
         if !(side == .back && front != nil) {
             geometry.measured = (measuredWidth / pixelsPerMM, measuredLength / (calibration.feedScale ?? 1) / pixelsPerMM)
         }
+        geometry.boundary = SheetBoundary(outline)
         return geometry
     }
 

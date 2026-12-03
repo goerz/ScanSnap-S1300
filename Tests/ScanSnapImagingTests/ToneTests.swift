@@ -401,6 +401,46 @@ private func pencilNote() -> RasterPage {
         #expect(result.lost?.marks == 0)
     }
 
+    /// Paper at 230 with a broken faint line at 0.8 of it across 1000 of
+    /// the 1200 pixels, and with `bright`, a band 4 percent brighter beside
+    /// it, as a fold leaves.
+    private func lined(bright: Bool) -> RasterPage {
+        let width = 1200, height = 1500
+        var pixels = [UInt8](repeating: 230, count: width * height)
+        for y in 700..<704 {
+            for x in 100..<1100 where (x - 100) % 80 < 60 { pixels[y * width + x] = 184 }
+        }
+        if bright {
+            for y in 706..<730 { for x in 100..<1100 { pixels[y * width + x] = 239 } }
+        }
+        return RasterPage(kind: .gray, width: width, height: height, resolution: 300, pixels: pixels)
+    }
+
+    @Test func aCreaseIsClearedAndARuledLineIsNot() throws {
+        let crease = try processor().process(lined(bright: true), side: .front)
+        let lost = try #require(crease.lost)
+        #expect(lost.creases >= 10 && lost.marks == 0, "\(lost)")
+        #expect(crease.mode?.mode == .mono)
+        let ruled = try processor().process(lined(bright: false), side: .front)
+        #expect(ruled.mode?.mode == .gray)
+        #expect(try #require(ruled.lost).creases == 0)
+    }
+
+    @Test func aMarkBehindADeviationOfTheOtherSideIsCleared() throws {
+        // The back's crease, at 0.92 of its paper: too light to count as
+        // faint there, and 6 pixels off the front's, as a fold leaves it.
+        let front = lined(bright: false)
+        var pixels = [UInt8](repeating: 230, count: 1200 * 1500)
+        for y in 706..<710 { for x in 0..<1200 { pixels[y * 1200 + x] = 212 } }
+        let back = RasterPage(kind: .gray, width: 1200, height: 1500, resolution: 300, pixels: pixels)
+        let p = try processor()
+        let prepared = p.prepare(front, side: .front, front: nil)
+        let otherSide = p.prepare(back, side: .back, front: nil)
+        let result = p.finish(prepared, other: otherSide.tones)
+        #expect(result.mode?.mode == .mono)
+        #expect(try #require(result.lost).throughSheet >= 10)
+    }
+
     @Test func anExplicitMonoBinarizesRegardless() throws {
         let printed = pencilNote()
         var p = try processor()

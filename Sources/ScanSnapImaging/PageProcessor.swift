@@ -17,6 +17,9 @@ public struct PreparedSide: Sendable {
     /// The frame as read.
     let original: RasterPage
     public let tones: RasterPage
+    /// The page before the background was flattened, when it was: the
+    /// crease test looks for a bright band that the flattening clips.
+    var unflattened: RasterPage? = nil
     public let geometry: PageGeometry
     public let rotation: Int
     let band: EdgeBand.Result?
@@ -69,6 +72,10 @@ public struct ProcessedSide: Sendable {
     /// The page is the raw frame as it was (nothing to crop, turn, or
     /// straighten).
     public let unchanged: Bool
+    /// For a blank page: the share of faint marks of its own that black
+    /// and white would lose (`LostMarks`, creases and the other side's
+    /// marks cleared).
+    public var faintMarks: Double? = nil
 }
 
 /// The steps for one side: streaks, the edge band, sheet detection,
@@ -101,15 +108,39 @@ public struct PageProcessor: Sendable {
         finish(prepare(raw, side: side, front: front), other: frontPage)
     }
 
-    /// The steps up to the continuous-tone page: streaks, the edge band,
-    /// geometry, orientation, resampling, and the background. `front` is
-    /// the front's size when this is the back of a sheet whose front was
-    /// prepared.
-    public func prepare(_ raw: RasterPage, side: Side, front: SheetSize? = nil) -> PreparedSide {
-        let outline = page.crop || page.deskew != .off ? SheetDetector.detect(raw, side: side) : nil
+    /// One side up to its orientation: the frame with streaks and the edge
+    /// band corrected, its outline, and the turn that makes it upright (nil
+    /// when automatic orientation found no clear answer).
+    public struct Analysis: Sendable {
+        let side: Side
+        let original: RasterPage
+        let raw: RasterPage
+        let outline: SheetOutline?
+        let band: EdgeBand.Result?
+        let streaks: Streaks.Result?
+        let details: [String]
+        /// The clockwise turn, or nil when it is to be decided.
+        public let rotation: Int?
+        /// The turn came from `page.rotate` or `page.rotate_back`.
+        let fixed: Bool
+    }
+
+    /// The outline of one side, when cropping or deskewing needs it.
+    public func outline(_ raw: RasterPage, side: Side) -> SheetOutline? {
+        page.crop || page.deskew != .off ? SheetDetector.detect(raw, side: side) : nil
+    }
+
+    /// Streaks, the edge band, and the orientation of one side. `outline`
+    /// is the side's outline, already completed from the other side's.
+    public func analyze(_ raw: RasterPage, side: Side, outline: SheetOutline?) -> Analysis {
         let original = raw
         var raw = raw
         var details: [String] = []
+        if let outline, !outline.borrowed.isEmpty {
+            let names = SheetOutline.Edge.allCases.filter { outline.borrowed.contains($0) }.map(\.rawValue)
+            details.append("\(names.joined(separator: ", ")) edge\(names.count == 1 ? "" : "s") taken from the "
+                + (side == .front ? "back" : "front"))
+        }
         // Streaks first: they are fixed columns of the sensor.
         var streaks: Streaks.Result?
         if image?.streaks == true, let outline {
@@ -132,7 +163,8 @@ public struct PageProcessor: Sendable {
         // top or bottom edge whatever turn the page gets.
         var band: EdgeBand.Result?
         let end: EdgeBand.End = side == .front ? .leading : .trailing
-        if let outline, outline.edges[side == .front ? .top : .bottom] != nil {
+        let bandEdge: SheetOutline.Edge = side == .front ? .top : .bottom
+        if let outline, outline.edges[bandEdge] != nil, !outline.borrowed.contains(bandEdge) {
             let corrected = EdgeBand.correct(raw, outline: outline, end: end)
             raw = corrected.page
             band = corrected.result
@@ -140,45 +172,96 @@ public struct PageProcessor: Sendable {
                 details.append("no paper background at the \(end.rawValue) end, so its band is left alone")
             }
         }
-        func plan(_ rotation: Int) -> PageGeometry {
-            GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: side,
-                                 settings: page, resolution: raw.resolution, calibration: calibration,
-                                 front: front, rotation: rotation)
-        }
-        var notes: [String] = []
         let setting = side == .front ? page.rotate : page.rotateBack
-        var rotation = 0
-        var geometry = plan(0)
+        var rotation: Int?
+        var fixed = false
         switch setting {
         case let .degrees(degrees):
             rotation = degrees
+            fixed = true
         case .auto:
             if let orientation {
+                let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: side,
+                                                    settings: page, resolution: raw.resolution, calibration: calibration)
                 let scale = Self.previewHeight / Double(max(geometry.width, geometry.height))
-                let preview = Resampler.resample(raw, geometry.scaled(by: min(1, scale)))
-                if let found = orientation.uprightRotation(preview) {
-                    rotation = found
-                } else {
-                    notes.append("orientation unclear, page left as scanned")
-                }
+                rotation = orientation.uprightRotation(Resampler.resample(raw, geometry.scaled(by: min(1, scale))))
+            } else {
+                rotation = 0
             }
         }
-        if rotation != 0 { geometry = plan(rotation) }
+        return Analysis(side: side, original: original, raw: raw, outline: outline, band: band, streaks: streaks,
+                        details: details, rotation: rotation, fixed: fixed)
+    }
+
+    /// Both sides of a sheet up to their continuous-tone pages. The sides
+    /// share one outline (each takes the edges it lacks from the other),
+    /// the back takes the front's size, and a side without readable text
+    /// takes the other side's turn, so that both share the top edge.
+    public func prepareSheet(front: RasterPage?, back: RasterPage?) -> (front: PreparedSide?, back: PreparedSide?) {
+        let own = (front: front.flatMap { outline($0, side: .front) }, back: back.flatMap { outline($0, side: .back) })
+        let a = front.map { raw in
+            analyze(raw, side: .front, outline: SheetOutline.completed(own.front, other: own.back, side: .front, resolution: raw.resolution))
+        }
+        let b = back.map { raw in
+            analyze(raw, side: .back, outline: SheetOutline.completed(own.back, other: own.front, side: .back, resolution: raw.resolution))
+        }
+        // The back sees the sheet turned over about the feed: a quarter
+        // turn one way on the front is a quarter turn the other way on the
+        // back.
+        func taken(from other: Analysis?) -> Int? {
+            other?.rotation.map { (360 - $0) % 360 }
+        }
+        let preparedFront = a.map { prepare($0, front: nil, rotation: $0.rotation ?? taken(from: b), from: b == nil ? nil : "back") }
+        let preparedBack = b.map { prepare($0, front: preparedFront?.geometry.sheetSize, rotation: $0.rotation ?? taken(from: a),
+                                           from: a == nil ? nil : "front") }
+        return (preparedFront, preparedBack)
+    }
+
+    /// The steps up to the continuous-tone page for one side on its own:
+    /// streaks, the edge band, geometry, orientation, resampling, and the
+    /// background. `front` is the front's size when this is the back of a
+    /// sheet whose front was prepared.
+    public func prepare(_ raw: RasterPage, side: Side, front: SheetSize? = nil) -> PreparedSide {
+        let analysis = analyze(raw, side: side, outline: outline(raw, side: side))
+        return prepare(analysis, front: front, rotation: analysis.rotation, from: nil)
+    }
+
+    /// Geometry, resampling, and the background, with the turn decided:
+    /// `rotation` nil leaves the page as scanned. `from` names the side a
+    /// turn that the analysis did not find was taken from.
+    func prepare(_ analysis: Analysis, front: SheetSize?, rotation: Int?, from: String?) -> PreparedSide {
+        let side = analysis.side, raw = analysis.raw, outline = analysis.outline
+        var notes: [String] = []
+        var details = analysis.details
+        if analysis.rotation == nil {
+            if let rotation, let from {
+                details.append("orientation unclear, so the page takes the \(from)'s (\(rotation)°)")
+            } else {
+                notes.append("orientation unclear, page left as scanned")
+            }
+        }
+        let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: side,
+                                            settings: page, resolution: raw.resolution, calibration: calibration,
+                                            front: front, rotation: rotation ?? 0)
         let identity = geometry.isIdentity(width: raw.width, height: raw.height)
         var tones = identity ? raw : Resampler.resample(raw, geometry)
         var background: Background.Result?
+        var unflattened: RasterPage?
         if let image {
             let processed = Background.process(tones, setting: image.background, force: image.mode == .mono)
+            if processed.result.decision == .white { unflattened = tones }
             tones = processed.page
             background = processed.result
-            details.append("background: \(processed.result.reason)")
+            details.append("background: \(processed.result.reason)"
+                + (processed.result.whitePoint.map { String(format: ", white at %.3f/%.3f/%.3f of the paper", $0.0, $0.1, $0.2) } ?? ""))
         }
         let multifeed = multifeedTolerance.flatMap { tolerance in
             geometry.measured.flatMap { Self.multifeed(width: $0.width, length: $0.length, snap: page.snap,
                                                        snapTolerance: page.snapTolerance, tolerance: tolerance) }
         }
-        return PreparedSide(side: side, original: original, tones: tones, geometry: geometry, rotation: rotation,
-                            band: band, background: background, streaks: streaks,
+        return PreparedSide(side: side, original: analysis.original, tones: tones, unflattened: unflattened,
+                            geometry: geometry, rotation: rotation ?? 0,
+                            band: analysis.band, background: background, streaks: analysis.streaks,
                             backing: outline.map { $0.backing / max(1, $0.paper) }, multifeed: multifeed,
                             notes: notes + geometry.notes, details: details, identity: identity)
     }
@@ -188,9 +271,11 @@ public struct PageProcessor: Sendable {
     /// telling show-through from marks of this side's own.
     public func finish(_ prepared: PreparedSide, other: RasterPage? = nil) -> ProcessedSide {
         let tones = prepared.tones
+        // The output's tones: with the white point, where there is one.
+        let output = prepared.background?.whitePoint.map { Background.whitened(tones, white: $0) } ?? tones
         var details = prepared.details
         let measure = BlankDetector.measure(tones, other: other, backing: prepared.backing)
-        var final = tones
+        var final = output
         var mode: ColorMode.Decision?
         var cleanup: Cleanup.Result?
         var lost: LostMarks?
@@ -200,19 +285,20 @@ public struct PageProcessor: Sendable {
                 : ColorMode.Decision(mode: image.mode, reason: "image.mode = \(image.mode.rawValue)", color: 0, gray: 0)
             switch decision.mode {
             case .auto, .color: break
-            case .gray: final = tones.toGray()
+            case .gray: final = output.toGray()
             case .mono:
                 final = tones.binarized(image.binarize, threshold: image.threshold, brightness: image.brightness)
                 // In automatic mode, black and white must not lose marks
                 // of the page's own: faint ones make the page gray.
                 if image.mode == .auto {
-                    let marks = BlankDetector.lostMarks(tones: tones, mono: final, other: other, backing: prepared.backing)
+                    let marks = BlankDetector.lostMarks(tones: tones, mono: final, other: other, backing: prepared.backing,
+                                                        unflattened: prepared.unflattened)
                     lost = marks
                     if marks.fraction > ColorMode.lostLimit {
                         decision = ColorMode.Decision(mode: .gray, reason: String(format: "faint marks (%.3f%% of the page)",
                                                                                   marks.fraction * 100),
                                                       color: decision.color, gray: decision.gray)
-                        final = tones.toGray()
+                        final = output.toGray()
                     }
                 }
             }
@@ -220,19 +306,30 @@ public struct PageProcessor: Sendable {
             details.append("\(decision.mode.rawValue): \(decision.reason)")
             final = final.applyingGamma(image.gamma)
             let background = prepared.background
+            let geometry = prepared.geometry
             let cleaned = Cleanup.clean(final, despeckle: image.despeckle, edgeFill: image.edgeFill,
-                                        paper: background?.decision == .keep ? background?.paper : nil)
+                                        paper: background?.decision == .keep ? background?.paper : nil,
+                                        onSheet: geometry.boundary == nil ? nil : { geometry.onSheet(x: $0, y: $1) })
             final = cleaned.page
             cleanup = cleaned.result
         }
         let original = prepared.original
-        return ProcessedSide(page: final, tones: tones, mode: mode, cleanup: cleanup, lost: lost,
+        let blank = measure.fraction < page.blankThreshold
+        var faintMarks: Double?
+        if blank, measure.faint > InkMeasure.faintFloor, let image {
+            let mono = lost != nil ? final : tones.binarized(image.binarize, threshold: image.threshold, brightness: image.brightness)
+            faintMarks = (lost ?? BlankDetector.lostMarks(tones: tones, mono: mono, other: other, backing: prepared.backing,
+                                                          unflattened: prepared.unflattened)).fraction
+        }
+        var side = ProcessedSide(page: final, tones: tones, mode: mode, cleanup: cleanup, lost: lost,
                              geometry: prepared.geometry, rotation: prepared.rotation,
                              inkFraction: measure.fraction, ink: measure,
-                             blank: measure.fraction < page.blankThreshold, multifeed: prepared.multifeed,
+                             blank: blank, multifeed: prepared.multifeed,
                              band: prepared.band, background: prepared.background,
                              notes: prepared.notes, details: details, streaks: prepared.streaks,
                              unchanged: prepared.identity && final.kind == original.kind && final.pixels == original.pixels)
+        side.faintMarks = faintMarks
+        return side
     }
 
     /// The multifeed rule of `scan.multifeed = "length"`: a sheet whose

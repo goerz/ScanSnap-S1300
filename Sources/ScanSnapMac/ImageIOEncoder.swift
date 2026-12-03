@@ -19,7 +19,7 @@ public struct ImageIOEncoder: ImageEncoder {
         }
         // Device color in the PDF: no profile in the JPEG.
         CGImageDestinationAddImage(destination, try image(page, tagged: false), [
-            kCGImageDestinationLossyCompressionQuality: Double(quality) / 100,
+            kCGImageDestinationLossyCompressionQuality: Self.compressionQuality(quality),
         ] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw EncodeError("JPEG encoding failed") }
         return data as Data
@@ -45,7 +45,7 @@ public struct ImageIOEncoder: ImageEncoder {
             ]
             switch format {
             case .jpeg:
-                properties[kCGImageDestinationLossyCompressionQuality] = Double(options.jpegQuality) / 100
+                properties[kCGImageDestinationLossyCompressionQuality] = Self.compressionQuality(options.jpegQuality)
             case .tiff:
                 properties[kCGImagePropertyTIFFDictionary] = [
                     kCGImagePropertyTIFFCompression: Self.tiffCompression(options.tiffCompression, page: page),
@@ -75,6 +75,31 @@ public struct ImageIOEncoder: ImageEncoder {
         else { return nil }
         return String(value.dropFirst(OutputSession.xmpPrefix.count))
     }
+
+    /// ImageIO's compression quality for a `quality` on the standard JPEG
+    /// scale (the IJG tables, scaled as libjpeg does), at which ImageIO
+    /// writes the luminance table nearest the standard one. ImageIO's own
+    /// scale runs much higher: 0.8 gives the tables of standard quality 94.
+    /// Measured once with macOS 27 by encoding a ladder of values in steps
+    /// of 0.0025 and reading back the tables; ImageIO's lowest tables are
+    /// those of standard quality 22, so the qualities below share them.
+    /// Below 1.0 ImageIO subsamples the chroma 2 x 2 (4:2:0).
+    static func compressionQuality(_ quality: Int) -> Double {
+        imageIOQuality[min(100, max(1, quality)) - 1]
+    }
+
+    static let imageIOQuality: [Double] = [
+        0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000,
+        0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000,
+        0.0000, 0.0000, 0.0000, 0.0975, 0.1300, 0.1525, 0.1700, 0.1850, 0.1975, 0.2075,
+        0.2175, 0.2275, 0.2350, 0.2425, 0.2500, 0.2575, 0.2625, 0.2700, 0.2775, 0.2800,
+        0.2875, 0.2925, 0.2975, 0.3025, 0.3075, 0.3125, 0.3175, 0.3200, 0.3250, 0.3300,
+        0.3325, 0.3375, 0.3425, 0.3450, 0.3500, 0.3550, 0.3600, 0.3650, 0.3700, 0.3750,
+        0.3800, 0.3850, 0.3900, 0.3950, 0.4000, 0.4050, 0.4125, 0.4175, 0.4225, 0.4325,
+        0.4400, 0.4450, 0.4500, 0.4600, 0.4675, 0.4750, 0.4850, 0.4950, 0.5025, 0.5125,
+        0.5250, 0.5375, 0.5500, 0.5625, 0.5775, 0.5900, 0.6050, 0.6250, 0.6475, 0.6725,
+        0.7000, 0.7300, 0.7625, 0.8075, 0.8550, 0.9200, 0.9900, 0.9950, 0.9950, 0.9950,
+    ]
 
     /// The TIFF compression code. ImageIO writes 1-bit pages as Group 4
     /// whatever is asked, so mono pages are Group 4; gray and color pages

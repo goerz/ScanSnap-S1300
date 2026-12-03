@@ -22,6 +22,8 @@ final class ProcessingQueue: @unchecked Sendable {
         /// The faint share of a blank page with marks above the noise floor.
         var faint: Double? = nil
         var record: [String: TOMLValue]
+        /// What to say about the page once it is known to stay.
+        var notes: [String] = []
     }
 
     static let folderName = "processed"
@@ -52,12 +54,20 @@ final class ProcessingQueue: @unchecked Sendable {
     func submit(sheet: Int, pages: [(side: Side, file: URL, resolution: Int)]) {
         operations.addOperation { [self] in
             waitForFiles()
-            var front: SheetSize?
-            var prepared: [(side: Side, file: URL, resolution: Int, prepared: PreparedSide?)] = []
-            for page in pages.sorted(by: { ($0.side == .front ? 0 : 1) < ($1.side == .front ? 0 : 1) }) {
-                let side = prepare(sheet: sheet, side: page.side, file: page.file, resolution: page.resolution, front: front)
-                if page.side == .front { front = side?.geometry.sheetSize }
-                prepared.append((page.side, page.file, page.resolution, side))
+            let sorted = pages.sorted(by: { ($0.side == .front ? 0 : 1) < ($1.side == .front ? 0 : 1) })
+            func raw(_ side: Side) -> RasterPage? {
+                guard let page = sorted.first(where: { $0.side == side }) else { return nil }
+                do {
+                    return try RasterPage.readPPM(page.file, resolution: page.resolution)
+                } catch {
+                    console.warning("sheet \(sheet) \(side.rawValue): \(error.message); saved as scanned")
+                    return nil
+                }
+            }
+            let sheetSides = processor.prepareSheet(front: raw(.front), back: raw(.back))
+            let prepared = sorted.map { page in
+                (side: page.side, file: page.file, resolution: page.resolution,
+                 prepared: page.side == .front ? sheetSides.front : sheetSides.back)
             }
             for (index, page) in prepared.enumerated() {
                 let other = prepared.indices.first { $0 != index }.flatMap { prepared[$0].prepared?.tones }
@@ -93,6 +103,12 @@ final class ProcessingQueue: @unchecked Sendable {
         }
         let pages = all.map { BlankDecision.Page(sheet: $0.sheet, side: $0.side, blank: $0.blank, faint: $0.faint) }
         let decision = BlankDecision.decide(pages, mode: blank, sides: sides)
+        // Notes about a page that is left out matter only with -v.
+        for (index, entry) in all.enumerated() {
+            for note in entry.notes {
+                if decision.drop.contains(index) { console.detail(note) } else { console.status(note) }
+            }
+        }
         if let report = decision.report { console.status(report) }
         for note in BlankDecision.faintDrops(pages, drop: decision.drop) { console.warning(note) }
         writeRecord(all.enumerated().map { index, entry in
@@ -103,17 +119,6 @@ final class ProcessingQueue: @unchecked Sendable {
         return all.indices.filter { !decision.drop.contains($0) }.map { all[$0] }
     }
 
-    /// Reads and prepares one side; nil when the raw page cannot be read.
-    private func prepare(sheet: Int, side: Side, file: URL, resolution: Int, front: SheetSize?) -> PreparedSide? {
-        do {
-            let raw = try RasterPage.readPPM(file, resolution: resolution)
-            return processor.prepare(raw, side: side, front: front)
-        } catch {
-            console.warning("sheet \(sheet) \(side.rawValue): \(error.message); saved as scanned")
-            return nil
-        }
-    }
-
     private func finish(sheet: Int, side: Side, file: URL, resolution: Int, prepared: PreparedSide?,
                         other: RasterPage?) -> Entry {
         let name = "sheet \(sheet) \(side.rawValue)"
@@ -122,7 +127,6 @@ final class ProcessingQueue: @unchecked Sendable {
                          record: ["sheet": .integer(Int64(sheet)), "side": .string(side.rawValue), "error": .string("unreadable")])
         }
         let result = processor.finish(prepared, other: other)
-        for note in result.notes { console.status("\(name): \(note)") }
         for detail in result.details { console.detail("\(name): \(detail)") }
         let g = result.geometry
         console.detail("\(name): " + String(format: "%+.2f° from %@", g.angle, g.angleSource)
@@ -184,9 +188,14 @@ final class ProcessingQueue: @unchecked Sendable {
             record["color_share"] = .float((mode.color * 1_000_000).rounded() / 1_000_000)
             record["gray_share"] = .float((mode.gray * 100_000).rounded() / 100_000)
         }
+        if let faint = result.faintMarks {
+            record["faint_marks"] = .float((faint * 1_000_000).rounded() / 1_000_000)
+        }
         if let lost = result.lost {
             record["faint_lost"] = .float((lost.fraction * 1_000_000).rounded() / 1_000_000)
             record["faint_lost_marks"] = .integer(Int64(lost.marks))
+            record["faint_cleared_through_sheet"] = .integer(Int64(lost.throughSheet))
+            record["faint_cleared_creases"] = .integer(Int64(lost.creases))
         }
         if let streaks = result.streaks, !streaks.columns.isEmpty || streaks.unconfirmed > 0 || streaks.wide > 0 {
             record["streak_columns"] = .array(streaks.columns.map { .integer(Int64($0)) })
@@ -204,9 +213,14 @@ final class ProcessingQueue: @unchecked Sendable {
                 record["paper_rgb"] = .array([paper.0, paper.1, paper.2].map { .integer(Int64($0.rounded())) })
             }
             record["paper_coverage"] = .float((background.coverage * 100).rounded() / 100)
+            if let noise = background.noise, let white = background.whitePoint {
+                record["paper_noise"] = .array([noise.0, noise.1, noise.2].map { .float(($0 * 100).rounded() / 100) })
+                record["white_point"] = .array([white.0, white.1, white.2].map { .float(($0 * 1000).rounded() / 1000) })
+            }
         }
         return Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank,
-                     faint: result.ink.faint > InkMeasure.faintFloor ? result.ink.faint : nil, record: record)
+                     faint: result.faintMarks.flatMap { $0 > ColorMode.lostLimit ? $0 : nil }, record: record,
+                     notes: result.notes.map { "\(name): \($0)" })
     }
 
     /// What was measured and done, per side; rewritten on every run, while
@@ -220,7 +234,7 @@ final class ProcessingQueue: @unchecked Sendable {
         lines.append("cross_scale = \(TOMLValue.float(processor.calibration.crossScale).tomlLiteral)")
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
                      "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "band_guarded",
-                     "mode", "mode_reason", "color_share", "gray_share", "faint_lost", "faint_lost_marks", "specks", "border_marks", "streak_columns", "streak_backing_only", "streaks_wide", "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
+                     "mode", "mode_reason", "color_share", "gray_share", "faint_marks", "faint_lost", "faint_lost_marks", "faint_cleared_through_sheet", "faint_cleared_creases", "specks", "border_marks", "streak_columns", "streak_backing_only", "streaks_wide", "background", "background_reason", "paper_rgb", "paper_coverage", "paper_noise", "white_point", "width", "height",
                      "rotation", "ink", "ink_marks", "show_through_marks", "holes", "faint", "blank", "left_out"]
         for entry in entries {
             lines += ["", "[[side]]"]
