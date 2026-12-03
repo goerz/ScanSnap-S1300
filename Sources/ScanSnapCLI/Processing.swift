@@ -170,6 +170,11 @@ final class ProcessingQueue: @unchecked Sendable {
             record["color_share"] = .float((mode.color * 1_000_000).rounded() / 1_000_000)
             record["gray_share"] = .float((mode.gray * 100_000).rounded() / 100_000)
         }
+        if let streaks = result.streaks, !streaks.columns.isEmpty || streaks.unconfirmed > 0 || streaks.wide > 0 {
+            record["streak_columns"] = .array(streaks.columns.map { .integer(Int64($0)) })
+            if streaks.unconfirmed > 0 { record["streak_backing_only"] = .integer(Int64(streaks.unconfirmed)) }
+            if streaks.wide > 0 { record["streaks_wide"] = .integer(Int64(streaks.wide)) }
+        }
         if let cleanup = result.cleanup, result.page.kind == .mono {
             record["specks"] = .integer(Int64(cleanup.specks))
             record["border_marks"] = .integer(Int64(cleanup.borders))
@@ -198,7 +203,7 @@ final class ProcessingQueue: @unchecked Sendable {
         lines.append("cross_scale = \(TOMLValue.float(processor.calibration.crossScale).tomlLiteral)")
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
                      "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "band_guarded",
-                     "mode", "mode_reason", "color_share", "gray_share", "specks", "border_marks", "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
+                     "mode", "mode_reason", "color_share", "gray_share", "specks", "border_marks", "streak_columns", "streak_backing_only", "streaks_wide", "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
                      "rotation", "ink", "ink_marks", "show_through_marks", "holes", "faint", "blank", "left_out"]
         for entry in entries {
             lines += ["", "[[side]]"]

@@ -42,6 +42,8 @@ public struct ProcessedSide: Sendable {
     public let notes: [String]
     /// Things worth saying with -v only.
     public let details: [String]
+    /// The streak repair, or nil when it did not run.
+    public let streaks: Streaks.Result?
     /// The page is the raw frame as it was (nothing to crop, turn, or
     /// straighten).
     public let unchanged: Bool
@@ -79,9 +81,20 @@ public struct PageProcessor: Sendable {
         // The front head's dark leading band and the back head's light
         // trailing band, corrected on the frame, where they lie along the
         // top or bottom edge whatever turn the page gets.
+        let original = raw
         var raw = raw
         var band: EdgeBand.Result?
         var bandNotes: [String] = []
+        // Streaks first: they are fixed columns of the sensor.
+        var streaks: Streaks.Result?
+        if image?.streaks == true, let outline {
+            let repaired = Streaks.repair(raw, outline: outline, side: side)
+            raw = repaired.page
+            streaks = repaired.result
+            if !repaired.result.columns.isEmpty {
+                bandNotes.append("streaks repaired at columns \(repaired.result.columns.map(String.init).joined(separator: ", "))")
+            }
+        }
         let end: EdgeBand.End = side == .front ? .leading : .trailing
         if let outline, outline.edges[side == .front ? .top : .bottom] != nil {
             let corrected = EdgeBand.correct(raw, outline: outline, end: end)
@@ -154,7 +167,8 @@ public struct PageProcessor: Sendable {
                              inkFraction: ink, ink: measure,
                              blank: ink < page.blankThreshold, multifeed: multifeed, band: band, background: background,
                              notes: notes + geometry.notes, details: bandNotes,
-                             unchanged: unchanged && final.kind == raw.kind && final.pixels == raw.pixels)
+                             streaks: streaks,
+                             unchanged: unchanged && final.kind == original.kind && final.pixels == original.pixels)
     }
 
     /// The multifeed rule of `scan.multifeed = "length"`: a sheet whose

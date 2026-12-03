@@ -406,3 +406,46 @@ private func colorPage(fringes: Bool = false, _ draw: (inout [UInt8], Int) -> Vo
         #expect(Array(filled.pixels[(50 * 100 + 50) * 3..<(50 * 100 + 50) * 3 + 3]) == [30, 30, 30])
     }
 }
+
+@Suite struct StreakRepair {
+    /// A front frame: backing above row 150 and beside the sheet, paper
+    /// with lines of text, and columns darkened by `streaks` (columns, the
+    /// rows they cover).
+    private func frame(streaks: [(ClosedRange<Int>, Range<Int>)]) -> RasterPage {
+        let width = 1000, height = 1300
+        var pixels = [UInt8](repeating: 0, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                var v = (y < 150 || x < 40 || x >= 960) ? 182.0 : 232.0
+                if y >= 150 && x >= 40 && x < 960 && (y - 150) % 50 < 12 && (x / 13) % 3 != 2 && y > 300 { v = 30 }
+                for (columns, rows) in streaks where columns.contains(x) && rows.contains(y) { v -= 25 }
+                for k in 0..<3 { pixels[(y * width + x) * 3 + k] = UInt8(v) }
+            }
+        }
+        return RasterPage(kind: .rgb, width: width, height: height, resolution: 300, pixels: pixels)
+    }
+
+    @Test func dustIsRepairedAndDebrisInTheBackingIsNot() throws {
+        let raw = frame(streaks: [(400...401, 0..<1300), (600...600, 0..<150), (800...805, 0..<1300)])
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let (out, result) = Streaks.repair(raw, outline: outline, side: .front)
+        #expect(result.columns == [400, 401])
+        #expect(result.unconfirmed == 1)
+        #expect(result.wide == 1)
+        // Paper and text in the repaired columns match their neighbors.
+        for y in [100, 250, 330, 900] {
+            #expect(out.pixels[(y * 1000 + 400) * 3] == out.pixels[(y * 1000 + 398) * 3], "row \(y)")
+        }
+        // Everything else is untouched.
+        #expect(out.pixels[(250 * 1000 + 600) * 3] == raw.pixels[(250 * 1000 + 600) * 3])
+        #expect(out.pixels[(250 * 1000 + 802) * 3] == raw.pixels[(250 * 1000 + 802) * 3])
+    }
+
+    @Test func aCleanFrameIsLeftAlone() throws {
+        let raw = frame(streaks: [])
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let (out, result) = Streaks.repair(raw, outline: outline, side: .front)
+        #expect(result.columns.isEmpty && result.unconfirmed == 0)
+        #expect(out.pixels == raw.pixels)
+    }
+}
