@@ -2,7 +2,7 @@
 
 A command-line replacement for ScanSnap Manager, for one scanner: the Fujitsu ScanSnap S1300 (USB `04c5:11ed`) on an Apple silicon Mac. It talks to the scanner directly over USB, cleans up the pages (crop, deskew, white paper, black-and-white where that suffices), adds a text layer with Apple's on-device OCR, and proposes a file name from the content with the on-device language model. Nothing leaves the machine, and it runs no external programs.
 
-**Status:** under construction. Profiles, settings, and `--show-config` work. Scanning does not work yet.
+**Status:** under construction. Profiles, settings, and `--show-config` work. Scanning works up to raw pages in the session folder; processing and saving documents do not exist yet.
 
 ## Build and install
 
@@ -57,3 +57,10 @@ template = "{date}_{title}"
 
 `scansnap --show-config` is the complete reference: it prints every key with its value, where the value came from, and the values it allows, as a TOML file you can save and edit as a profile. `scansnap --list-profiles` lists the profiles. Any key can be set for one run with `-s SECTION.KEY=VALUE`, and the common ones have their own options (`--mono`, `-r 600`, `--simplex`, ...; see `scansnap --help`).
 
+## Acknowledgments
+
+Everything this tool knows about the scanner's USB protocol (the commands, the scan windows, the raw line layout, and how calibration works) comes from the epjitsu backend of [SANE](http://www.sane-project.org/), by m. allan noah and contributors. [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan), a Swift app for ScanSnap scanners, was a reference for driving this scanner family from Swift and IOUSBHost.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

@@ -191,17 +191,33 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             workingDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
         )
         guard let resolved = try execute(store: store, stdout: StandardOutput.shared) else { return }
-        if reprocess != nil || once {
-            throw ExitError(.error, "--once and --reprocess are not implemented yet")
+        if reprocess != nil {
+            throw ExitError(.error, "--reprocess is not implemented yet")
         }
         let console = Console(level: quiet ? .quiet : verbose ? .verbose : .normal)
-        let session = Session(settings: resolved.settings, console: console, noWait: noWait)
-        switch try await session.run() {
+        let session = Session(settings: resolved.settings, console: console, noWait: noWait, once: once,
+                              settingsTOML: resolved.renderTOML())
+        let outcome = try await session.run()
+        for error in session.closeFolder() { console.warning("could not write \(error)") }
+        let files = session.pageFiles
+        switch outcome {
         case .finished:
-            throw ExitError(.error, "no pages scanned, nothing saved")
+            guard let folder = session.folder, !files.isEmpty else {
+                throw ExitError(.error, "no pages scanned, nothing saved")
+            }
+            // Saving a document arrives in M4; until then the raw pages are
+            // the result.
+            for file in files { StandardOutput.shared.write(file.path + "\n") }
+            console.status("kept \(files.count) raw pages in \(folder.url.path) (saving a document arrives in milestone M4)")
         case .cancelled:
+            if let folder = session.folder {
+                throw ExitError(.cancelled, "cancelled, nothing saved; the raw pages are in \(folder.url.path)")
+            }
             throw ExitError(.cancelled, "cancelled, nothing saved")
         case let .failed(message):
+            if let folder = session.folder {
+                console.status("the raw pages read so far are in \(folder.url.path)")
+            }
             throw ExitError(.error, message)
         }
     }

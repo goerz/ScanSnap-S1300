@@ -9,18 +9,24 @@ enum SessionInput: Sendable {
     case scanner(ScannerEvent)
     /// The device thread ended and released the device.
     case released
+    /// A scan of the chute ended; `sheets` is 0 when it was empty.
+    case batchFinished(sheets: Int)
     case line(String)
     case endOfInput
     case signal(Int32)
 }
 
 /// One run of `scansnap`: wait for the scanner, connect, and react to the
-/// button, the keyboard, signals, and the chute. Scanning
-/// itself arrives in M2; this is the M1 part.
+/// button, the keyboard, signals, and the chute. Scans go to the session
+/// folder; saving a document arrives in M4.
 final class Session {
     let settings: Settings
     let console: Console
     let noWait: Bool
+    let once: Bool
+    let settingsTOML: String
+    private let state = ScanState()
+    private(set) var folder: SessionFolder?
 
     private let inputs: AsyncStream<SessionInput>
     private let feed: AsyncStream<SessionInput>.Continuation
@@ -29,10 +35,12 @@ final class Session {
     private var monitor: ScannerMonitor?
     private var connected = false
 
-    init(settings: Settings, console: Console, noWait: Bool) {
+    init(settings: Settings, console: Console, noWait: Bool, once: Bool, settingsTOML: String) {
         self.settings = settings
         self.console = console
         self.noWait = noWait
+        self.once = once
+        self.settingsTOML = settingsTOML
         (inputs, feed) = AsyncStream.makeStream(of: SessionInput.self, bufferingPolicy: .unbounded)
     }
 
@@ -42,6 +50,21 @@ final class Session {
         case failed(String)
     }
 
+    /// The raw page files written so far.
+    var pageFiles: [URL] { state.files }
+
+    /// Waits for the page writes, and removes the folder if no page was
+    /// scanned. Returns write errors.
+    func closeFolder() -> [String] {
+        guard let folder else { return [] }
+        let errors = folder.waitUntilWritten()
+        if state.files.isEmpty {
+            try? FileManager.default.removeItem(at: folder.url)
+            self.folder = nil
+        }
+        return errors
+    }
+
     func run() async throws -> Outcome {
         if let present = DeviceWatcher.currentDevice() {
             IOObjectRelease(present)
@@ -49,6 +72,11 @@ final class Session {
             throw ExitError(.noScanner, "no scanner connected (open the chute to power it on)")
         } else {
             console.status("waiting for the scanner (open the chute to power it on)")
+        }
+        do {
+            folder = try SessionFolder.create(settingsTOML: settingsTOML)
+        } catch {
+            throw ExitError(.error, "cannot create the session folder: \(error.localizedDescription)")
         }
         installSignalHandlers()
         startReadingStandardInput()
@@ -78,6 +106,16 @@ final class Session {
 
             case let .scanner(event):
                 if let outcome = handle(event) { finishing = finishing ?? outcome }
+
+            case let .batchFinished(sheets):
+                if once {
+                    if finishing == nil { finishing = .finished }
+                    _ = stopDevice(running: deviceThreadRunning)
+                } else if sheets == 0 {
+                    console.status("the chute is empty. Load paper and press Scan.")
+                } else {
+                    console.status("chute empty, \(state.pageCount) pages so far. Load more and press Scan, or save.")
+                }
 
             case .released:
                 deviceThreadRunning = false
@@ -110,14 +148,18 @@ final class Session {
         switch event {
         case let .connected(model, uploaded, usbPower):
             connected = true
-            console.status("\(model.isEmpty ? "ScanSnap S1300" : model) connected, firmware loaded")
+            let name = model.isEmpty ? "ScanSnap S1300" : model
+            folder?.describe(["model": .string(name), "power": .string(usbPower ? "usb" : "ac")])
+            console.status("\(name) connected, firmware loaded")
             console.detail(uploaded ? "firmware uploaded" : "firmware was already loaded")
             console.detail(usbPower ? "power: USB bus" : "power: AC adapter")
-            console.status("ready. Load paper and press Scan. Enter saves, Ctrl+C cancels.")
-        case let .buttonPressed(paper):
-            if paper {
-                console.status("Scan pressed (scanning arrives in milestone M2)")
+            if once {
+                console.status("scanning the chute")
             } else {
+                console.status("ready. Load paper and press Scan. Enter saves, Ctrl+C cancels.")
+            }
+        case let .buttonPressed(paper):
+            if !paper {
                 console.status("Scan pressed, but the chute is empty. Load paper and press Scan.")
             }
         case .paperLoaded: console.status("paper in the chute")
@@ -147,6 +189,8 @@ final class Session {
             try Firmware(contentsOf: Firmware.defaultURL)
         }
         self.monitor = monitor
+        if once { monitor.requestScan() }
+        let scan = scanAction(monitor: monitor)
         let feed = self.feed
         let console = self.console
         let verbose = console.level == .verbose
@@ -168,9 +212,50 @@ final class Session {
                 defer { transport.close() }
                 let scanner = Scanner(transport: transport)
                 if verbose { scanner.trace = { stamp($0) } }
-                monitor.run(scanner) { feed.yield(.scanner($0)) }
+                monitor.run(scanner, report: { feed.yield(.scanner($0)) }, scan: scan)
             }
             feed.yield(.released)
+        }
+    }
+
+    /// What the device thread does when a scan is asked for: scan the stack
+    /// into the session folder, then report how many sheets it read.
+    private func scanAction(monitor: ScannerMonitor) -> @Sendable (ScanSnapCore.Scanner, Bool) throws(DeviceError) -> Void {
+        let state = self.state
+        let feed = self.feed
+        let console = self.console
+        let folder = self.folder!
+        let resolution = settings.scan.resolution
+        let sides: [Side] = switch settings.scan.sides {
+        case .duplex: [.front, .back]
+        case .front: [.front]
+        case .back: [.back]
+        }
+        return { (scanner: ScanSnapCore.Scanner, usbPower: Bool) throws(DeviceError) -> Void in
+            let batch = state.nextBatch()
+            let acquisition = try Acquisition(scanner: scanner, usbPower: usbPower, resolution: resolution, sides: sides)
+            acquisition.traceCommands = ProcessInfo.processInfo.environment["SCANSNAP_USB_TRACE"] == "1"
+            folder.describe([
+                "resolution": .integer(Int64(resolution)),
+                "native_resolution": .array([.integer(Int64(acquisition.mode.xResolution)),
+                                             .integer(Int64(acquisition.mode.yResolution))]),
+                "front_lead_in_lines": .integer(Int64(resolution / 2)),
+            ])
+            var calibrated = false
+            let sheets = try acquisition.scanStack(
+                firstSheet: state.sheetCount + 1,
+                shouldStop: { monitor.isStopRequested },
+                sheetStarted: { number in
+                    if !calibrated {
+                        calibrated = true
+                        folder.recordBatch(batch, calibration: acquisition.calibration, targets: acquisition.targets)
+                    }
+                    console.status("scanning, sheet \(number) (\(state.pageCount) pages)")
+                },
+                sheetDone: { sheet in
+                    state.add(folder.add(sheet, batch: batch, resolution: resolution))
+                })
+            feed.yield(.batchFinished(sheets: sheets))
         }
     }
 
@@ -203,5 +288,25 @@ final class Session {
         }
         thread.name = "scansnap.stdin"
         thread.start()
+    }
+}
+
+/// Counters shared between the session and the device thread.
+final class ScanState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var batches = 0
+    private var sheets = 0
+    private var pages: [URL] = []
+
+    func nextBatch() -> Int { lock.withLock { batches += 1; return batches } }
+    var sheetCount: Int { lock.withLock { sheets } }
+    var pageCount: Int { lock.withLock { pages.count } }
+    var files: [URL] { lock.withLock { pages } }
+
+    func add(_ files: [URL]) {
+        lock.withLock {
+            sheets += 1
+            pages += files
+        }
     }
 }

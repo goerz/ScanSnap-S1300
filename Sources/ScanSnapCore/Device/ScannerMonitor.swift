@@ -25,11 +25,22 @@ public enum ScannerEvent: Equatable, Sendable {
 public final class ScannerMonitor: Sendable {
     private let firmware: @Sendable () throws(DeviceError) -> Firmware
     private let stopRequested = Atomic<Bool>(false)
+    private let scanRequested = Atomic<Bool>(false)
     public let pollInterval: TimeInterval
+    /// Whether a button press with paper in the chute starts a scan.
+    public let scanOnButton: Bool
 
-    public init(pollInterval: TimeInterval = 0.1, firmware: @escaping @Sendable () throws(DeviceError) -> Firmware) {
+    public init(pollInterval: TimeInterval = 0.1, scanOnButton: Bool = true,
+                firmware: @escaping @Sendable () throws(DeviceError) -> Firmware) {
         self.pollInterval = pollInterval
+        self.scanOnButton = scanOnButton
         self.firmware = firmware
+    }
+
+    /// Asks for a scan at the next poll, as if the button had been pressed.
+    /// Safe from any thread.
+    public func requestScan() {
+        scanRequested.store(true, ordering: .sequentiallyConsistent)
     }
 
     /// Asks the loop to stop after the current exchange. Safe from any thread.
@@ -70,16 +81,30 @@ public final class ScannerMonitor: Sendable {
     }
 
     /// Attaches and polls until stopped. Every event goes to `report`; the
-    /// last one is `.stopped`, `.disconnected`, or `.failed`.
-    public func run(_ scanner: Scanner, report: (ScannerEvent) -> Void) {
+    /// last one is `.stopped`, `.disconnected`, or `.failed`. A scan, when
+    /// the button or `requestScan` asks for one, runs through `scan` on this
+    /// thread, with the power source the attach found.
+    public func run(_ scanner: Scanner, report: (ScannerEvent) -> Void,
+                    scan: ((Scanner, _ usbPower: Bool) throws(DeviceError) -> Void)? = nil) {
         do {
-            report(try attach(scanner))
+            let connected = try attach(scanner)
+            report(connected)
+            guard case let .connected(_, _, usbPower) = connected else { return }
             var last: HardwareStatus?
             while !isStopRequested {
                 if let now = try scanner.hardwareStatus() {
+                    let pressed = now.buttonPressed && !(last?.buttonPressed ?? false)
                     for event in Self.changes(from: last, to: now) { report(event) }
                     if now != last { scanner.trace?("1b 33: \(hex(now.bytes))  \(now.summary)") }
                     last = now
+                    let requested = scanRequested.exchange(false, ordering: .sequentiallyConsistent)
+                    if let scan, requested || (scanOnButton && pressed && now.paperInHopper) {
+                        try scan(scanner, usbPower)
+                        // Read the sensors afresh, so the next poll reports
+                        // what the scan left (an empty chute, usually).
+                        last = nil
+                        continue
+                    }
                 }
                 sleep(pollInterval)
             }

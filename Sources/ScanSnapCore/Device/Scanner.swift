@@ -1,3 +1,7 @@
+// The command bytes, the firmware upload sequence, and the meaning of the
+// status bits follow the epjitsu backend of SANE (m. allan noah and
+// contributors).
+
 import Foundation
 
 /// What went wrong while talking to the scanner.
