@@ -373,6 +373,9 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         SessionRecord.appendSaved(written, to: folder)
         let files = written.count == 1 ? "" : " in \(written.count) files"
         console.status("saved \(pages.count) page\(pages.count == 1 ? "" : "s")\(files)")
+        if finisher.settings.ocr.enabled {
+            console.detail("ocr.enabled is set, but OCR is not built yet, so the files have no text layer")
+        }
         ProcessingQueue.removeProcessed(in: folder)
         if finisher.settings.output.keepRaw == .never {
             try? FileManager.default.removeItem(at: folder)

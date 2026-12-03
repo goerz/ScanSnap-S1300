@@ -265,11 +265,16 @@ template = "{date}_Receipt_{sender}"
                                          overrides: [])
         }
         #expect(fromProfile.origin == "/x/p.toml" && fromProfile.key == "image.depth")
+        #expect(throws: SettingsError.self) {
+            try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["page.dewarp": .bool(true)]),
+                                         overrides: [])
+        }
         // The default, stated, is fine, and --show-config marks the keys.
         let r = try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["image.dust": .bool(false)]),
                                              overrides: [])
         let text = r.renderTOML()
-        for key in ["depth = 8", "text_contrast = false", "bleed_through = false", "dust = false"] {
+        for key in ["dewarp = false", "depth = 8", "text_contrast = false", "bleed_through = false", "dust = false",
+                    "enabled = true", "extract = true", "max_words = 6"] {
             #expect(text.split(separator: "\n").first { $0.hasPrefix(key) }?.hasSuffix("Not implemented yet") == true)
         }
     }

@@ -38,7 +38,7 @@ public struct Override: Equatable, Sendable {
     /// What `--raw` sets: everything in `[page]` and `[image]` off, except
     /// `image.mode`, `depth`, `binarize`, and `threshold`.
     public static let raw: [Override] = ([
-        ("page.crop", .bool(false)), ("page.deskew", .string("off")), ("page.dewarp", .bool(false)),
+        ("page.crop", .bool(false)), ("page.deskew", .string("off")),
         ("page.rotate", .integer(0)), ("page.rotate_back", .integer(0)), ("page.blank", .string("keep")),
         ("page.snap", .array([])), ("page.size", .string("auto")),
         ("image.background", .string("keep")), ("image.streaks", .bool(false)), ("image.dust", .bool(false)),
@@ -126,7 +126,11 @@ public struct ResolvedSettings: Sendable {
             let width = rendered.map(\.count).max() ?? 0
             for (k, text) in zip(keys, rendered) {
                 let pad = String(repeating: " ", count: width - text.count)
-                let allowed = Schema.notImplemented.contains(k.path) ? "Not implemented yet" : "Allowed: \(k.kind.allowed)"
+                let allowed = switch k.path {
+                case _ where Schema.notImplemented.contains(k.path): "Not implemented yet"
+                case _ where Schema.notBuilt.contains(k.path): "Allowed: \(k.kind.allowed). Not implemented yet"
+                default: "Allowed: \(k.kind.allowed)"
+                }
                 lines.append("\(text)\(pad)  # \(entries[k.path]!.source). \(allowed)")
             }
         }

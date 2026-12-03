@@ -245,7 +245,7 @@ public enum Schema {
         key("page.snap_tolerance", .length, .string("4mm")),
         key("page.crop", .bool, .bool(true)),
         key("page.deskew", .choice(["off", "edges", "text", "auto"]), .string("auto")),
-        key("page.dewarp", .bool, .bool(true)),
+        key("page.dewarp", .bool, .bool(false)),
         key("page.rotate", .rotation, .string("auto")),
         SettingKey(path: "page.rotate_back", kind: .rotation, defaultValue: .follows("page.rotate")),
         key("page.blank", .choice(["auto", "keep", "drop"]), .string("auto")),
@@ -303,7 +303,14 @@ public enum Schema {
     /// the default is refused at startup, so that no setting is accepted
     /// and ignored.
     public static let notImplemented: Set<String> = [
-        "image.depth", "image.text_contrast", "image.bleed_through", "image.dust",
+        "page.dewarp", "image.depth", "image.text_contrast", "image.bleed_through", "image.dust",
+    ]
+
+    /// Keys of the next milestones (OCR, names from the content), accepted
+    /// with their shipped defaults and marked by --show-config.
+    public static let notBuilt: Set<String> = [
+        "ocr.enabled", "ocr.languages", "ocr.pages", "ocr.sidecar",
+        "name.extract", "name.examples", "name.instructions", "name.max_words",
     ]
 
     public static let sections: [String] = {
