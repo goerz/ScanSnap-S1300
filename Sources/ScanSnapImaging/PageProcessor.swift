@@ -20,6 +20,9 @@ public struct ProcessedSide: Sendable {
     public let tones: RasterPage
     /// The color mode decision, or nil without tone settings.
     public let mode: ColorMode.Decision?
+    /// What despeckle and edge cleanup removed, or nil without tone
+    /// settings.
+    public let cleanup: Cleanup.Result?
     public let geometry: PageGeometry
     /// Clockwise degrees applied.
     public let rotation: Int
@@ -126,6 +129,7 @@ public struct PageProcessor: Sendable {
         let ink = measure.fraction
         var final = output
         var mode: ColorMode.Decision?
+        var cleanup: Cleanup.Result?
         if let image {
             let decision = image.mode == .auto
                 ? ColorMode.decide(output, background: background)
@@ -137,17 +141,20 @@ public struct PageProcessor: Sendable {
             case .mono: final = output.binarized(image.binarize, threshold: image.threshold)
             }
             bandNotes.append("\(decision.mode.rawValue): \(decision.reason)")
+            let cleaned = Cleanup.clean(final, despeckle: image.despeckle, edgeFill: image.edgeFill,
+                                        paper: background?.decision == .keep ? background?.paper : nil)
+            final = cleaned.page
+            cleanup = cleaned.result
         }
         let multifeed = multifeedTolerance.flatMap { tolerance in
             geometry.measured.flatMap { Self.multifeed(width: $0.width, length: $0.length, snap: page.snap,
                                                        snapTolerance: page.snapTolerance, tolerance: tolerance) }
         }
-        return ProcessedSide(page: final, tones: output, mode: mode, geometry: geometry, rotation: rotation,
+        return ProcessedSide(page: final, tones: output, mode: mode, cleanup: cleanup, geometry: geometry, rotation: rotation,
                              inkFraction: ink, ink: measure,
                              blank: ink < page.blankThreshold, multifeed: multifeed, band: band, background: background,
                              notes: notes + geometry.notes, details: bandNotes,
-                             unchanged: unchanged && band?.method != .relative && background?.decision != .white
-                                 && final.kind == raw.kind)
+                             unchanged: unchanged && final.kind == raw.kind && final.pixels == raw.pixels)
     }
 
     /// The multifeed rule of `scan.multifeed = "length"`: a sheet whose

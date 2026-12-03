@@ -356,3 +356,53 @@ private func colorPage(fringes: Bool = false, _ draw: (inout [UInt8], Int) -> Vo
         #expect(fixed.pixels[50 * RasterPage.bytesPerRow(.mono, width)] & 0x80 == 0)
     }
 }
+
+@Suite struct DespeckleAndEdges {
+    /// A white 300 dpi black-and-white page, 1200 x 1500, with black
+    /// rectangles (x, y, width, height).
+    private func mono(_ boxes: [(Int, Int, Int, Int)]) -> RasterPage {
+        let width = 1200, height = 1500, rowBytes = RasterPage.bytesPerRow(.mono, width)
+        var bits = [UInt8](repeating: 0xff, count: rowBytes * height)
+        for (x0, y0, w, h) in boxes {
+            for y in y0..<(y0 + h) { for x in x0..<(x0 + w) { bits[y * rowBytes + x / 8] &= ~(0x80 >> UInt8(x % 8)) } }
+        }
+        return RasterPage(kind: .mono, width: width, height: height, resolution: 300, pixels: bits)
+    }
+
+    private func black(_ page: RasterPage, _ x: Int, _ y: Int) -> Bool {
+        page.pixels[y * RasterPage.bytesPerRow(.mono, page.width) + x / 8] & (0x80 >> UInt8(x % 8)) == 0
+    }
+
+    @Test func specksGoAndPeriodsStay() {
+        // Specks of 1, 2 x 2, and a period of 4 x 4 (16 px), and a glyph.
+        let page = mono([(300, 300, 1, 1), (400, 300, 2, 2), (500, 300, 4, 4), (600, 300, 20, 30)])
+        let (out, result) = Cleanup.clean(page, despeckle: 6, edgeFill: Length(millimeters: 0))
+        #expect(result.specks == 2)
+        #expect(!black(out, 300, 300) && !black(out, 400, 300))
+        #expect(black(out, 501, 301) && black(out, 610, 310))
+        #expect(Cleanup.clean(page, despeckle: 0, edgeFill: Length(millimeters: 0)).result.specks == 0)
+    }
+
+    @Test func theSheetsEdgeShadowGoesAndRulesStay() {
+        // A shadow line 2 mm in from the left edge, 100 mm long; a rule of
+        // the same size 30 mm in.
+        let page = mono([(24, 200, 6, 1180), (354, 200, 6, 1180)])
+        let (out, result) = Cleanup.clean(page, despeckle: 6, edgeFill: Length(millimeters: 1))
+        #expect(result.borders == 1)
+        #expect(!black(out, 26, 600))
+        #expect(black(out, 356, 600))
+    }
+
+    @Test func theEdgeIsFilledWithThePaper() {
+        let page = mono([(0, 0, 1200, 5), (0, 700, 8, 8)])
+        let (out, _) = Cleanup.clean(page, despeckle: 0, edgeFill: Length(millimeters: 1))
+        #expect(!black(out, 600, 2) && !black(out, 3, 703))
+        // 1 mm is 12 px at 300 dpi.
+        #expect(!black(out, 11, 703))
+        let tinted = RasterPage(kind: .rgb, width: 100, height: 100, resolution: 300,
+                                pixels: [UInt8](repeating: 30, count: 100 * 100 * 3))
+        let filled = Cleanup.clean(tinted, despeckle: 6, edgeFill: Length(millimeters: 1), paper: (200, 225, 240)).page
+        #expect(Array(filled.pixels[0..<3]) == [200, 225, 240])
+        #expect(Array(filled.pixels[(50 * 100 + 50) * 3..<(50 * 100 + 50) * 3 + 3]) == [30, 30, 30])
+    }
+}

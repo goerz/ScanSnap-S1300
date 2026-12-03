@@ -170,6 +170,10 @@ final class ProcessingQueue: @unchecked Sendable {
             record["color_share"] = .float((mode.color * 1_000_000).rounded() / 1_000_000)
             record["gray_share"] = .float((mode.gray * 100_000).rounded() / 100_000)
         }
+        if let cleanup = result.cleanup, result.page.kind == .mono {
+            record["specks"] = .integer(Int64(cleanup.specks))
+            record["border_marks"] = .integer(Int64(cleanup.borders))
+        }
         if let background = result.background {
             record["background"] = .string(background.decision.rawValue)
             record["background_reason"] = .string(background.reason)
@@ -194,7 +198,7 @@ final class ProcessingQueue: @unchecked Sendable {
         lines.append("cross_scale = \(TOMLValue.float(processor.calibration.crossScale).tomlLiteral)")
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
                      "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "band_guarded",
-                     "mode", "mode_reason", "color_share", "gray_share", "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
+                     "mode", "mode_reason", "color_share", "gray_share", "specks", "border_marks", "background", "background_reason", "paper_rgb", "paper_coverage", "width", "height",
                      "rotation", "ink", "ink_marks", "show_through_marks", "holes", "faint", "blank", "left_out"]
         for entry in entries {
             lines += ["", "[[side]]"]
