@@ -11,11 +11,11 @@ import Testing
 /// minus side angle), and stretched by `feedScale` along the feed, with a
 /// shadow line around it. The sheet carries a dark mark at its top-left
 /// corner, so that orientation can be checked.
-private func frame(theta: Double, shear: Double = 0, feedScale: Double = 1, side: Side = .front,
+private func frame(theta: Double, shear: Double = 0, feedScale: Double = 1, crossScale: Double = 1, side: Side = .front,
                    width: Int = 900, height: Int = 1250, leadIn: Double = 60) -> RasterPage {
     let sheetW = 850.0, sheetH = 1100.0
     let phi = -shear * .pi / 180
-    let map = Matrix2(a: 1, b: 0, c: 0, d: feedScale) * Matrix2(a: 1, b: -tan(phi), c: 0, d: 1) * Matrix2.rotation(degrees: theta)
+    let map = Matrix2(a: crossScale, b: 0, c: 0, d: feedScale) * Matrix2(a: 1, b: -tan(phi), c: 0, d: 1) * Matrix2.rotation(degrees: theta)
     let inverse = map.inverse
     // The sheet's center in the frame: the back frame starts at the sheet.
     let top = side == .front ? leadIn : 2
@@ -157,6 +157,30 @@ private func pageSettings(_ changes: (inout Settings.Page) -> Void = { _ in }) t
         #expect(Luminance(half)[850 - 110, 1100 - 80] < 80)
         let three = try plan(270)
         #expect(Luminance(three)[80, 850 - 110] < 80)
+    }
+
+    /// A sensor whose pixels are 0.5% wider than nominal makes the sheet
+    /// 0.5% narrow; cross_scale undoes it, and the snapped size is the
+    /// same either way.
+    @Test func crossScaleWidensTheSheetBack() throws {
+        let raw = frame(theta: 0.3, crossScale: 0.995)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        func measured(_ calibration: GeometryCalibration) throws -> Double {
+            try #require(GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
+                                              settings: try pageSettings { $0.snap = [] }, resolution: 100,
+                                              calibration: calibration).measured).width
+        }
+        let plain = try measured(.none), corrected = try measured(GeometryCalibration(crossScale: 0.995))
+        // The detector places synthetic edges about a pixel inside, so the
+        // ratio is what is checked.
+        #expect(abs(corrected / plain - 1 / 0.995) < 0.0005, "\(plain) \(corrected)")
+        let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
+                                            settings: try pageSettings(), resolution: 100,
+                                            calibration: GeometryCalibration(crossScale: 0.995))
+        let out = Resampler.resample(raw, geometry)
+        // The mark at 60 to 160 px from the left edge, in place.
+        #expect(Luminance(out)[62, 80] < 80 && Luminance(out)[158, 80] < 80)
+        #expect(Luminance(out)[56, 80] > 200 && Luminance(out)[164, 80] > 200)
     }
 
     @Test func noCropNoDeskewIsTheFrameItself() throws {

@@ -22,11 +22,16 @@ public struct GeometryCalibration: Equatable, Sendable {
     /// Scanned length over true length along the feed, for sheets that do
     /// not snap to a standard size.
     public var feedScale: Double?
+    /// Scanned width over true width across the feed: the sensor's pixel
+    /// pitch against its nominal 300 dpi. It applies to every sheet, in the
+    /// same affine map; snapping never changes the width.
+    public var crossScale: Double
 
-    public init(shearFront: Double = 0, shearBack: Double = 0, feedScale: Double? = nil) {
+    public init(shearFront: Double = 0, shearBack: Double = 0, feedScale: Double? = nil, crossScale: Double = 1) {
         self.shearFront = shearFront
         self.shearBack = shearBack
         self.feedScale = feedScale
+        self.crossScale = crossScale
     }
 
     public static let none = GeometryCalibration()
@@ -44,7 +49,7 @@ public struct GeometryCalibration: Equatable, Sendable {
     }
 
     /// Reads `geometry.toml`: `shear_front_deg`, `shear_back_deg`,
-    /// `feed_scale` (all optional), and `note`, a free-text account of how
+    /// `feed_scale`, `cross_scale` (all optional), and `note`, a free-text account of how
     /// and when the values were measured. A missing file gives zeros.
     public static func load(_ url: URL) throws(LoadError) -> GeometryCalibration {
         guard FileManager.default.fileExists(atPath: url.path) else { return .none }
@@ -62,13 +67,14 @@ public struct GeometryCalibration: Equatable, Sendable {
             default: throw LoadError(message: "\(url.path): \(key) must be a number from \(range.lowerBound) to \(range.upperBound)")
             }
         }
-        let known: Set = ["shear_front_deg", "shear_back_deg", "feed_scale", "note"]
+        let known: Set = ["shear_front_deg", "shear_back_deg", "feed_scale", "cross_scale", "note"]
         if let unknown = values.keys.sorted().first(where: { !known.contains($0) }) {
             throw LoadError(message: "\(url.path): unknown key \(unknown)")
         }
         return GeometryCalibration(shearFront: try number("shear_front_deg", in: -2...2) ?? 0,
                                    shearBack: try number("shear_back_deg", in: -2...2) ?? 0,
-                                   feedScale: try number("feed_scale", in: 0.9...1.1))
+                                   feedScale: try number("feed_scale", in: 0.9...1.1),
+                                   crossScale: try number("cross_scale", in: 0.9...1.1) ?? 1)
     }
 }
 
@@ -182,7 +188,9 @@ public enum GeometryPlanner {
         let rotate = Matrix2.rotation(degrees: theta)
         let phi = -shear * .pi / 180
         let shearMatrix = Matrix2(a: 1, b: -tan(phi), c: 0, d: 1)
-        let toImage = shearMatrix * rotate          // without the feed scale
+        // The scanned width over the true width, across the feed only.
+        let cross = Matrix2(a: calibration.crossScale, b: 0, c: 0, d: 1)
+        let toImage = cross * shearMatrix * rotate  // without the feed scale
         let toSheet = toImage.inverse
 
         // Crop off: the whole frame, deskewed about its center.

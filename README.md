@@ -66,6 +66,7 @@ note = "measured on 2026-12-03 from text against side edges, 25 pages"
 shear_front_deg = 0.10   # text angle minus side-edge angle, front head
 shear_back_deg = -0.07   # the same for the back head
 # feed_scale = 1.004     # scanned over true length, for sheets that don't snap to a size
+# cross_scale = 0.995    # scanned over true width, if a ruler says the scan is narrow
 ```
 
 Each session folder gets a `processing.toml` with what was measured on every page (angle, feed scale, size, ink), which is where such values come from.

@@ -157,6 +157,7 @@ final class ProcessingQueue: @unchecked Sendable {
                      "shear_front_deg = \(TOMLValue.float(processor.calibration.shearFront).tomlLiteral)",
                      "shear_back_deg = \(TOMLValue.float(processor.calibration.shearBack).tomlLiteral)"]
         if let scale = processor.calibration.feedScale { lines.append("feed_scale = \(TOMLValue.float(scale).tomlLiteral)") }
+        lines.append("cross_scale = \(TOMLValue.float(processor.calibration.crossScale).tomlLiteral)")
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
                      "measured_length_mm", "snapped", "multifeed", "width", "height", "rotation", "ink", "blank", "left_out"]
         for entry in entries {
