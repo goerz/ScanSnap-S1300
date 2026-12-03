@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
+import Foundation
+
+/// A page ready to be written: 8-bit RGB, 8-bit gray, or 1-bit mono, with
+/// its resolution, so that its physical size is exact.
+public struct RasterPage: Sendable {
+    public enum Kind: String, Sendable {
+        case rgb, gray
+        /// One bit per pixel, packed from the most significant bit, rows
+        /// padded to whole bytes; 1 is white, as in PDF's DeviceGray.
+        case mono
+    }
+
+    public let kind: Kind
+    public let width: Int
+    public let height: Int
+    /// Pixels per inch, the same across and along the feed.
+    public let resolution: Int
+    public let pixels: [UInt8]
+
+    public init(kind: Kind, width: Int, height: Int, resolution: Int, pixels: [UInt8]) {
+        precondition(pixels.count == Self.bytesPerRow(kind, width) * height, "pixel buffer size")
+        self.kind = kind
+        self.width = width
+        self.height = height
+        self.resolution = resolution
+        self.pixels = pixels
+    }
+
+    public static func bytesPerRow(_ kind: Kind, _ width: Int) -> Int {
+        switch kind {
+        case .rgb: width * 3
+        case .gray: width
+        case .mono: (width + 7) / 8
+        }
+    }
+
+    public var bytesPerRow: Int { Self.bytesPerRow(kind, width) }
+    public var bitsPerComponent: Int { kind == .mono ? 1 : 8 }
+    public var components: Int { kind == .rgb ? 3 : 1 }
+
+    /// The size in PDF points (1/72 inch).
+    public var widthPoints: Double { Double(width) * 72 / Double(resolution) }
+    public var heightPoints: Double { Double(height) * 72 / Double(resolution) }
+
+    public struct ReadError: Error, CustomStringConvertible, Sendable {
+        public let message: String
+        public var description: String { message }
+    }
+
+    /// Reads a binary PPM (P6, maxval 255), as the session folder holds them.
+    public static func readPPM(_ url: URL, resolution: Int) throws(ReadError) -> RasterPage {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+            throw ReadError(message: "cannot read \(url.path)")
+        }
+        // "P6", width, height, maxval, separated by whitespace, then one
+        // whitespace byte and the pixels.
+        var fields: [Int] = []
+        var index = data.startIndex
+        guard data.count > 2, data[index] == UInt8(ascii: "P"), data[index + 1] == UInt8(ascii: "6") else {
+            throw ReadError(message: "\(url.path) is not a binary PPM")
+        }
+        index += 2
+        while fields.count < 3 {
+            while index < data.endIndex, data[index] == 0x20 || data[index] == 0x0a || data[index] == 0x0d || data[index] == 0x09 {
+                index += 1
+            }
+            var value = 0
+            var digits = 0
+            while index < data.endIndex, (0x30...0x39).contains(data[index]), digits < 9 {
+                value = value * 10 + Int(data[index] - 0x30)
+                index += 1
+                digits += 1
+            }
+            guard digits > 0 else { throw ReadError(message: "\(url.path) has a broken PPM header") }
+            fields.append(value)
+        }
+        index += 1
+        let (width, height, maxval) = (fields[0], fields[1], fields[2])
+        guard maxval == 255, width > 0, height > 0, data.endIndex - index == width * height * 3 else {
+            throw ReadError(message: "\(url.path): expected \(width) x \(height) 8-bit RGB pixels")
+        }
+        return RasterPage(kind: .rgb, width: width, height: height, resolution: resolution,
+                          pixels: [UInt8](data[index...]))
+    }
+
+    /// Luminance with the Rec. 601 weights.
+    public func toGray() -> RasterPage {
+        guard kind == .rgb else { return self }
+        var gray = [UInt8](repeating: 0, count: width * height)
+        pixels.withUnsafeBufferPointer { rgb in
+            gray.withUnsafeMutableBufferPointer { out in
+                for i in 0..<(width * height) {
+                    let r = UInt32(rgb[3 * i]), g = UInt32(rgb[3 * i + 1]), b = UInt32(rgb[3 * i + 2])
+                    out[i] = UInt8((299 * r + 587 * g + 114 * b + 500) / 1000)
+                }
+            }
+        }
+        return RasterPage(kind: .gray, width: width, height: height, resolution: resolution, pixels: gray)
+    }
+
+    /// Black where the gray level is below `threshold`.
+    public func toMono(threshold: Int) -> RasterPage {
+        let gray = kind == .rgb ? toGray() : self
+        guard gray.kind == .gray else { return self }
+        let rowBytes = Self.bytesPerRow(.mono, width)
+        var bits = [UInt8](repeating: 0, count: rowBytes * height)
+        gray.pixels.withUnsafeBufferPointer { g in
+            bits.withUnsafeMutableBufferPointer { out in
+                for y in 0..<height {
+                    for x in 0..<width where Int(g[y * width + x]) >= threshold {
+                        out[y * rowBytes + x / 8] |= 0x80 >> UInt8(x % 8)
+                    }
+                }
+            }
+        }
+        return RasterPage(kind: .mono, width: width, height: height, resolution: resolution, pixels: bits)
+    }
+}

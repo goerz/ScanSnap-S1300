@@ -1,0 +1,217 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
+import Foundation
+
+/// Where a document goes: a directory, a file name without extension, and
+/// a format, before collision counters.
+public struct SaveTarget: Equatable, Sendable {
+    public var directory: URL
+    public var stem: String
+    public var format: Settings.Format
+    /// The template the stem came from, when it came from `[name]`; with
+    /// `{n}` in it, a collision renders the template with the next counter
+    /// instead of appending one.
+    public var template: NameTemplate?
+
+    public init(directory: URL, stem: String, format: Settings.Format, template: NameTemplate? = nil) {
+        self.directory = directory
+        self.stem = stem
+        self.format = format
+        self.template = template
+    }
+
+    /// The proposed name from `[name]`, in `output.directory`.
+    public static func proposed(_ fields: NameFields, settings: Settings, workingDirectory: URL) -> SaveTarget {
+        let (stem, template) = NameBuilder(settings: settings.name).name(fields)
+        return SaveTarget(directory: outputDirectory(settings, workingDirectory: workingDirectory),
+                          stem: stem, format: settings.output.format, template: template)
+    }
+
+    /// A name typed at the prompt (`bareNameDirectory` is `output.directory`)
+    /// or given as `OUTPUT` (the working directory).
+    public static func named(_ input: String, bareNameDirectory: URL, workingDirectory: URL,
+                             format: Settings.Format, formatIsFixed: Bool) -> SaveTarget {
+        let target = OutputName.resolve(input, bareNameDirectory: bareNameDirectory, workingDirectory: workingDirectory,
+                                        format: format, formatIsFixed: formatIsFixed)
+        return SaveTarget(directory: target.url.deletingLastPathComponent(),
+                          stem: target.url.deletingPathExtension().lastPathComponent, format: target.format)
+    }
+
+    /// `output.directory` with `~` expanded and `.` as the working directory.
+    public static func outputDirectory(_ settings: Settings, workingDirectory: URL) -> URL {
+        PathExpansion.url(for: settings.output.directory, relativeTo: workingDirectory)
+    }
+
+    /// The file names, with a counter when a file of the plan exists and
+    /// overwriting is off.
+    public func plan(pageCount: Int, settings: Settings, fields: NameFields,
+                     fileManager: FileManager = .default) -> OutputPlan {
+        let digits = settings.name.counterDigits
+        func plan(_ stem: String) -> OutputPlan {
+            OutputPlan(directory: directory, stem: stem, format: format, pageCount: pageCount,
+                       split: settings.output.split, counterDigits: digits)
+        }
+        let first = plan(stem)
+        guard !settings.output.overwrite, first.collides(fileManager: fileManager) else { return first }
+        let builder = NameBuilder(settings: settings.name)
+        for counter in 2..<100_000 {
+            let stem: String
+            if let template, template.fields.contains(.n),
+               let rendered = builder.render(template, fields, counter: counter) {
+                stem = rendered
+            } else {
+                stem = self.stem + settings.name.separator + builder.counterText(counter)
+            }
+            let candidate = plan(stem)
+            if !candidate.collides(fileManager: fileManager) { return candidate }
+        }
+        return first
+    }
+}
+
+/// Writes the pages of a session as a document or as image files. Pages
+/// are read, converted, and encoded one at a time, and each file is written
+/// under a temporary name and moved into place, so an interrupted save
+/// leaves no partial file under the final name.
+public struct Saver: Sendable {
+    public let settings: Settings
+    public let encoder: any ImageEncoder
+
+    public init(settings: Settings, encoder: any ImageEncoder) {
+        self.settings = settings
+        self.encoder = encoder
+    }
+
+    public struct SaveError: Error, CustomStringConvertible, Sendable {
+        public let message: String
+        public var description: String { message }
+    }
+
+    /// The page as the output mode wants it. Until the tone stage exists,
+    /// `auto` keeps color and `mono` is a fixed threshold.
+    public func prepare(_ page: RasterPage) -> RasterPage {
+        switch settings.image.mode {
+        case .auto, .color: page
+        case .gray: page.toGray()
+        case .mono: page.toMono(threshold: settings.image.threshold)
+        }
+    }
+
+    /// Saves `pages` (raw page files with their resolution) to `plan`.
+    /// Returns the files written.
+    public func save(_ pages: [(url: URL, resolution: Int)], plan: OutputPlan,
+                     metadata: PDFMetadata?) throws(SaveError) -> [URL] {
+        guard !pages.isEmpty else { throw SaveError(message: "no pages to save") }
+        guard plan.files.last?.pages.upperBound == pages.count else {
+            throw SaveError(message: "the output plan is for \(plan.files.last?.pages.upperBound ?? 0) pages, not \(pages.count)")
+        }
+        let directory = plan.files[0].url.deletingLastPathComponent()
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw SaveError(message: "the output directory \(directory.path) does not exist")
+        }
+        var written: [(temporary: URL, final: URL)] = []
+        do throws(SaveError) {
+            for file in plan.files {
+                let temporary = directory.appending(path: ".\(file.url.lastPathComponent).scansnap-\(getpid())")
+                written.append((temporary, file.url))
+                let slice = Array(pages[file.pages])
+                switch plan.format {
+                case .pdf: try writePDF(slice, to: temporary, metadata: metadata)
+                case .jpeg, .png, .tiff: try writeImages(slice, to: temporary, format: plan.format)
+                }
+            }
+            for (temporary, final) in written {
+                try move(temporary, to: final)
+            }
+        } catch {
+            for (temporary, _) in written { try? FileManager.default.removeItem(at: temporary) }
+            throw error
+        }
+        return written.map(\.final)
+    }
+
+    private func load(_ page: (url: URL, resolution: Int)) throws(SaveError) -> RasterPage {
+        do {
+            return prepare(try RasterPage.readPPM(page.url, resolution: page.resolution))
+        } catch {
+            throw SaveError(message: error.message)
+        }
+    }
+
+    private func writePDF(_ pages: [(url: URL, resolution: Int)], to url: URL, metadata: PDFMetadata?) throws(SaveError) {
+        do {
+            let writer = try PDFWriter(url: url)
+            for source in pages {
+                let page = try load(source)
+                try writer.addPage(try pdfImage(page), widthPoints: page.widthPoints, heightPoints: page.heightPoints)
+            }
+            try writer.finish(metadata: metadata)
+        } catch let error as PDFWriter.WriteError {
+            throw SaveError(message: "\(url.lastPathComponent): \(error.message)")
+        } catch let error as SaveError {
+            throw error
+        } catch {
+            throw SaveError(message: "\(error)")
+        }
+    }
+
+    /// The page as a PDF image stream. Mono pages are zlib-compressed until
+    /// the Group 4 encoder exists.
+    func pdfImage(_ page: RasterPage) throws(SaveError) -> PDFImage {
+        let gray = page.kind != .rgb
+        if page.kind != .mono && settings.output.pdf.colorCompression == .jpeg {
+            do {
+                let data = try encoder.jpeg(page, quality: settings.output.pdf.quality)
+                return PDFImage(width: page.width, height: page.height, gray: gray, bitsPerComponent: 8, filter: .dct, data: data)
+            } catch {
+                throw SaveError(message: error.message)
+            }
+        }
+        return PDFImage(width: page.width, height: page.height, gray: gray, bitsPerComponent: page.bitsPerComponent,
+                        filter: .flate, data: Zlib.compress(page.pixels))
+    }
+
+    private func writeImages(_ pages: [(url: URL, resolution: Int)], to url: URL, format: Settings.Format) throws(SaveError) {
+        var loaded: [RasterPage] = []
+        for source in pages { loaded.append(try load(source)) }
+        if format == .jpeg, loaded.contains(where: { $0.kind == .mono }) {
+            // JPEG has no 1-bit form: mono pages are written as gray.
+            loaded = loaded.map { $0.kind == .mono ? $0.expandedToGray() : $0 }
+        }
+        do {
+            try encoder.write(loaded, to: url, format: format,
+                              options: ImageFileOptions(jpegQuality: settings.output.jpegQuality,
+                                                        tiffCompression: settings.output.tiffCompression))
+        } catch {
+            throw SaveError(message: error.message)
+        }
+    }
+
+    /// Moves a finished file into place: without overwriting unless
+    /// `output.overwrite` is on.
+    private func move(_ temporary: URL, to final: URL) throws(SaveError) {
+        let result: Int32 = settings.output.overwrite
+            ? rename(temporary.path, final.path)
+            : renamex_np(temporary.path, final.path, UInt32(RENAME_EXCL))
+        guard result == 0 else {
+            let reason = errno == EEXIST ? "it exists" : String(cString: strerror(errno))
+            throw SaveError(message: "cannot save \(final.path): \(reason)")
+        }
+    }
+}
+
+extension RasterPage {
+    /// A 1-bit page as 8-bit gray, black 0 and white 255.
+    func expandedToGray() -> RasterPage {
+        guard kind == .mono else { return self }
+        var gray = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width where pixels[y * bytesPerRow + x / 8] & (0x80 >> UInt8(x % 8)) != 0 {
+                gray[y * width + x] = 255
+            }
+        }
+        return RasterPage(kind: .gray, width: width, height: height, resolution: resolution, pixels: gray)
+    }
+}

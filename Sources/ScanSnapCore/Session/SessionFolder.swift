@@ -143,9 +143,10 @@ public final class SessionFolder: @unchecked Sendable {
     /// that a stored correction can tell whether it fits them, and what the
     /// calibration found.
     public func recordBatch(_ batch: Int, calibration: CalibrationReport?, targets: CalibrationTargets,
-                            resolution: Int, usbPower: Bool) {
+                            resolution: Int, usbPower: Bool, started: Date = Date()) {
         var t: [String: TOMLValue] = [
             "batch": .integer(Int64(batch)),
+            "started": .string(ISO8601DateFormatter().string(from: started)),
             "calibration_version": .integer(Int64(Acquisition.calibrationVersion)),
             "white_target": .array(targets.white.map { .float($0) }),
             "channel_balance": .array(targets.channelBalance.map { .float($0) }),
@@ -231,7 +232,7 @@ public final class SessionFolder: @unchecked Sendable {
         table(header, order: ["created", "model", "power", "resolution", "native_resolution", "front_lead_in_lines"])
         for b in batches {
             lines += ["", "[[session.batch]]"]
-            table(b, order: ["batch", "calibration_version", "white_target", "channel_balance", "resolution", "power", "firmware_md5"])
+            table(b, order: ["batch", "started", "calibration_version", "white_target", "channel_balance", "resolution", "power", "firmware_md5"])
         }
         for r in records {
             lines += ["", "[[session.page]]"]

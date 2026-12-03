@@ -4,6 +4,7 @@
 import ArgumentParser
 import Foundation
 import ScanSnapCore
+import ScanSnapMac
 
 /// The `scansnap` command line.
 public struct ScanSnapCommand: AsyncParsableCommand {
@@ -198,6 +199,10 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         let settings = resolved.settings
         let root = SessionFolder.defaultRoot
 
+        let cwd = URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
+        let finisher = Finisher(settings: settings, output: output, formatIsFixed: format != nil,
+                                workingDirectory: cwd, encoder: ImageIOEncoder())
+
         if let reprocess {
             let url = Self.sessionFolderURL(reprocess, root: root)
             Self.removeExpiredSessions(settings: settings, root: root, keeping: url, console: console)
@@ -210,10 +215,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             guard !record.pages.isEmpty else {
                 throw ExitError(.error, "\(url.path) holds no pages, nothing saved")
             }
-            // Processing and saving arrive in M4 to M6; until then the raw
-            // pages are the result.
-            for page in record.pages { StandardOutput.shared.write(page.file.path + "\n") }
-            console.status("found \(record.pages.count) raw pages in \(url.path) (saving a document arrives in milestone M4)")
+            try Self.save(record, typed: nil, finisher: finisher, console: console, stdout: StandardOutput.shared)
             return
         }
 
@@ -222,14 +224,17 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         options.noWait = noWait
         options.once = once
         options.folderRoot = root
+        options.proposal = { pages, date in finisher.proposal(pages: pages, scanDate: date) }
         let session = Session(settings: settings, console: console, options: options, settingsTOML: resolved.renderTOML())
         let outcome = try await session.run()
-        try Self.conclude(session: session, outcome: outcome, console: console, stdout: StandardOutput.shared)
+        try Self.conclude(session: session, outcome: outcome, finisher: finisher, console: console,
+                          stdout: StandardOutput.shared)
     }
 
-    /// Reports how a session ended and turns it into the exit status.
-    static func conclude(session: Session, outcome: SessionMachine.Outcome, console: Console,
-                         stdout: some TextSink) throws {
+    /// Reports how a session ended, saves its pages when it finished, and
+    /// turns the outcome into the exit status.
+    static func conclude(session: Session, outcome: SessionMachine.Outcome, finisher: Finisher,
+                         console: Console, stdout: some TextSink) throws {
         for error in session.closeFolder() { console.warning("could not write \(error)") }
         let files = session.pageFiles
         switch outcome {
@@ -237,11 +242,13 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             guard let folder = session.folder, !files.isEmpty else {
                 throw ExitError(.error, "no pages scanned, nothing saved")
             }
-            // Saving a document arrives in M4; until then the raw pages are
-            // the result.
-            if let name { console.detail("name typed at the prompt: \(name)") }
-            for file in files { stdout.write(file.path + "\n") }
-            console.status("kept \(files.count) raw pages in \(folder.url.path) (saving a document arrives in milestone M4)")
+            let record: SessionRecord
+            do {
+                record = try SessionRecord.read(folder.url)
+            } catch {
+                throw ExitError(.error, "\(error.message); the raw pages are in \(folder.url.path)")
+            }
+            try save(record, typed: name, scanDate: session.scanDate, finisher: finisher, console: console, stdout: stdout)
         case .cancelled:
             guard let folder = session.folder else {
                 throw ExitError(.cancelled, "cancelled, nothing saved")
@@ -254,6 +261,26 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                     + "to save them: scansnap --reprocess \(shellQuoted(folder.url.path))")
             }
             throw ExitError(.error, message)
+        }
+    }
+
+    /// Saves the pages of a session folder, prints the files to stdout, and
+    /// removes the folder when `output.keep_raw` is "never".
+    static func save(_ record: SessionRecord, typed: String?, scanDate: Date? = nil, finisher: Finisher,
+                     console: Console, stdout: some TextSink) throws {
+        let pages = record.pages.map { (url: $0.file, resolution: $0.resolution) }
+        let written: [URL]
+        do {
+            written = try finisher.save(pages, scanDate: scanDate ?? record.scanDate ?? Date(), typed: typed)
+        } catch {
+            throw ExitError(.error, "\(error.message). The raw pages are in \(record.url.path); "
+                + "to save them: scansnap --reprocess \(shellQuoted(record.url.path))")
+        }
+        for file in written { stdout.write(file.path + "\n") }
+        let files = written.count == 1 ? "" : " in \(written.count) files"
+        console.status("saved \(pages.count) page\(pages.count == 1 ? "" : "s")\(files)")
+        if finisher.settings.output.keepRaw == .never {
+            try? FileManager.default.removeItem(at: record.url)
         }
     }
 

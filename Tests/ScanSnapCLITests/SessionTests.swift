@@ -6,6 +6,7 @@ import Synchronization
 import Testing
 @testable import ScanSnapCLI
 @testable import ScanSnapCore
+import ScanSnapMac
 import ScanSnapTestSupport
 
 /// A scanner on a simulated bus: it arrives when the session starts watching,
@@ -51,6 +52,7 @@ private func runSession(
     options.interactive = true
     options.folderRoot = root
     options.environment = [:]
+    options.proposal = { pages, _ in "doc-\(pages).pdf" }
     let session = Session(settings: resolved.settings, console: console, options: options,
                           settingsTOML: resolved.renderTOML(), devices: bus.environment)
     let driver = Task {
@@ -66,6 +68,15 @@ private func runSession(
     driver.cancel()
     _ = session.closeFolder()
     return (outcome, capture.text, session, root)
+}
+
+/// Saves into `directory` with the default settings.
+private func finisher(_ directory: URL) -> Finisher {
+    let settings = try! ResolvedSettings.resolve(
+        profile: Profile(name: "default", path: nil, values: [:]),
+        overrides: [Override(path: "output.directory", value: .string(directory.path), option: "-d")]
+    ).settings
+    return Finisher(settings: settings, output: nil, formatIsFixed: false, workingDirectory: directory, encoder: ImageIOEncoder())
 }
 
 /// Waits until the session has printed `text`.
@@ -98,7 +109,7 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         #expect(result.outcome == .finished(name: nil))
         #expect(result.session.pageFiles.map(\.lastPathComponent) == ["sheet-001-front.ppm", "sheet-002-front.ppm"])
         #expect(result.output.contains("scansnap: scanning, sheet 2 (1 pages)"))
-        #expect(result.output.contains(SessionMachine.savePrompt))
+        #expect(result.output.contains("scansnap: proposed name: doc-2.pdf\n" + SessionMachine.savePrompt))
         #expect(bus.released.load(ordering: .sequentiallyConsistent) == 1)
         // The lamp went off after the stack.
         #expect(sim.commands.contains(0xd0))
@@ -138,7 +149,7 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         let folder = try #require(result.session.folder)
         #expect(FileManager.default.fileExists(atPath: folder.url.appending(path: "sheet-001-front.ppm").path))
         do {
-            try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome,
+            try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
                                          console: Console(level: .quiet, sink: Capture()), stdout: Capture())
             Issue.record("a cancelled session must not exit 0")
         } catch let error as ExitError {
@@ -206,7 +217,7 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         #expect(result.outcome == .finished(name: nil))
         #expect(result.session.folder == nil)
         #expect(throws: ExitError.self) {
-            try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome,
+            try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
                                          console: Console(level: .quiet, sink: Capture()), stdout: Capture())
         }
         try? FileManager.default.removeItem(at: result.root)
@@ -218,9 +229,12 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         let result = try await runSession(bus, once: true) { _, _ in }
         #expect(result.outcome == .finished(name: nil))
         let stdout = Capture()
-        try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome,
+        try ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
                                      console: Console(level: .quiet, sink: Capture()), stdout: stdout)
-        #expect(stdout.snapshot.split(separator: "\n").map { ($0 as Substring).hasSuffix(".ppm") } == [true, true])
+        let saved = stdout.snapshot.split(separator: "\n").map(String.init)
+        #expect(saved.count == 1 && saved[0].hasSuffix(".pdf"))
+        let pdf = String(decoding: try Data(contentsOf: URL(filePath: saved[0])), as: UTF8.self)
+        #expect(pdf.contains("/Count 2"))
         try? FileManager.default.removeItem(at: result.root)
     }
 }

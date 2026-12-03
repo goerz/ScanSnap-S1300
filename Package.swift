@@ -58,7 +58,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ScanSnapCLITests",
-            dependencies: ["ScanSnapCLI", "ScanSnapCore", "ScanSnapTestSupport"]
+            dependencies: ["ScanSnapCLI", "ScanSnapCore", "ScanSnapMac", "ScanSnapTestSupport"]
         ),
     ],
     swiftLanguageModes: [.v6]

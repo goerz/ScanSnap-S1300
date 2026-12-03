@@ -2,7 +2,7 @@
 
 A command-line replacement for ScanSnap Manager, for one scanner: the Fujitsu ScanSnap S1300 (USB `04c5:11ed`) on an Apple silicon Mac. It talks to the scanner directly over USB, cleans up the pages (crop, deskew, white paper, black-and-white where that suffices), adds a text layer with Apple's on-device OCR, and proposes a file name from the content with the on-device language model. Nothing leaves the machine, and it runs no external programs.
 
-**Status:** under construction. Profiles, settings, and `--show-config` work. Scanning sessions work (button, Enter, Ctrl+C, the chute, `--once`, `--reprocess`) up to raw pages in the session folder; processing and saving documents do not exist yet.
+**Status:** under construction. Profiles, settings, and `--show-config` work. Scanning sessions work (button, Enter, Ctrl+C, the chute, `--once`, `--reprocess`), and pages are saved as PDF, JPEG, TIFF, or PNG, named from the fallback template. Pages are saved as the scanner read them: cropping, deskewing, tone processing, OCR, and names from the content do not exist yet.
 
 ## Build and install
 

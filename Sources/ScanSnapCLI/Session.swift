@@ -87,6 +87,9 @@ final class Session: @unchecked Sendable {
         var interactive = isatty(0) != 0
         var folderRoot = SessionFolder.defaultRoot
         var environment = ProcessInfo.processInfo.environment
+        /// The proposed name for a page count and scan date, shown above the
+        /// save prompt whenever it changes.
+        var proposal: (@Sendable (_ pages: Int, _ scanDate: Date) -> String)?
     }
 
     let settings: Settings
@@ -102,6 +105,7 @@ final class Session: @unchecked Sendable {
     private let feed: AsyncStream<SessionInput>.Continuation
     private var signalSources: [any DispatchSourceSignal] = []
     private var monitor: ScannerMonitor?
+    private var shownProposal: String?
 
     init(settings: Settings, console: Console, options: Options, settingsTOML: String,
          devices: DeviceEnvironment = .usb) {
@@ -123,6 +127,9 @@ final class Session: @unchecked Sendable {
 
     /// The raw page files written so far.
     var pageFiles: [URL] { state.files }
+
+    /// When the first sheet went in.
+    var scanDate: Date? { state.scanDate }
 
     /// Waits for the page writes, and removes the folder if no page was
     /// scanned. Returns write errors.
@@ -189,7 +196,13 @@ final class Session: @unchecked Sendable {
                 case let .status(message): console.status(message)
                 case let .detail(message): console.detail(message)
                 case let .warning(message): console.warning(message)
-                case let .prompt(text): console.showPrompt(text)
+                case let .prompt(text):
+                    if let proposal = options.proposal?(state.pageCount, state.scanDate ?? Date()),
+                       proposal != shownProposal {
+                        shownProposal = proposal
+                        console.status("proposed name: \(proposal)")
+                    }
+                    console.showPrompt(text)
                 case .startDevice: break
                 case .requestScan: monitor?.requestScan()
                 case .stopFeed: monitor?.stopFeed()
@@ -274,6 +287,7 @@ final class Session: @unchecked Sendable {
                     firstSheet: sheetsBefore + 1,
                     shouldStop: { monitor.shouldEndFeed },
                     sheetStarted: { number in
+                        state.markScanned()
                         if !recorded {
                             recorded = true
                             folder.recordBatch(batch, calibration: acquisition.calibration, targets: acquisition.targets,
@@ -333,11 +347,15 @@ final class ScanState: @unchecked Sendable {
     private var batches = 0
     private var sheets = 0
     private var pages: [URL] = []
+    private var firstSheet: Date?
 
     func nextBatch() -> Int { lock.withLock { batches += 1; return batches } }
     var sheetCount: Int { lock.withLock { sheets } }
     var pageCount: Int { lock.withLock { pages.count } }
     var files: [URL] { lock.withLock { pages } }
+    var scanDate: Date? { lock.withLock { firstSheet } }
+
+    func markScanned() { lock.withLock { if firstSheet == nil { firstSheet = Date() } } }
 
     func add(_ files: [URL]) {
         lock.withLock {

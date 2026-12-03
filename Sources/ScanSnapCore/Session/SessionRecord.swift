@@ -23,6 +23,9 @@ public struct SessionRecord: Sendable {
 
     public let url: URL
     public let pages: [Page]
+    /// When the first batch started (the first sheet went in), or when the
+    /// session began for folders that do not record it.
+    public let scanDate: Date?
 
     /// Reads `session.toml` in `url` and checks that every page it lists is
     /// there with the size it records.
@@ -68,7 +71,15 @@ public struct SessionRecord: Sendable {
             }
             pages.append(page)
         }
-        return SessionRecord(url: url, pages: pages)
+        var scanDate: Date?
+        if case let .array(batches)? = session["batch"], case let .table(first)? = batches.first,
+           case let .string(started)? = first["started"] {
+            scanDate = ISO8601DateFormatter().date(from: started)
+        }
+        if scanDate == nil, case let .string(created)? = session["created"] {
+            scanDate = ISO8601DateFormatter().date(from: created)
+        }
+        return SessionRecord(url: url, pages: pages, scanDate: scanDate)
     }
 }
 
