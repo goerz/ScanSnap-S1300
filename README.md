@@ -84,7 +84,7 @@ Status goes to stderr and the saved file's path to stdout, so `open "$(scansnap)
 
 ## Profiles
 
-A profile is a TOML file. Without `--profile`, the tool reads `~/.config/scansnap/default.toml`; `--profile photos` reads `~/.config/scansnap/profiles/photos.toml`. Profiles don't inherit from each other: each one starts from the built-in defaults, and only the command line overrides it. An unknown key or a bad value is an error, never a silent default.
+A profile is a TOML file. Without `--profile`, the tool reads `~/.config/scansnap/default.toml`; `--profile photos` reads `~/.config/scansnap/profiles/photos.toml`. Profiles don't inherit from each other: each one starts from the built-in defaults, and only the command line overrides it. An unknown key or a bad value is an error, never a silent default. Ready-made profiles for common jobs (photo prints, receipts, cards, originals to archive, and more) are in [Docs/examples/profiles](Docs/examples/profiles), described in [the configuration reference](Docs/configuration.md#example-profiles).
 
 ```toml
 description = "Letters and bills: searchable PDF, named from content"

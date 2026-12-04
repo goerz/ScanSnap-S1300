@@ -38,6 +38,32 @@ To start a profile, save the output of `--show-config` and delete what you do no
 scansnap --show-config > ~/.config/scansnap/profiles/letters.toml
 ```
 
+### Example profiles
+
+The folder [examples/profiles](examples/profiles/) holds profiles for common jobs. Each states only what differs from the built-in defaults, with comments on its choices.
+
+| Profile | For | Keys that matter |
+| --- | --- | --- |
+| [`photos`](examples/profiles/photos.toml) | Photo prints: fronts only, 600 dpi color, one JPEG per print, common print sizes exact, dust specks painted over, named by scan date and time | `scan.sides`, `scan.resolution`, `page.snap`, `page.rotate`, `image.dust`, `output.format`, `name.extract`, `name.fallback` |
+| [`letter`](examples/profiles/letter.toml) | Every page US Letter: a check, a receipt, or a small note in the stack is centered on a white letter page | `page.size` |
+| [`a4`](examples/profiles/a4.toml) | Every page A4, with smaller sheets centered as in `letter`, and the text read as German first, then English | `page.size`, `ocr.languages` |
+| [`bw`](examples/profiles/bw.toml) | Black-and-white text at 300 dpi: the smallest sharp files, about 50 to 100 kB a page | `image.mode` |
+| [`email`](examples/profiles/email.toml) | Small files to send: 200 dpi, gray pages in four shades, strong compression, still searchable | `scan.resolution`, `image.depth`, `output.pdf.quality` |
+| [`archive`](examples/profiles/archive.toml) | Originals to keep as they are (certificates, contracts, deeds): 600 dpi color, with the paper's tone, blank sides, and edges kept | `scan.resolution`, `page.blank`, `image.mode`, `image.background`, `image.edge_fill`, `output.pdf.quality` |
+| [`receipts`](examples/profiles/receipts.toml) | Receipts and slips: fronts only, each at its own size and length, faint thermal print darkened, named by date and shop | `scan.sides`, `page.snap`, `image.mode`, `image.text_contrast`, `name.template` |
+| [`cards`](examples/profiles/cards.toml) | Recipe, index, business, and ID cards: both sides at 600 dpi in color, with the card's own tone, standard card sizes exact | `scan.resolution`, `scan.multifeed`, `page.snap`, `image.background`, `image.text_contrast` |
+| [`paper`](examples/profiles/paper.toml) | Scientific papers and lecture notes: formulas made searchable as Unicode (minutes for a page of formulas), and the text as Markdown next to the PDF | `ocr.refine`, `ocr.sidecar` |
+
+To use an example, copy it into `~/.config/scansnap/profiles/` (the commands below run in the repository's root). The file name without `.toml` becomes the profile's name, which `--profile` takes and `scansnap --list-profiles` shows next to the profile's description:
+
+```sh
+mkdir -p ~/.config/scansnap/profiles
+cp Docs/examples/profiles/receipts.toml ~/.config/scansnap/profiles/
+scansnap --profile receipts
+```
+
+Rename the copy to give the profile another name, and edit it to suit, for instance to add an `output.directory`. To try an example without copying it, give its path instead of a name: `scansnap --profile Docs/examples/profiles/receipts.toml`. A value of `--profile` that contains a `/` or ends in `.toml` is read as a file, relative to the current directory. With `--show-config`, the same option prints every setting the example leads to without scanning.
+
 ### Kinds of values
 
 Lengths are strings with a unit: `"10mm"`, `"1.5cm"`, `"0.25in"`, `"12pt"`. Zero needs none: `"0"`.
