@@ -49,7 +49,7 @@ The proposed name follows the names already in the destination folder (`name.fol
 scansnap: error: /Users/alex/.config/scansnap/default.toml: image.mode: invalid value "bw". Allowed: "auto", "color", "gray", "mono"
 ```
 
-Exit status 2, before anything is scanned. The message names the file or the option, the key, and the allowed values. Unknown keys and keys in the wrong section are refused the same way, so a typo cannot fall back to a default silently. The key of the one feature not built yet (`page.dewarp`) accepts only its default value. `scansnap --show-config` prints every key with its allowed values, and [configuration.md](configuration.md) explains them.
+Exit status 2, before anything is scanned. The message names the file or the option, the key, and the allowed values. Unknown keys and keys in the wrong section are refused the same way, so a typo cannot fall back to a default silently. `scansnap --show-config` prints every key with its allowed values, and [configuration.md](configuration.md) explains them.
 
 A missing output folder is also refused at the start (`the output directory ... does not exist`), because it is never created: a typo cannot make a stray folder.
 

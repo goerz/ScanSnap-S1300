@@ -33,8 +33,8 @@ public enum Dewarp {
     /// its curve, and this share of all its points.
     static let minimumPoints = 40
     static let minimumShare = 0.7
-    /// The scatter of the points about the curve (a robust standard
-    /// deviation) may be at most this.
+    /// The scatter of the points about the curve (a standard deviation
+    /// from the median absolute deviation) may be at most this.
     static let maximumScatter = 1.2
     /// The two side edges' bends may differ by at most this, in pixels;
     /// more means one of them was not traced well. (They do differ: many
@@ -277,14 +277,15 @@ public enum Dewarp {
 
 /// A smooth curve through a side edge's points, `column = f(row)`: a cubic
 /// B-spline on uniform knots with a penalty on the second differences of
-/// its coefficients (a P-spline), fitted robustly. Beyond the points it
-/// continues along its end slope.
+/// its coefficients (a P-spline), refitted with outliers weighted down.
+/// Beyond the points it continues along its end slope.
 struct EdgeCurve {
     let t0: Double
     let h: Double
     let intervals: Int
     let coefficients: [Double]
-    /// A robust standard deviation of the points about the curve.
+    /// The standard deviation of the points about the curve, from their
+    /// median absolute deviation.
     let scatter: Double
     /// Points within 2.5 scatters of the curve, and all points.
     let inliers: Int
