@@ -55,6 +55,9 @@ public final class PDFWriter {
     private var offsets: [Int] = [0]
     private var pageObjects: [Int] = []
     private var finished = false
+    /// For tests: the bytes the volume takes before a write fails as on a
+    /// full volume, the part that fits written.
+    private let capacity: Int?
 
     // Fixed object numbers; pages follow from 4.
     private let catalogObject = 1
@@ -67,12 +70,17 @@ public final class PDFWriter {
     }
 
     /// Creates (or truncates) the file at `url`.
-    public init(url: URL) throws(WriteError) {
-        guard FileManager.default.createFile(atPath: url.path, contents: nil),
-              let handle = try? FileHandle(forWritingTo: url) else {
-            throw WriteError(message: "cannot create \(url.path)")
+    public convenience init(url: URL) throws(WriteError) {
+        try self.init(url: url, capacity: nil)
+    }
+
+    init(url: URL, capacity: Int?) throws(WriteError) {
+        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else {
+            throw WriteError(message: "cannot create \(url.path): \(String(cString: strerror(errno)))")
         }
-        self.handle = handle
+        handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        self.capacity = capacity
         offsets = [0, 0, 0, 0]
         // A comment with high bytes marks the file as binary.
         try write(Data("%PDF-1.4\n%".utf8) + Data([0xe2, 0xe3, 0xcf, 0xd3, 0x0a]))
@@ -83,6 +91,11 @@ public final class PDFWriter {
     }
 
     private func write(_ data: Data) throws(WriteError) {
+        if let capacity, offset + data.count > capacity {
+            try? handle.write(contentsOf: data.prefix(max(0, capacity - offset)))
+            offset = max(offset, capacity)
+            throw WriteError(message: "write failed: \(String(cString: strerror(ENOSPC)))")
+        }
         do {
             try handle.write(contentsOf: data)
         } catch {

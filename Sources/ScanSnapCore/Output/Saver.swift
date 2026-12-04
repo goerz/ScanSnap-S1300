@@ -77,6 +77,9 @@ public struct SaveTarget: Equatable, Sendable {
 public struct Saver: Sendable {
     public let settings: Settings
     public let encoder: any ImageEncoder
+    /// For tests: the bytes a PDF takes before writing it fails as on a
+    /// full volume.
+    var volumeCapacity: Int?
 
     public init(settings: Settings, encoder: any ImageEncoder) {
         self.settings = settings
@@ -231,7 +234,7 @@ public struct Saver: Sendable {
     private func writePDF(_ pages: [(url: URL, resolution: Int)], to url: URL, metadata: PDFMetadata?,
                           session: String?, texts: [PageText?] = []) throws(SaveError) {
         do {
-            let writer = try PDFWriter(url: url)
+            let writer = try PDFWriter(url: url, capacity: volumeCapacity)
             for (index, source) in pages.enumerated() {
                 // The page keeps its size in points, which the text layer
                 // is placed in, whatever resolution its image is stored at.

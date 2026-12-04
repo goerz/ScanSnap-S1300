@@ -1,0 +1,259 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+//
+// How a save fails as the command sees it: the raw pages stay in the
+// session folder, nothing is left under the final name or a temporary name,
+// the outcome is a failure, and the message gives the way back.
+
+import Foundation
+import Testing
+@testable import ScanSnapCLI
+@testable import ScanSnapCore
+import ScanSnapImaging
+import ScanSnapMac
+
+/// A session folder with `sheets` duplex sheets of plain pages and an empty
+/// output folder, both in `base`.
+private struct Scratch {
+    let base: URL
+    let folder: URL
+    let root: URL
+    let config: URL
+    let output: URL
+
+    init(sheets: Int = 2) throws {
+        base = FileManager.default.temporaryDirectory.appending(path: "scansnap-savefail-\(UUID().uuidString)")
+        root = base.appending(path: "sessions")
+        config = base.appending(path: "config")
+        output = base.appending(path: "out")
+        for url in [config, output] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        let folder = try SessionFolder.create(root: root, settingsTOML: "")
+        folder.describe(["resolution": .integer(150)])
+        for number in 1...sheets {
+            let pages: [(side: Side, page: PageBuffer)] = [Side.front, .back].map { side in
+                let page = PageBuffer(width: 200, capacity: 150)
+                page.height = 150
+                for y in 0..<150 { let row = page.row(y); for i in 0..<(200 * 3) { row[i] = UInt8(200 + number * 10) } }
+                return (side: side, page: page)
+            }
+            folder.add(ScannedSheet(number: number, pages: pages, linesRead: 150, linesReported: 150, blocks: 1, seconds: 0),
+                       batch: 1, resolution: 150)
+        }
+        #expect(folder.waitUntilWritten().isEmpty)
+        folder.unlock()
+        self.folder = folder.url
+    }
+
+    func remove() {
+        for url in [base, folder, output] { chmod(url.path, 0o755) }
+        try? FileManager.default.removeItem(at: base)
+    }
+
+    var pages: ScanSnapCommand.Pages {
+        get throws {
+            ScanSnapCommand.Pages(files: try SessionRecord.read(folder).pages.map { (url: $0.file, resolution: $0.resolution) })
+        }
+    }
+
+    /// The files of a folder and their bytes.
+    func contents(_ url: URL) -> [String: Data] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        return Dictionary(uniqueKeysWithValues: names.map { ($0, (try? Data(contentsOf: url.appending(path: $0))) ?? Data()) })
+    }
+
+    var outputNames: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: output.path)) ?? []).sorted() }
+
+    func settings(_ values: [String: TOMLValue] = [:]) throws -> Settings {
+        try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]),
+                                     overrides: values.map { Override(path: $0.key, value: $0.value, option: "--set") }).settings
+    }
+
+    /// Saves to `output/name` (the positional `OUTPUT`).
+    func finisher(_ settings: Settings, name: String = "doc.pdf", encoder: any ImageEncoder = ImageIOEncoder()) -> Finisher {
+        Finisher(settings: settings, output: output.appending(path: name).path, formatIsFixed: false,
+                 workingDirectory: output, encoder: encoder)
+    }
+}
+
+/// ImageIO with a hook before each JPEG (numbered from 1) and before each
+/// image file is written.
+private final class HookedImageIO: ImageEncoder, @unchecked Sendable {
+    private let base = ImageIOEncoder()
+    private let lock = NSLock()
+    private var count = 0
+    let beforeJPEG: @Sendable (Int) throws(EncodeError) -> Void
+    let beforeFile: @Sendable (URL) throws(EncodeError) -> Void
+
+    init(beforeJPEG: @escaping @Sendable (Int) throws(EncodeError) -> Void = { _ in },
+         beforeFile: @escaping @Sendable (URL) throws(EncodeError) -> Void = { _ in }) {
+        self.beforeJPEG = beforeJPEG
+        self.beforeFile = beforeFile
+    }
+
+    func jpeg(_ page: RasterPage, quality: Int) throws(EncodeError) -> Data {
+        let number = lock.withLock {
+            count += 1
+            return count
+        }
+        try beforeJPEG(number)
+        return try base.jpeg(page, quality: quality)
+    }
+
+    func write(_ pages: [RasterPage], to url: URL, format: Settings.Format, options: ImageFileOptions) throws(EncodeError) {
+        try beforeFile(url)
+        try base.write(pages, to: url, format: format, options: options)
+    }
+
+    func write(pageCount: Int, to url: URL, format: Settings.Format, options: ImageFileOptions,
+               page: (Int) throws(EncodeError) -> RasterPage) throws(EncodeError) {
+        try beforeFile(url)
+        try base.write(pageCount: pageCount, to: url, format: format, options: options, page: page)
+    }
+}
+
+/// Case 1: the destination goes, or turns read-only, after the session
+/// started and before the save.
+@Suite struct SavingToADestinationThatWent {
+    @Test(arguments: ["removed", "read-only"])
+    func keepsThePagesAndSaysHowToSaveThem(change: String) async throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let finisher = s.finisher(try s.settings())
+        let before = s.contents(s.folder)
+        if change == "removed" {
+            try FileManager.default.removeItem(at: s.output)
+        } else {
+            #expect(chmod(s.output.path, 0o555) == 0)
+        }
+        let stdout = Capture()
+        let pages = try s.pages
+        do throws(Saver.SaveError) {
+            try await ScanSnapCommand.save(pages, folder: s.folder, typed: nil, scanDate: nil, finisher: finisher,
+                                           console: Console(level: .quiet, sink: Capture()), stdout: stdout)
+            Issue.record("the save cannot succeed")
+        } catch {
+            #expect(error.kind == .destination)
+            let exit = ScanSnapCommand.failure(error, folder: s.folder)
+            #expect(exit.status == .error)
+            #expect(exit.message.hasPrefix(change == "removed" ? "the directory \(s.output.path) does not exist. "
+                                                                : "\(s.output.path): cannot create "))
+            #expect(exit.message.hasSuffix("The raw pages are in \(s.folder.path); to save them: scansnap --reprocess \(s.folder.path)"))
+        }
+        #expect(stdout.text.isEmpty)
+        #expect(s.outputNames.isEmpty)
+        #expect(s.contents(s.folder) == before, "the session folder is left as it was")
+    }
+}
+
+/// Case 3: a file takes the proposed name before the save moves its own
+/// there.
+@Suite struct AFileThatTakesTheNameFirst {
+    @Test func getsTheNextCounterAndKeepsItsBytes() throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let theirs = s.output.appending(path: "doc.pdf")
+        let encoder = HookedImageIO(beforeJPEG: { number in
+            if number == 1 { try? Data("theirs".utf8).write(to: theirs) }
+        })
+        let saved = try s.finisher(try s.settings(), encoder: encoder).save(try s.pages.files, scanDate: Date(), typed: nil)
+        #expect(saved.files.map(\.lastPathComponent) == ["doc_002.pdf"])
+        #expect(try Data(contentsOf: theirs) == Data("theirs".utf8))
+        #expect(s.outputNames == ["doc.pdf", "doc_002.pdf"])
+    }
+
+    @Test func isReplacedInOneStepWithOverwrite() throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let theirs = s.output.appending(path: "doc.pdf")
+        let encoder = HookedImageIO(beforeJPEG: { number in
+            if number == 1 { try? Data("theirs".utf8).write(to: theirs) }
+        })
+        let settings = try s.settings(["output.overwrite": .bool(true)])
+        let saved = try s.finisher(settings, encoder: encoder).save(try s.pages.files, scanDate: Date(), typed: nil)
+        #expect(saved.files == [theirs])
+        #expect(try Data(contentsOf: theirs).starts(with: Data("%PDF-".utf8)))
+        #expect(s.outputNames == ["doc.pdf"])
+    }
+}
+
+/// A 100 dpi frame of a letter sheet on the backing, with bars of "text".
+private func frame() -> RasterPage {
+    let width = 900, height = 1250
+    var pixels = [UInt8](repeating: 180, count: width * height)
+    for y in 58..<1162 {
+        for x in 23..<877 {
+            let onSheet = y >= 60 && y < 1160 && x >= 25 && x < 875
+            pixels[y * width + x] = onSheet ? 230 : 110
+            if onSheet && y > 300 && y < 700 && x > 100 && x < 700 && y % 30 < 8 { pixels[y * width + x] = 40 }
+        }
+    }
+    return RasterPage(kind: .gray, width: width, height: height, resolution: 100, pixels: pixels)
+}
+
+/// Reads one word on every page.
+private struct OneWord: TextRecognizer {
+    func recognize(_ page: RasterPage, languages: [String]?) throws -> PageText {
+        let box = TextQuad(x: 100, y: 100, width: Double(page.width) / 2, height: 40)
+        return PageText(width: page.width, height: page.height, resolution: page.resolution, source: "test",
+                        lines: [TextLine(text: "Quartz", confidence: 1, box: box, words: [TextWord(text: "Quartz", box: box)])])
+    }
+}
+
+/// Runs `action` on the first write: the file is saved by then.
+private final class TriggeringSink: TextSink, @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer = ""
+    private let action: () -> Void
+    init(_ action: @escaping () -> Void) { self.action = action }
+    func write(_ text: String) {
+        let first = lock.withLock {
+            defer { buffer += text }
+            return buffer.isEmpty
+        }
+        if first { action() }
+    }
+    var text: String { lock.withLock { buffer } }
+}
+
+/// Case 4: the text pass fails after the file is saved.
+@Suite struct ATextPassThatFailsAfterTheSave {
+    @Test func leavesTheSavedFileWithoutText() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "scansnap-savefail-text-\(UUID().uuidString)")
+        let output = folder.appending(path: "out")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        defer {
+            chmod(output.path, 0o755)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let settings = try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: []).settings
+        var page = settings.page
+        page.rotate = .degrees(0)
+        page.rotateBack = .degrees(0)
+        let recognition = ProcessingQueue.Recognition(recognizer: OneWord(), settings: settings.ocr)
+        let queue = ProcessingQueue(processor: PageProcessor(page: page, calibration: .none, orientation: nil), folder: folder,
+                                    console: Console(level: .quiet, sink: Capture()), recognition: recognition)
+        for sheet in 1...2 {
+            let file = folder.appending(path: SessionFolder.fileName(sheet: sheet, side: .front))
+            try ProcessingQueue.writePPM(frame(), to: file)
+            queue.submit(sheet: sheet, pages: [(side: .front, file: file, resolution: 100)])
+        }
+        let entries = await queue.finish(order: .normal, blank: .keep, sides: .front)
+        var finisher = Finisher(settings: settings, output: output.appending(path: "doc.pdf").path, formatIsFixed: false,
+                                workingDirectory: output, encoder: ImageIOEncoder())
+        finisher.recognition = recognition
+        let pages = ScanSnapCommand.Pages(files: entries.map { ($0.file, $0.resolution) }, queue: queue, entries: entries)
+        // The destination turns read-only once the file is saved.
+        let stdout = TriggeringSink { chmod(output.path, 0o555) }
+        let status = Capture()
+        try await ScanSnapCommand.save(pages, folder: folder, typed: nil, scanDate: nil, finisher: finisher,
+                                       console: Console(level: .normal, sink: status), stdout: stdout)
+        let saved = output.appending(path: "doc.pdf")
+        #expect(stdout.text == saved.path + "\n")
+        #expect(status.text.contains("warning: \(output.path): cannot create "))
+        #expect(status.text.contains("; the files have no text layer"))
+        let raw = String(decoding: try Data(contentsOf: saved), as: UTF8.self)
+        #expect(raw.contains("/Count 2") && !raw.contains("/Font << /F0"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: output.path) == ["doc.pdf"])
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "sheet-001-front.ppm").path))
+    }
+}
