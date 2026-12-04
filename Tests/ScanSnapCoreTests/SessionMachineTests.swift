@@ -235,6 +235,15 @@ private func ends(_ effects: [SessionMachine.Effect]) -> SessionMachine.Outcome?
         #expect(m.handle(.released) == [.end(.failed("feed error on sheet 2: timeout"))])
     }
 
+    @Test func aRawPageNotWrittenStopsTheFeedAndFails() {
+        var m = feeding()
+        #expect(m.handle(.rawPageNotWritten("sheet-002-front.ppm: disk full")) == [.stopFeed])
+        #expect(m.handle(.batchFinished(sheets: 2, pages: 4)) == [.stopDevice])
+        #expect(m.handle(.released) == [
+            .end(.failed("a raw page could not be written (sheet-002-front.ppm: disk full), nothing saved")),
+        ])
+    }
+
     @Test func deviceFailureEndsTheSession() {
         var m = waiting(pages: 2)
         #expect(m.handle(.scanner(.failed(.firmware("rejected")))) == [])

@@ -80,9 +80,9 @@ private func finisher(_ directory: URL) -> Finisher {
 }
 
 /// Waits until the session has printed `text`.
-private func until(_ capture: Capture, prints text: String, seconds: Double = 20) async throws {
+private func until(_ capture: Capture, prints text: String, count: Int = 1, seconds: Double = 20) async throws {
     let end = Date().addingTimeInterval(seconds)
-    while !capture.snapshot.contains(text) {
+    while capture.snapshot.components(separatedBy: text).count - 1 < count {
         guard Date() < end else {
             Issue.record("timed out waiting for \"\(text)\"; output so far:\n\(capture.snapshot)")
             throw CancellationError()
@@ -307,12 +307,12 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         #expect(result.outcome == .finished(name: "no-such-dir/letter"))
         let out = Capture()
         let session = result.session
+        // The prompt is the session's; the save's messages go to `out`. The
+        // answer is typed once the prompt asking again is shown: anything
+        // typed before is discarded.
+        let shown = result.log.snapshot.components(separatedBy: SessionMachine.savePrompt).count - 1
         let answer = Task {
-            // The prompt is the session's; the save's messages go to `out`.
-            let end = Date().addingTimeInterval(20)
-            while result.log.snapshot.components(separatedBy: SessionMachine.savePrompt).count < 3, Date() < end {
-                try await Task.sleep(for: .milliseconds(20))
-            }
+            try await until(result.log, prints: SessionMachine.savePrompt, count: shown + 1)
             session.send(.line("letter.png"))
         }
         let stdout = Capture()
@@ -324,31 +324,35 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         try? FileManager.default.removeItem(at: result.root)
     }
 
-    @Test func aRawPageThatCannotBeWrittenStopsTheSave() async throws {
-        let sim = try simulator(sheets: 2)
+    @Test func aRawPageThatCannotBeWrittenStopsTheScan() async throws {
+        let sim = try simulator(sheets: 4)
         let bus = SimulatedBus(sim)
         let result = try await runSession(bus) { session, out in
             try await until(out, prints: "ready. Load paper")
             let folder = try #require(session.folder)
-            try FileManager.default.createDirectory(at: folder.url.appending(path: "sheet-002-front.ppm/x"),
+            try FileManager.default.createDirectory(at: folder.url.appending(path: "sheet-001-front.ppm/x"),
                                                     withIntermediateDirectories: true)
             sim.pressButton()
-            try await until(out, prints: "chute empty, 2 pages so far")
-            session.send(.endOfInput)
         }
-        #expect(result.outcome == .finished(name: nil))
+        guard case let .failed(reason) = result.outcome else {
+            Issue.record("expected a failure, got \(result.outcome)")
+            return
+        }
+        #expect(reason.hasPrefix("a raw page could not be written (sheet-001-front.ppm: "))
+        #expect(sim.sheetsInChute > 0, "the stack stops before its end")
         let folder = try #require(result.session.folder)
         let log = Capture()
         do {
             try await ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
-                                               console: Console(level: .quiet, sink: log), stdout: Capture())
+                                               console: Console(level: .normal, sink: log), stdout: Capture())
             Issue.record("a document without one of its pages must not be saved")
         } catch let error as ExitError {
             #expect(error.status == .error)
-            #expect(error.message.contains("scansnap --reprocess \(folder.url.path)"))
         }
-        #expect(log.snapshot.contains("could not write sheet-002-front.ppm"))
-        #expect(try SessionRecord.read(folder.url).pages.map(\.file.lastPathComponent) == ["sheet-001-front.ppm"])
+        #expect(log.snapshot.contains("could not write sheet-001-front.ppm"))
+        #expect(log.snapshot.contains("to save them: scansnap --reprocess \(folder.url.path)"))
+        let record = try SessionRecord.read(folder.url)
+        #expect(!record.pages.map(\.file.lastPathComponent).contains("sheet-001-front.ppm"))
         let saved = try FileManager.default.contentsOfDirectory(atPath: result.root.path).filter { $0.hasSuffix(".pdf") }
         #expect(saved.isEmpty)
         try? FileManager.default.removeItem(at: result.root)
@@ -385,6 +389,105 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
             #expect(error.status == .error)
         }
         #expect(sim.sheetsInChute == 1, "the other run's paper is not touched")
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func afterCtrlDAFailedSaveDoesNotAskAgain() async throws {
+        let sim = try simulator(sheets: 1)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "chute empty, 1 pages so far")
+            session.send(.endOfInput)
+        }
+        #expect(result.session.canAsk)
+        let prompts = result.log.snapshot.components(separatedBy: SessionMachine.savePrompt).count
+        let log = Capture()
+        // Before, the prompt waited for input that could never come.
+        do {
+            try await ScanSnapCommand.conclude(session: result.session, outcome: result.outcome,
+                                               finisher: finisher(result.root.appending(path: "gone")),
+                                               console: Console(level: .normal, sink: log, isTerminal: false), stdout: Capture())
+            Issue.record("the save cannot succeed")
+        } catch let error as ExitError {
+            #expect(error.status == .error)
+            #expect(error.message.contains("scansnap --reprocess"))
+        }
+        #expect(result.log.snapshot.components(separatedBy: SessionMachine.savePrompt).count == prompts,
+                "no second prompt")
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func inputBeforeTheSavePromptIsDiscarded() async throws {
+        let sim = try simulator(sheets: 1)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "chute empty, 1 pages so far")
+            session.send(.line("doc"))
+        }
+        // Typed while the save was running, before any prompt.
+        result.session.send(.line("typed-early"))
+        result.session.send(.interrupt)
+        let log = Capture()
+        let gone = result.root.appending(path: "gone")
+        // The session's console shows the prompt during the session, and
+        // once more when the save fails.
+        let shown = result.log.snapshot.components(separatedBy: SessionMachine.savePrompt).count - 1
+        let answer = Task {
+            try await until(result.log, prints: SessionMachine.savePrompt, count: shown + 1)
+            try FileManager.default.createDirectory(at: gone, withIntermediateDirectories: true)
+            result.session.send(.line(""))
+        }
+        try await ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(gone),
+                                           console: Console(level: .normal, sink: log, isTerminal: false), stdout: Capture())
+        try await answer.value
+        // Neither the early line nor the early Ctrl+C answered the prompt:
+        // Enter retried the proposed name.
+        #expect(FileManager.default.fileExists(atPath: gone.appending(path: "doc.pdf").path))
+        #expect(!FileManager.default.fileExists(atPath: gone.appending(path: "typed-early.pdf").path))
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func aScannerArrivingWhileTheLastOneIsLeavingIsStartedAfterIt() async throws {
+        let first = try simulator(sheets: 0)
+        let second = try simulator(sheets: 1)
+        let (notices, bus) = AsyncStream.makeStream(of: DeviceEnvironment.Notice.self, bufferingPolicy: .unbounded)
+        let firstBus = SimulatedBus(first), secondBus = SimulatedBus(second)
+        let environment = DeviceEnvironment(isPresent: { true }, watch: { notices },
+                                            firmware: { () throws(DeviceError) -> Firmware in Firmware(uncheckedPayload: []) })
+        bus.yield(.arrived(firstBus.connection))
+        let result = try await runSession(SimulatedBus(first), arguments: ["-s", "scan.finish_on_close=false"],
+                                          environment: environment) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            // The chute is cycled: the new scanner shows up before the
+            // device thread of the old one has noticed that it is gone.
+            bus.yield(.arrived(secondBus.connection))
+            try await Task.sleep(for: .milliseconds(100))
+            first.unplug()
+            // Before, the session waited here for good.
+            try await until(out, prints: "ready. Load paper", count: 2)
+            second.pressButton()
+            try await until(out, prints: "chute empty, 1 pages so far")
+            session.send(.endOfInput)
+        }
+        #expect(!second.commands.isEmpty, "the second scanner was opened")
+        #expect(result.outcome == .finished(name: nil))
+        #expect(result.session.pageFiles.count == 1)
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func theFolderIsHeldUntilTheSessionIsConcluded() async throws {
+        let sim = try simulator(sheets: 1)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus, once: true) { _, _ in }
+        let folder = try #require(result.session.folder)
+        // runSession has closed the folder, as conclude does first.
+        #expect(SessionFolder.isInUse(folder.url))
+        result.session.releaseFolder()
+        #expect(!SessionFolder.isInUse(folder.url))
         try? FileManager.default.removeItem(at: result.root)
     }
 

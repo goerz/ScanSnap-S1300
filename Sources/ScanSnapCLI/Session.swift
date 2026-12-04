@@ -115,6 +115,12 @@ final class Session: @unchecked Sendable {
 
     private let inputs: AsyncStream<SessionInput>
     private let feed: AsyncStream<SessionInput>.Continuation
+    /// What was typed or signaled and not yet taken, and whether stdin
+    /// has ended.
+    private let typed = TypedInput()
+    /// A scanner that arrived while the device thread of the one before was
+    /// still ending, started once that one is released.
+    private var waitingConnection: ScannerConnection?
     private var signalSources: [any DispatchSourceSignal] = []
     private var monitor: ScannerMonitor?
     private var shownProposal: String?
@@ -134,6 +140,7 @@ final class Session: @unchecked Sendable {
     /// Feeds an input to the session, as stdin and the signal handlers do.
     /// Safe from any thread.
     func send(_ input: SessionMachine.Input) {
+        typed.received(input)
         feed.yield(.event(input))
     }
 
@@ -144,16 +151,23 @@ final class Session: @unchecked Sendable {
     var scanDate: Date? { state.scanDate }
 
     /// Waits for the page writes, and removes the folder if no page was
-    /// scanned. Returns write errors.
+    /// scanned. Returns write errors. The folder stays held until
+    /// `releaseFolder`, so that no other run's cleanup removes it while its
+    /// pages are processed and saved, or while a failed save asks again.
     func closeFolder() -> [String] {
         guard let folder else { return [] }
         let errors = folder.waitUntilWritten()
-        folder.unlock()
         if state.files.isEmpty {
+            folder.unlock()
             try? FileManager.default.removeItem(at: folder.url)
             self.folder = nil
         }
         return errors
+    }
+
+    /// Lets later runs clean the folder up when it expires.
+    func releaseFolder() {
+        folder?.unlock()
     }
 
     func run() async throws -> SessionMachine.Outcome {
@@ -203,21 +217,38 @@ final class Session: @unchecked Sendable {
                 if effects.contains(.startDevice) {
                     startDeviceThread(connection)
                 } else {
-                    connection.release()
+                    // The device thread of the scanner before may still be
+                    // ending (the chute was cycled): this one starts once
+                    // that thread is released.
+                    waitingConnection?.release()
+                    waitingConnection = connection
                 }
             case .device(.removed):
                 console.detail("scanner removed from the bus")
+                // A scanner kept for later may be the one that left.
+                waitingConnection?.release()
+                waitingConnection = nil
                 continue
             case .proposal:
                 showProposal()
                 continue
             case let .event(event):
+                typed.taken(event)
                 switch event {
                 case .line: console.promptAnswered()
                 case .endOfInput: console.promptAnswered(endOfInput: true)
                 default: break
                 }
                 effects = machine.handle(event)
+                if event == .released, let connection = waitingConnection {
+                    waitingConnection = nil
+                    let next = machine.handle(.scannerArrived)
+                    if next.contains(.startDevice) {
+                        startDeviceThread(connection)
+                    } else {
+                        connection.release()
+                    }
+                }
             }
             for effect in effects {
                 switch effect {
@@ -233,6 +264,8 @@ final class Session: @unchecked Sendable {
                 case .stopDevice: monitor?.stop()
                 case let .end(outcome):
                     console.dismissPrompt()
+                    waitingConnection?.release()
+                    waitingConnection = nil
                     return outcome
                 }
             }
@@ -321,7 +354,9 @@ final class Session: @unchecked Sendable {
             do throws(DeviceError) {
                 _ = try acquisition.scanStack(
                     firstSheet: sheetsBefore + 1,
-                    shouldStop: { monitor.shouldEndFeed },
+                    // A raw page that could not be written stops the stack
+                    // at the next sheet.
+                    shouldStop: { monitor.shouldEndFeed || folder.firstError != nil },
                     sheetStarted: { number in
                         state.markScanned()
                         if !recorded {
@@ -346,6 +381,9 @@ final class Session: @unchecked Sendable {
                 if error.isDisconnect || error.isUnresponsive { throw error }
                 feed.yield(.event(.feedError(sheet: state.sheetCount + 1, message: error.description)))
             }
+            if let failure = folder.firstError {
+                feed.yield(.event(.rawPageNotWritten(failure)))
+            }
             feed.yield(.event(.batchFinished(sheets: state.sheetCount - sheetsBefore, pages: state.pageCount)))
         }
     }
@@ -359,11 +397,20 @@ final class Session: @unchecked Sendable {
     enum Answer: Equatable { case line(String), endOfInput, interrupt }
 
     /// After `run`: shows `prompt` and waits for the next line typed, or
-    /// for Ctrl+D or a signal.
+    /// for Ctrl+D or a signal. Whatever was typed or signaled before the
+    /// prompt appeared is discarded, and once stdin has ended nothing is
+    /// asked: the answer is `.endOfInput` at once.
     func ask(_ prompt: String) async -> Answer {
+        if typed.hasEnded { return .endOfInput }
+        var stale = typed.pending
         console.showPrompt(prompt)
         for await input in inputs {
             guard case let .event(event) = input else { continue }
+            typed.taken(event)
+            if TypedInput.isPress(event) && stale > 0 {
+                stale -= 1
+                continue
+            }
             switch event {
             case let .line(text):
                 console.promptAnswered()
@@ -391,7 +438,12 @@ final class Session: @unchecked Sendable {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
             let feed = self.feed
-            source.setEventHandler { feed.yield(.event(number == SIGINT ? .interrupt : .terminate)) }
+            let typed = self.typed
+            source.setEventHandler {
+                let input: SessionMachine.Input = number == SIGINT ? .interrupt : .terminate
+                typed.received(input)
+                feed.yield(.event(input))
+            }
             source.resume()
             signalSources.append(source)
         }
@@ -406,15 +458,49 @@ final class Session: @unchecked Sendable {
 
     private func startReadingStandardInput() {
         let feed = self.feed
+        let typed = self.typed
         let thread = Thread {
             while let line = readLine(strippingNewline: true) {
+                typed.received(.line(line))
                 feed.yield(.event(.line(line)))
             }
+            typed.received(.endOfInput)
             feed.yield(.event(.endOfInput))
         }
         thread.name = "scansnap.stdin"
         thread.start()
     }
+}
+
+/// The inputs from a person (lines, Ctrl+C, SIGTERM, SIGHUP) sent and not
+/// yet taken, so that a prompt can pass by those that came before it, and
+/// whether stdin has ended.
+final class TypedInput: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting = 0
+    private var ended = false
+
+    static func isPress(_ input: SessionMachine.Input) -> Bool {
+        switch input {
+        case .line, .interrupt, .terminate: true
+        default: false
+        }
+    }
+
+    func received(_ input: SessionMachine.Input) {
+        lock.withLock {
+            if Self.isPress(input) { waiting += 1 }
+            if input == .endOfInput { ended = true }
+        }
+    }
+
+    func taken(_ input: SessionMachine.Input) {
+        guard Self.isPress(input) else { return }
+        lock.withLock { waiting = max(0, waiting - 1) }
+    }
+
+    var pending: Int { lock.withLock { waiting } }
+    var hasEnded: Bool { lock.withLock { ended } }
 }
 
 /// Counters shared between the session and the device thread.

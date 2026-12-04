@@ -24,6 +24,9 @@ public struct SessionMachine: Sendable {
         /// A scan of the chute ended with `sheets` sheets read (0 when the
         /// chute was empty); `pages` is the session's total.
         case batchFinished(sheets: Int, pages: Int)
+        /// A raw page could not be written to the session folder (the disk
+        /// is full): scanning stops, and nothing is saved.
+        case rawPageNotWritten(String)
         /// The device thread ended and released the scanner.
         case released
         /// A line typed at the prompt (empty for Enter alone).
@@ -121,6 +124,10 @@ public struct SessionMachine: Sendable {
             }
             return [.warning("feed error on sheet \(sheet): \(message). That sheet is discarded; "
                 + "reload the stack from sheet \(sheet) and press Scan")]
+
+        case let .rawPageNotWritten(message):
+            settle(.failed("a raw page could not be written (\(message)), nothing saved"))
+            return [.stopFeed]
 
         case let .batchFinished(sheets, pages):
             feeding = false

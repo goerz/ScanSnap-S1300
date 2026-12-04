@@ -227,6 +227,11 @@ public final class SessionFolder: @unchecked Sendable {
         return urls
     }
 
+    /// The first write that failed so far, without waiting for those queued.
+    public var firstError: String? {
+        lock.withLock { errors.first }
+    }
+
     /// Blocks until every queued write is done; returns the errors, if any.
     public func waitUntilWritten() -> [String] {
         queue.sync {}

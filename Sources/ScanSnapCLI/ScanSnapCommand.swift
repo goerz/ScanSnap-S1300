@@ -229,13 +229,14 @@ public struct ScanSnapCommand: AsyncParsableCommand {
 
     /// The run, with the configuration (profiles, names.toml, sizes.toml,
     /// calibration) from `configDirectory`.
-    mutating func run(configDirectory: URL, sessionRoot: URL = SessionFolder.defaultRoot) async throws {
+    mutating func run(configDirectory: URL, sessionRoot: URL = SessionFolder.defaultRoot,
+                      messages: any TextSink = StandardError.shared) async throws {
         let store = ProfileStore(
             configDirectory: configDirectory,
             workingDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
         )
         guard let resolved = try execute(store: store, stdout: StandardOutput.shared) else { return }
-        let console = Console(level: quiet ? .quiet : verbose ? .verbose : .normal)
+        let console = Console(level: quiet ? .quiet : verbose ? .verbose : .normal, sink: messages)
         let settings = resolved.settings
         let root = sessionRoot
 
@@ -349,7 +350,10 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         options.recognition = finisher.recognition
         options.naming = finisher.naming
         let session = Session(settings: settings, console: console, options: options, settingsTOML: resolved.renderTOML())
-        defer { session.detachTerminal() }
+        defer {
+            session.detachTerminal()
+            session.releaseFolder()
+        }
         let outcome = try await session.run()
         try await Self.conclude(session: session, outcome: outcome, finisher: finisher, console: console,
                                 stdout: StandardOutput.shared)
