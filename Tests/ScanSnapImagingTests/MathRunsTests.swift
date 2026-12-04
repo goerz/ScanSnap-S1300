@@ -114,4 +114,37 @@ private func line(_ words: [(String, Int, Int, Int, Int)]) -> TextLine {
         #expect(words.map(\.text) == ["ab", "=", "c"])
         #expect(words[0].box.topLeft.x == 0 && words[1].box.topLeft.x == 30 && words[2].box.topLeft.x == 50)
     }
+
+    /// Vision's words of a prose line, 60 px apart.
+    private func prose(_ texts: [String]) -> [TextWord] {
+        texts.enumerated().map { i, t in TextWord(text: t, box: TextQuad(x: Double(60 * i), y: 0, width: 50, height: 30)) }
+    }
+
+    private func merge(_ answer: String, _ vision: [String]) -> ([String]?, String) {
+        let predicted = MathText.predictedPieces(LaTeXToUnicode.parse(answer.replacingOccurrences(of: "$", with: " ")))
+        let run = MathRuns.Run(box: MathRuns.Box(x0: 0, y0: 0, x1: 60 * vision.count, y1: 30), pieces: Array(0..<predicted),
+                               words: [], kind: .mixed, lineHeight: 30)
+        let (words, reason) = MathRefiner.mixed(answer, run: run, words: prose(vision), isWord: isWord)
+        return (words?.map(\.text), reason)
+    }
+
+    @Test func aMixedLineChangesOnlyItsFormulas() {
+        let (words, reason) = merge(#"the phase of $\Phi_W$ in the width"#, ["the", "phase", "of", "Фw", "in", "the", "width"])
+        #expect(reason == "accepted")
+        #expect(words == ["the", "phase", "of", "Φ_W", "in", "the", "width"])
+        // Formulas Vision missed come in between its words.
+        let (inserted, _) = merge(#"the phase of $\Omega_0$ in the width"#, ["the", "phase", "of", "in", "the", "width"])
+        #expect(inserted == ["the", "phase", "of", "Ω₀", "in", "the", "width"])
+    }
+
+    @Test func aMixedLineKeepsVisionsWords() {
+        // An ordinary word the model reads differently stays as Vision
+        // read it; more than a fifth of them, and the line is distrusted.
+        let vision = ["the", "phase", "of", "Фw", "in", "the", "width"]
+        #expect(merge(#"the phrase of $\Phi_W$ in the width"#, vision).0 == ["the", "phase", "of", "Φ_W", "in", "the", "width"])
+        #expect(merge(#"the phrase of $\Phi_W$ in the wigdth"#, vision).1 == "differs from Vision in 2 of 6 ordinary words")
+        #expect(merge("the phase of x1 in the width", ["the", "phase", "of", "x1", "in", "the", "width"]).1
+            == "no mathematical difference, so Vision's words stay")
+        #expect(merge(#"the phase of $\foo$"#, ["the", "phase", "of", "x"]).1 == "unknown commands: \\foo")
+    }
 }

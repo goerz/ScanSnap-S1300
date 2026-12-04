@@ -338,6 +338,12 @@ public struct MathRuns: Sendable {
 
     static func classify(words: [TextWord], run: Run, pieces: [Piece], isWord: (String) -> Bool) -> Kind {
         let tokens = words.map(\.text)
+        // A rule of a table, with whatever touches it, is not text.
+        if tokens.isEmpty, run.pieces.contains(where: {
+            pieces[$0].width >= 4 * run.lineHeight && 2 * pieces[$0].height <= run.lineHeight
+        }) {
+            return .plain
+        }
         let ordinary = tokens.filter { isOrdinary($0, isWord: isWord) }
         // A formula misread as a word or two ("on (T)") is still a formula:
         // prose has more words than that, and more words than other tokens.

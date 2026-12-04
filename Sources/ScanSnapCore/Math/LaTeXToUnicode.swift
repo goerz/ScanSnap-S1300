@@ -26,10 +26,14 @@ public enum LaTeXToUnicode {
     public struct Parsed: Equatable, Sendable {
         public var atoms: [Atom]
         public var unknown: [String]
+        public init(atoms: [Atom], unknown: [String]) {
+            self.atoms = atoms
+            self.unknown = unknown
+        }
     }
 
     /// Marks where a function name such as sin ends.
-    static let functionApplication = "\u{2061}"
+    public static let functionApplication = "\u{2061}"
 
     static let greek: [String: String] = [
         "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ", "varepsilon": "ε", "zeta": "ζ", "eta": "η",

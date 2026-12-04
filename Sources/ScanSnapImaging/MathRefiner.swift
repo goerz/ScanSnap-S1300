@@ -77,6 +77,130 @@ public enum MathRefiner {
         return (text, "accepted")
     }
 
+    /// A mixed run's reading merged into Vision's words (spec §3): the
+    /// answer, converted as a whole, is aligned with Vision's characters,
+    /// spaces aside. Each stretch where they differ belongs to the first
+    /// Vision word it touches (or, where Vision has nothing, to the word it
+    /// lies in, or stands as a new word between two). A word changes only
+    /// if it is not an ordinary word and the model's version of it holds
+    /// something mathematical; a word whose characters all fell in such a
+    /// stretch goes. The line is discarded if it differs from Vision in
+    /// more than a fifth of its ordinary words. Returns the run's words, or
+    /// nil and why.
+    static func mixed(_ answer: String, run: MathRuns.Run, words: [TextWord], isWord: (String) -> Bool) -> ([TextWord]?, String) {
+        let source = answer.replacingOccurrences(of: "\\ ", with: " ")
+        let parsed = LaTeXToUnicode.parse(source)
+        if !parsed.unknown.isEmpty { return (nil, "unknown commands: " + parsed.unknown.map { "\\" + $0 }.joined(separator: " ")) }
+        let atoms = parsed.atoms.filter { $0.text != LaTeXToUnicode.functionApplication && !$0.text.allSatisfy(\.isWhitespace) }
+        guard !atoms.isEmpty else { return (nil, "empty") }
+        guard MathText.isAllowed(LaTeXToUnicode.unicode(parsed.atoms)) else { return (nil, "characters that cannot be mathematics") }
+        let predicted = MathText.predictedPieces(parsed)
+        guard MathText.fits(predicted: predicted, found: run.pieces.count) else {
+            return (nil, "does not fit the ink: \(predicted) pieces predicted, \(run.pieces.count) found")
+        }
+        // Vision's characters, each with its word, and the model's atoms,
+        // in the same canonical form.
+        var vision: [(key: String, word: Int)] = []
+        for (wi, word) in words.enumerated() {
+            for c in word.text where !c.isWhitespace {
+                vision.append((LaTeXToUnicode.canonical([LaTeXToUnicode.Atom(String(c), "")]).first?.text ?? String(c), wi))
+            }
+        }
+        let model = LaTeXToUnicode.canonical(atoms).map { $0.level.isEmpty ? $0.text : $0.level + $0.text }
+        let n = vision.count, m = model.count
+        var table = [[Int]](repeating: [Int](repeating: 0, count: m + 1), count: n + 1)
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            for j in stride(from: m - 1, through: 0, by: -1) {
+                table[i][j] = vision[i].key == model[j] ? table[i + 1][j + 1] + 1 : max(table[i + 1][j], table[i][j + 1])
+            }
+        }
+        // Walk the alignment: matched atoms go to their word, stretches of
+        // differences to the word they belong to.
+        var atomsOf = [[Int]](repeating: [], count: words.count)
+        var matchedChars = [Int](repeating: 0, count: words.count)
+        var touched = Set<Int>()
+        var inserted: [(after: Int?, atoms: [Int])] = []
+        var hunkVision: [Int] = [], hunkModel: [Int] = []
+        var previousWord: Int?
+        func closeHunk(next: Int?) {
+            defer { hunkVision = []; hunkModel = [] }
+            guard !hunkVision.isEmpty || !hunkModel.isEmpty else { return }
+            let hit = hunkVision.map { vision[$0].word }
+            for w in hit { touched.insert(w) }
+            if let first = hit.min() {
+                atomsOf[first] += hunkModel
+            } else if let p = previousWord, p == next {
+                atomsOf[p] += hunkModel
+                touched.insert(p)
+            } else {
+                inserted.append((previousWord, hunkModel))
+            }
+        }
+        var i = 0, j = 0
+        while i < n || j < m {
+            if i < n, j < m, vision[i].key == model[j] {
+                closeHunk(next: vision[i].word)
+                atomsOf[vision[i].word].append(j)
+                matchedChars[vision[i].word] += 1
+                previousWord = vision[i].word
+                i += 1
+                j += 1
+            } else if j < m, i == n || table[i][j + 1] >= table[i + 1][j] {
+                hunkModel.append(j)
+                j += 1
+            } else {
+                hunkVision.append(i)
+                i += 1
+            }
+        }
+        closeHunk(next: nil)
+
+        let ordinary = words.map { MathRuns.isOrdinary($0.text, isWord: isWord) }
+        let ordinaryCount = ordinary.filter { $0 }.count
+        let differing = touched.filter { ordinary[$0] }.count
+        if ordinaryCount > 0, Double(differing) > 0.2 * Double(ordinaryCount) {
+            return (nil, "differs from Vision in \(differing) of \(ordinaryCount) ordinary words")
+        }
+        // On a line with formulas, a plus sign and an ellipsis count as
+        // mathematical too.
+        func render(_ indices: [Int]) -> (text: String, mathematical: Bool) {
+            let chosen = indices.sorted().map { atoms[$0] }
+            let text = LaTeXToUnicode.unicode(chosen, spacing: false)
+            return (text, MathText.isMathematical(LaTeXToUnicode.Parsed(atoms: chosen, unknown: [])) || text.contains { "+…".contains($0) })
+        }
+        var out: [TextWord] = []
+        var changed = 0
+        for (wi, word) in words.enumerated() {
+            guard touched.contains(wi), !ordinary[wi] else {
+                out.append(word)
+                continue
+            }
+            let (replacement, mathematical) = render(atomsOf[wi])
+            if replacement.isEmpty, matchedChars[wi] == 0 {
+                changed += 1  // all its characters were read differently
+            } else if mathematical, !replacement.isEmpty {
+                out.append(TextWord(text: replacement, box: word.box))
+                changed += 1
+            } else {
+                out.append(word)
+            }
+        }
+        for (after, indices) in inserted {
+            let (addition, mathematical) = render(indices)
+            guard mathematical, !addition.isEmpty else { continue }
+            let before = after.map { MathRuns.box(words[$0].box) }
+            let nextIndex = after.map { $0 + 1 } ?? 0
+            let next = nextIndex < words.count ? MathRuns.box(words[nextIndex].box) : nil
+            let x0 = before?.x1 ?? run.box.x0, x1 = max(x0 + 4, next?.x0 ?? run.box.x1)
+            let y0 = before?.y0 ?? next?.y0 ?? run.box.y0, y1 = before?.y1 ?? next?.y1 ?? run.box.y1
+            out.append(TextWord(text: addition, box: MathRuns.Box(x0: x0, y0: y0, x1: x1, y1: y1).quad))
+            changed += 1
+        }
+        guard changed > 0 else { return (nil, "no mathematical difference, so Vision's words stay") }
+        out.sort { $0.box.topLeft.x < $1.box.topLeft.x }
+        return (out, "accepted")
+    }
+
     /// The refined text of one page. `gray` is the continuous-tone page
     /// the text was recognized on, at the same size. `progress` is called
     /// before each reading with its number and the count.
@@ -84,18 +208,30 @@ public enum MathRefiner {
                               isWord: (String) -> Bool,
                               progress: (Int, Int) -> Void = { _, _ in }) async -> (text: PageText, regions: [Region]) {
         let runs = MathRuns(page: gray, text: text, isWord: isWord)
-        let formulas = runs.runs.filter { $0.kind == .formula }
+        let formulas = runs.runs.filter { $0.kind != .plain }
         var regions: [Region] = []
         var replacements: [(run: MathRuns.Run, text: String)] = []
         var failed: [MathRuns.Run] = []
+        var mixedReplacements: [(run: MathRuns.Run, words: [TextWord])] = []
         for (index, run) in formulas.enumerated() {
             progress(index + 1, formulas.count)
             let vision = run.words.map { text.lines[$0.line].words[$0.word].text }
             let start = Date()
-            let (reading, retried) = await reader.reading(crop(runs, run), as: .formula)
-            var region = Region(page: number, box: run.box, kind: .formula, vision: vision.joined(separator: " "), answer: nil,
+            let (reading, retried) = await reader.reading(crop(runs, run), as: run.kind == .formula ? .formula : .line)
+            var region = Region(page: number, box: run.box, kind: run.kind, vision: vision.joined(separator: " "), answer: nil,
                                 written: nil, reason: "", retried: retried, seconds: Date().timeIntervalSince(start))
             switch reading {
+            case let .text(answer) where run.kind == .mixed:
+                region.answer = answer
+                let words = run.words.map { text.lines[$0.line].words[$0.word] }
+                let (merged, reason) = mixed(answer, run: run, words: words, isWord: isWord)
+                region.reason = reason
+                if let merged {
+                    region.written = merged.map(\.text).joined(separator: " ")
+                    mixedReplacements.append((run, merged))
+                } else {
+                    failed.append(run)
+                }
             case let .text(answer):
                 region.answer = answer
                 let (written, reason) = accept(answer, run: run, vision: vision)
@@ -113,12 +249,13 @@ public enum MathRefiner {
         let plainScripts = runs.runs.filter { $0.kind == .plain }.contains { run in
             run.words.contains { text.lines[$0.line].words[$0.word].text.unicodeScalars.contains(where: MathRuns.isOtherScript) }
         }
-        return (apply(text, replacements: replacements, failed: plainScripts ? [] : failed), regions)
+        return (apply(text, replacements: replacements, mixed: mixedReplacements, failed: plainScripts ? [] : failed), regions)
     }
 
     /// `text` with the runs' words replaced: the new text split at its
     /// spaces, the pieces sharing the run's box by their length.
-    static func apply(_ text: PageText, replacements: [(run: MathRuns.Run, text: String)], failed: [MathRuns.Run]) -> PageText {
+    static func apply(_ text: PageText, replacements: [(run: MathRuns.Run, text: String)],
+                      mixed: [(run: MathRuns.Run, words: [TextWord])] = [], failed: [MathRuns.Run]) -> PageText {
         var lines = text.lines
         var removed = [Set<Int>](repeating: [], count: lines.count)
         var added = [[TextWord]](repeating: [], count: lines.count)
@@ -131,6 +268,11 @@ public enum MathRefiner {
             } else {
                 own.append(TextLine(text: words.map(\.text).joined(separator: " "), confidence: 1, box: run.box.quad, words: words))
             }
+        }
+        for (run, words) in mixed {
+            guard let li = run.line else { continue }
+            for ref in run.words { removed[ref.line].insert(ref.word) }
+            added[li] += words
         }
         for run in failed {
             for ref in run.words where lines[ref.line].words[ref.word].text.unicodeScalars.contains(where: MathRuns.isOtherScript) {

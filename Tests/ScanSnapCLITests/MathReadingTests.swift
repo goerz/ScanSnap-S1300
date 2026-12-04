@@ -19,6 +19,9 @@ enum MathFixture {
         var latex: String
         var unicode: String
         var meaning: String
+        var meaning_latex: String
+        /// The prose cell has formulas in it.
+        var meaningHasMath: Bool { meaning_latex.contains("$") }
     }
 
     static func rows() throws -> [Row] {
@@ -135,6 +138,7 @@ extension MathFixture {
         let boxes = try MathFixture.boxes()
         let words = WordList()
         var right = 0, visionRight = 0, regions = 0
+        var linesRight = 0, linesVisionRight = 0, plainChanged = 0
         var report: [String] = []
         for page in 1...4 {
             let mono = try #require(GrayImageFile.read(MathFixture.folder.appending(path: "pages/mono/p\(page).png")))
@@ -153,10 +157,34 @@ extension MathFixture {
                     report.append("\(row.id): want \(row.unicode) | got \(got) | \(region.map { "\($0.reason); answer \($0.answer ?? "-")" } ?? "no region")")
                 }
                 if MathFixture.same(MathFixture.reading(vision, in: box), row.unicode) { visionRight += 1 }
+                let lineBox = try #require(boxes[row.id]).line
+                let before = MathFixture.reading(vision, in: lineBox), after = MathFixture.reading(refined, in: lineBox)
+                if row.meaningHasMath {
+                    if MathFixture.same(after, row.meaning) { linesRight += 1 } else {
+                        let lb = lineBox
+                        let here = found.filter { r in
+                            r.box.x0 <= lb[0] + lb[2] && r.box.x1 >= lb[0] && r.box.y0 <= lb[1] + lb[3] && r.box.y1 >= lb[1]
+                        }.map { "[\($0.kind) \($0.reason): \($0.answer ?? "-")]" }.joined(separator: " ")
+                        report.append("line \(row.id): want \(row.meaning) | got \(after) | vision \(before) | \(here)")
+                    }
+                    if MathFixture.same(before, row.meaning) { linesVisionRight += 1 }
+                } else if after != before {
+                    plainChanged += 1
+                    let lb = lineBox
+                    let here = found.filter { r in
+                        r.box.x0 <= lb[0] + lb[2] && r.box.x1 >= lb[0] && r.box.y0 <= lb[1] + lb[3] && r.box.y1 >= lb[1]
+                    }.map { "[\($0.kind) \($0.box) \($0.reason): \($0.answer ?? "-")]" }.joined(separator: " ")
+                    report.append("PLAIN CHANGED \(row.id): \(before) => \(after) | \(here)")
+                }
             }
         }
+        let withMath = rows.filter(\.meaningHasMath).count
         print("math refine: \(right) of 149 cells right (Vision alone \(visionRight)), \(regions) regions read")
+        print("math refine: \(linesRight) of \(withMath) prose lines with formulas right (Vision alone \(linesVisionRight)), "
+            + "\(plainChanged) of \(rows.count - withMath) without formulas changed")
         for line in report { print("math miss " + line) }
         #expect(right >= 120)
+        #expect(linesRight >= 40)
+        #expect(plainChanged == 0)
     }
 }
