@@ -5,6 +5,7 @@ import Foundation
 import Testing
 @testable import ScanSnapCLI
 @testable import ScanSnapCore
+@testable import ScanSnapMac
 
 /// Answers with fixed values and counts how often it was asked.
 private final class StandInExtractor: NameExtractor, @unchecked Sendable {
@@ -235,5 +236,25 @@ private func page(_ lines: [String]) -> PageText {
         #expect(ScanSnapCommand.rulesSummary(rules, settings: settings, directory: directory)
             == "# names.toml: 3 rules, 3 of them can apply to /tmp/somewhere\n")
         #expect(ScanSnapCommand.rulesSummary(NameRules(), settings: settings, directory: directory) == "# names.toml: no rules\n")
+    }
+}
+
+@Suite struct DocumentLanguage {
+    /// A letter in English with a logo read as a Japanese character, as
+    /// Vision once did; the model then wrote the title in Japanese.
+    @Test func aStrayGlyphDoesNotChangeTheLanguage() {
+        let letter = """
+            お®
+            Example Mutual Company
+            100 Main Street
+            Springfield
+            RENEWAL NOTICE
+            Your membership renews on March 3 2027 unless you cancel it.
+            The enclosed card lists the services that are included this year.
+            Please keep this letter with your records. No payment is due today.
+            """
+        #expect(FoundationModelsExtractor.language(of: letter) == "English")
+        #expect(FoundationModelsExtractor.language(of: "Sehr geehrte Damen und Herren, anbei erhalten Sie die Rechnung für den Monat November.") == "German")
+        #expect(FoundationModelsExtractor.language(of: "12 34 56") == nil)
     }
 }

@@ -199,6 +199,12 @@ public struct NamingRequest: Sendable {
     public var maxWords: Int
     /// The year of the destination's dated folder, for parts that follow it.
     public var folderYear: Int?
+    /// The document's language by name ("English"), when the extractor has
+    /// found it. Without it the title is asked for "in the language of the
+    /// document", which a stray glyph can turn: Vision read a logo as a
+    /// Japanese character, and the model then wrote the title of an English
+    /// letter in Japanese.
+    public var language: String?
 
     /// - Parameters:
     ///   - families: the destination's families.
@@ -223,7 +229,7 @@ public struct NamingRequest: Sendable {
     public var instructions: String {
         var lines = [
             "You help file scanned documents. You read the text of one document, recognized from a scan, and answer questions about it from the text alone.",
-            "title: what the document is about, in at most \(maxWords) words, in the language of the document. Do not include the date or the sender.",
+            "title: what the document is about, in at most \(maxWords) words, in \(language ?? "the language of the document"). Do not include the date or the sender.",
             "sender: the person, company, or office the document is from, as written in the text; none if the text does not say.",
             "kind: one or two words for the kind of document, such as letter, invoice, statement, receipt, notice, contract, or form.",
             "date: the date the document was written or issued, chosen from the dates found in the text; none if none of them dates the document. A due date or a date of service is not the document's date unless nothing else is.",

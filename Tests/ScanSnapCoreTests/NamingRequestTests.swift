@@ -106,6 +106,13 @@ private func page(_ lines: [String], height: Int = 3300) -> PageText {
         #expect(!request.prompt(plain: false).contains("Famil") && !request.instructions.contains("family"))
     }
 
+    @Test func theTitleIsAskedInTheDocumentsLanguageByName() {
+        var request = request(invoices)
+        #expect(request.instructions.contains("words, in the language of the document."))
+        request.language = "English"
+        #expect(request.instructions.contains("words, in English."))
+    }
+
     @Test func aFamilyThatIsMostOfTheFolderNamesTheDocument() {
         let request = request(invoices + ["2026-08-15_Doctor_Visit"])
         #expect(request.family?.skeleton == "{date}_ACME_Invoice_{number}")

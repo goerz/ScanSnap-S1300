@@ -3,6 +3,7 @@
 
 import Foundation
 import FoundationModels
+import NaturalLanguage
 import ScanSnapCore
 
 /// The system language model, on this Mac. Only `SystemLanguageModel` is
@@ -60,6 +61,7 @@ public struct FoundationModelsExtractor: NameExtractor {
             tokens = try await model.tokenCount(for: Prompt(request.text.text))
         }
         let cut = full - request.text.text.count
+        request.language = request.language ?? Self.language(of: request.text.text)
         let options = GenerationOptions(samplingMode: .greedy)
         do {
             let session = LanguageModelSession(model: model, instructions: request.instructions)
@@ -86,6 +88,17 @@ public struct FoundationModelsExtractor: NameExtractor {
                                        seconds: Date().timeIntervalSince(start), cut: cut)
             }
         }
+    }
+
+    /// The text's language by its English name, when NaturalLanguage is
+    /// sure of it (probability at least `sureness`). A few misread glyphs
+    /// in another script do not move it.
+    static func language(of text: String, sureness: Double = 0.8) -> String? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        guard let (language, probability) = recognizer.languageHypotheses(withMaximum: 1).first,
+              probability >= sureness, language != .undetermined else { return nil }
+        return Locale(identifier: "en").localizedString(forLanguageCode: language.rawValue)
     }
 
     /// Whether the content filter (or the model) declined to answer.
