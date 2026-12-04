@@ -321,6 +321,37 @@ private final class TriggeringSink: TextSink, @unchecked Sendable {
     }
 }
 
+/// ImageIO writes under a name of its own and leaves that file when the
+/// writing stops before the end: none is left.
+@Suite struct ImageFilesThatStopHalfway {
+    @Test(arguments: ["doc.tif", "p.png"])
+    func leaveNoFileWhenCancelledAtAnyPage(name: String) throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let finisher = s.finisher(try s.settings(), name: name)
+        let pages = try s.pages
+        for at in 1...pages.count {
+            let error = #expect(throws: Saver.SaveError.self) {
+                try finisher.save(pages.files, scanDate: Date(), typed: nil, cancelled: cancelling(at: at))
+            }
+            #expect(error?.kind == .cancelled)
+            #expect(s.outputNames.isEmpty, "cancelled at \(at): \(s.outputNames)")
+        }
+    }
+
+    @Test func leaveNoFileWhenAPageCannotBeRead() throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let pages = try s.pages
+        try Data("P6\n200 150\n255\n".utf8).write(to: pages.files[2].url)
+        let error = #expect(throws: Saver.SaveError.self) {
+            try s.finisher(try s.settings(), name: "doc.tif").save(pages.files, scanDate: Date(), typed: nil)
+        }
+        #expect(error?.kind == .source)
+        #expect(s.outputNames.isEmpty, "\(s.outputNames)")
+    }
+}
+
 /// Cancels at the `at`-th question, counting from 1.
 private func cancelling(at: Int) -> @Sendable () -> Bool {
     let count = Locked(0)

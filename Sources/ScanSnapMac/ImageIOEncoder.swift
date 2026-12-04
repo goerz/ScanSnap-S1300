@@ -35,8 +35,27 @@ public struct ImageIOEncoder: ImageEncoder {
     /// several pages therefore wait in temporary files (`SpooledPixels`),
     /// so that the memory holds one page at a time however long the
     /// document is; a single page is given to ImageIO as it is.
+    /// ImageIO writes the file under a name of its own next to `url` and
+    /// leaves that file behind when the writing stops before the end (a
+    /// page that fails, a cancelled save): it is removed here.
     public func write(pageCount: Int, to url: URL, format: Settings.Format, options: ImageFileOptions,
                       page: (Int) throws(EncodeError) -> RasterPage) throws(EncodeError) {
+        do {
+            try encode(pageCount: pageCount, to: url, format: format, options: options, page: page)
+        } catch {
+            // ImageIO's name is ".NAME-" and six characters.
+            let directory = url.deletingLastPathComponent()
+            let prefix = "." + url.lastPathComponent + "-"
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+            where name.hasPrefix(prefix) && name.count == prefix.count + 6 {
+                unlink(directory.appending(path: name).path)
+            }
+            throw error
+        }
+    }
+
+    private func encode(pageCount: Int, to url: URL, format: Settings.Format, options: ImageFileOptions,
+                        page: (Int) throws(EncodeError) -> RasterPage) throws(EncodeError) {
         let type: UTType = switch format {
         case .jpeg: .jpeg
         case .png: .png
