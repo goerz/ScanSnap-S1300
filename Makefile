@@ -33,6 +33,7 @@ SWIFTFLAGS ?=
 # embedded firmware arrive or leave.
 MANIFEST_CACHE ?= --manifest-cache none
 # The charset-normalizer extra spares reuse the libmagic that macOS lacks.
+UV ?= uv
 REUSE ?= uvx --from 'reuse[charset-normalizer]' reuse
 # The Command Line Tools keep Swift Testing's macro plugin outside the
 # compiler's default search path, so `swift test` needs it named.
@@ -43,7 +44,7 @@ TESTFLAGS ?= $(if $(wildcard $(TESTING_PLUGINS)),-Xswiftc -plugin-path -Xswiftc 
 RELEASE_BIN = $(shell $(SWIFT) build -c release --show-bin-path)/scansnap
 DEBUG_BIN = $(shell $(SWIFT) build --show-bin-path)/scansnap
 
-.PHONY: all build debug completions install uninstall firmware no-firmware test hardware-test lint reuse check clean distclean help
+.PHONY: all build debug completions install uninstall firmware no-firmware test hardware-test lint reuse check stats clean distclean help
 
 ##@ Build
 
@@ -116,6 +117,9 @@ reuse: ## Check copyright and license information against the REUSE specificatio
 check: lint reuse test ## lint and reuse, then test
 
 ##@ Project
+
+stats: ## Lines of code, declarations, tests, docs, and history
+	@$(UV) run --quiet Tools/stats.py
 
 clean: ## Remove build products; keep fetched dependencies
 	$(SWIFT) package clean
