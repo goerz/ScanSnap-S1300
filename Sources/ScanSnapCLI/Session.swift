@@ -162,6 +162,7 @@ final class Session: @unchecked Sendable {
         guard let folder else { return [] }
         let errors = folder.waitUntilWritten()
         if state.files.isEmpty {
+            console.detachLog()
             folder.unlock()
             try? FileManager.default.removeItem(at: folder.url)
             self.folder = nil
@@ -183,6 +184,11 @@ final class Session: @unchecked Sendable {
         }
         do {
             folder = try SessionFolder.create(root: options.folderRoot, settingsTOML: settingsTOML)
+            if let folder {
+                folder.describe(["scansnap": .string(ScanSnapCommand.fullVersion)])
+                console.attachLog(folder.url.appending(path: SessionLog.fileName),
+                                  header: "session by scansnap \(ScanSnapCommand.fullVersion): \(ScanSnapCommand.commandLine)")
+            }
             if let processor = options.processor, let folder {
                 let queue = ProcessingQueue(processor: processor, folder: folder.url, console: console,
                                             recognition: options.recognition, waitForFiles: { _ = folder.waitUntilWritten() })

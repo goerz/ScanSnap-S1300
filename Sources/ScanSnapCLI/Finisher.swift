@@ -97,9 +97,10 @@ struct Finisher: Sendable {
             fields = proposal.fields
         }
         let target = target(typed: typed, fields: fields)
-        let metadata: PDFMetadata? = settings.output.pdf.metadata
+        var metadata: PDFMetadata? = settings.output.pdf.metadata
             ? PDFMetadata(title: fields.title, keywords: [fields.sender, fields.kind].compactMap { $0 }, created: scanDate)
             : nil
+        metadata?.producer = "scansnap \(ScanSnapCommand.fullVersion)"
         let saver = Saver(settings: settings, encoder: encoder, cancelled: cancelled)
         var attempts = 0
         while true {

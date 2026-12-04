@@ -329,6 +329,26 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
 @Suite(.serialized) struct SavingAtTheEnd {
     /// A name in a missing directory fails the save; the session asks again,
     /// and a name with another extension saves in that format.
+    @Test func theFolderRecordsTheVersionAndLogsTheSession() async throws {
+        let sim = try simulator(sheets: 1)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "chute empty")
+            session.send(.line(""))
+        }
+        defer { try? FileManager.default.removeItem(at: result.root) }
+        let folder = try #require(result.session.folder)
+        let record = try String(contentsOf: folder.url.appending(path: "session.toml"), encoding: .utf8)
+        #expect(record.contains("\nscansnap = \"\(ScanSnapCommand.version)\"\n"))
+        let log = try String(contentsOf: folder.url.appending(path: SessionLog.fileName), encoding: .utf8)
+        let lines = log.split(separator: "\n").map { String($0.dropFirst(24)) }
+        #expect(lines.first?.hasPrefix("session by scansnap \(ScanSnapCommand.version): scansnap") == true)
+        #expect(lines.contains("scansnap: ready. Load paper and press Scan. Enter saves, Ctrl+C cancels."))
+        #expect(lines.contains { $0.hasPrefix("prompt: ") })
+    }
+
     @Test func aFailedSaveAsksAgain() async throws {
         let sim = try simulator(sheets: 1)
         let bus = SimulatedBus(sim)

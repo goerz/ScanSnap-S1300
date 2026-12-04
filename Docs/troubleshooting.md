@@ -78,3 +78,7 @@ On a paper jam or a read error, the pages completed so far are kept, the sheet b
 - Blank backs are left out of single-sided documents by default (`page.blank = "auto"`). If any back has content, every page stays, so that fronts stay on odd pages. `--reprocess FILE --keep-blank` or `--drop-blank` changes the decision afterwards.
 - A page with very little on it, such as a single stamp, can count as blank. A dropped page that held faint marks is always named in a warning; lower `page.blank_threshold` or use `--keep-blank`.
 - A page that is upside down had too little text to tell its orientation; set `page.rotate` to a fixed angle for such documents.
+
+## Reporting a problem
+
+`scansnap --version` names the commit the tool was built from, as in `scansnap 0.1.0 (abc1234)`, with `-dirty` when the checkout had changes; a build outside a checkout shows only `0.1.0`. The session folder of the scan in question (`~/Library/Caches/scansnap/sessions/`, or the path that `-v` and the error messages print) holds what is needed to look into it: the raw pages, `session.toml` with the settings and the version that scanned, `processing.toml` with what was measured and the version that processed, and `log.txt` with every message of every run on it. With `output.pdf.metadata` on, a saved PDF names the version in its Producer field too.

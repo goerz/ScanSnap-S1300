@@ -43,8 +43,35 @@ import Testing
     }
 
     private func contents(_ url: URL) -> [String: Data] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        // The run's log is appended to whatever happens.
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).filter { $0 != SessionLog.fileName }
         return Dictionary(uniqueKeysWithValues: names.map { ($0, (try? Data(contentsOf: url.appending(path: $0))) ?? Data()) })
+    }
+
+    @Test func eachRunIsLoggedInTheFolderWithItsVersion() async throws {
+        let s = try session()
+        defer { try? FileManager.default.removeItem(at: s.base) }
+        #expect(await reprocess(s) == 0)
+        try FileManager.default.removeItem(at: s.output.appending(path: "doc.pdf"))
+        // Processed this time, so that processing.toml is written.
+        #expect(await CLI.run(["--reprocess", s.folder.path, "-d", s.output.path, "-n", "doc", "--no-ocr", "--quiet"],
+                              configDirectory: s.config, sessionRoot: s.root, messages: Capture()) == 0)
+        // A page gone: the run fails once the log is open.
+        try FileManager.default.removeItem(at: s.folder.appending(path: "sheet-002-back.ppm"))
+        #expect(await reprocess(s) == 1)
+        let log = try String(contentsOf: s.folder.appending(path: SessionLog.fileName), encoding: .utf8)
+        let lines = log.split(separator: "\n").map { String($0.dropFirst(24)) }
+        // Every line starts with its time: "2026-12-04 10:15:22.123 ".
+        #expect(log.split(separator: "\n").allSatisfy { $0.count > 24 && $0.dropFirst(10).hasPrefix(" ") && $0.dropFirst(23).hasPrefix(" ") })
+        let starts = lines.filter { $0.hasPrefix("--reprocess by scansnap \(ScanSnapCommand.version):") }
+        #expect(starts.count == 3)
+        #expect(lines.filter { $0 == "exit 0" }.count == 2)
+        #expect(lines.last == "exit 1")
+        #expect(lines.contains { $0.hasPrefix("scansnap: ") && $0.contains("sheet-002-back.ppm") }, "the failure is in the log")
+        // Status lines are in the log, though the runs were --quiet.
+        #expect(lines.contains { $0.hasPrefix("scansnap: saved ") })
+        let processing = try String(contentsOf: s.folder.appending(path: "processing.toml"), encoding: .utf8)
+        #expect(processing.contains("\nscansnap = \"\(ScanSnapCommand.version)\"\n"))
     }
 
     @Test func anIntactSessionIsSaved() async throws {
@@ -153,5 +180,61 @@ import Testing
         let full = ScanSnapCommand.failure(Saver.SaveError(message: "cannot save /out/a.pdf: No space left on device",
                                                            kind: .destination), folder: folder)
         #expect(full.status == .error)
+    }
+}
+
+@Suite struct Versions {
+    @Test func theCommitOfTheBuildIsInTheVersion() {
+        #expect(BuildInfo.version("0.1.0", commit: "abc1234") == "0.1.0 (abc1234)")
+        #expect(BuildInfo.version("0.1.0", commit: "abc1234-dirty") == "0.1.0 (abc1234-dirty)")
+        #expect(BuildInfo.version("0.1.0", commit: nil) == "0.1.0")
+        #expect(BuildInfo.isCommit("abc1234") && BuildInfo.isCommit("abc1234-dirty"))
+        for text in ["", "abc", "ABC1234", "abc1234-clean", "abc 1234", "-dirty"] { #expect(!BuildInfo.isCommit(text), "\(text)") }
+        // The tests are not built by make: no commit.
+        #expect(BuildInfo.commit == nil)
+    }
+}
+
+@Suite struct Logs {
+    private func temporaryFile() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "scansnap-log-\(UUID().uuidString).txt")
+    }
+
+    @Test func everyMessageIsLoggedWhateverTheVerbosity() throws {
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let shown = Capture()
+        let console = Console(level: .quiet, sink: shown, isTerminal: false)
+        console.detail("before the folder")
+        console.attachLog(url, header: "session by scansnap 0.1.0")
+        console.status("ready")
+        console.progress("sheet 1")
+        console.warning("odd")
+        console.showPrompt("Save as: ")
+        console.logEnd(status: 130, message: "cancelled, nothing saved")
+        console.status("after the end")
+        #expect(shown.snapshot == "scansnap: warning: odd\nSave as: ")
+        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map { String($0.dropFirst(24)) }
+        #expect(lines == ["session by scansnap 0.1.0", "scansnap: before the folder", "scansnap: ready",
+                          "scansnap: warning: odd", "prompt: Save as:", "scansnap: cancelled, nothing saved", "exit 130"])
+    }
+
+    @Test func aLogIsAppendedTo() throws {
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        for run in 1...2 {
+            let console = Console(level: .normal, sink: Capture(), isTerminal: false)
+            console.attachLog(url, header: "run \(run)")
+            console.logEnd(status: 0, message: nil)
+        }
+        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map { String($0.dropFirst(24)) }
+        #expect(lines == ["run 1", "exit 0", "run 2", "exit 0"])
+    }
+
+    @Test func aLogThatCannotBeOpenedIsLeftOut() {
+        let console = Console(level: .normal, sink: Capture(), isTerminal: false)
+        console.attachLog(URL(filePath: "/no/such/folder/log.txt"), header: "x")
+        console.status("still shown")
+        console.logEnd(status: 0, message: nil)
     }
 }

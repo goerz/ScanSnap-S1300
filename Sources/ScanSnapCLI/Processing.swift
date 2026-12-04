@@ -431,7 +431,8 @@ final class ProcessingQueue: @unchecked Sendable {
     /// What was measured and done, per side; rewritten on every run, while
     /// session.toml keeps the acquisition.
     private func writeRecord(_ entries: [Entry]) {
-        var lines = ["# Written by the page processing; replaced by every --reprocess.", "",
+        var lines = ["# Written by the page processing; replaced by every --reprocess.",
+                     "scansnap = \(TOMLValue.string(ScanSnapCommand.fullVersion).tomlLiteral)", "",
                      "[calibration]",
                      "shear_front_deg = \(TOMLValue.float(processor.calibration.shearFront).tomlLiteral)",
                      "shear_back_deg = \(TOMLValue.float(processor.calibration.shearBack).tomlLiteral)"]

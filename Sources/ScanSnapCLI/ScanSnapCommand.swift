@@ -23,10 +23,19 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         then the command line: --raw first, then each --set in order, then the \
         other options.
         """,
-        version: "scansnap \(version) (\(firmwareDescription))"
+        version: "scansnap \(fullVersion), \(firmwareDescription)"
     )
 
     public static let version = "0.1.0"
+
+    /// The version with the commit of the build: "0.1.0 (abc1234)", or
+    /// "0.1.0" for a build without one.
+    static var fullVersion: String { BuildInfo.version(version, commit: BuildInfo.commit) }
+
+    /// The command line of this run, for the log.
+    static var commandLine: String {
+        (["scansnap"] + CommandLine.arguments.dropFirst().map { shellQuoted($0) }).joined(separator: " ")
+    }
 
     /// Where the firmware comes from in this build, so that a build without
     /// it is obvious before the scanner complains.
@@ -237,8 +246,22 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         )
         guard let resolved = try execute(store: store, stdout: StandardOutput.shared) else { return }
         let console = Console(level: quiet ? .quiet : verbose ? .verbose : .normal, sink: messages)
+        // The session folder's log.txt gets every message, with how the run
+        // ended.
+        do {
+            try await scan(store: store, resolved: resolved, console: console, root: sessionRoot)
+            console.logEnd(status: ExitStatus.saved.rawValue, message: nil)
+        } catch let error as ExitError {
+            console.logEnd(status: error.status.rawValue, message: error.message)
+            throw error
+        } catch {
+            console.logEnd(status: ExitStatus.error.rawValue, message: "\(error)")
+            throw error
+        }
+    }
+
+    private mutating func scan(store: ProfileStore, resolved: ResolvedSettings, console: Console, root: URL) async throws {
         let settings = resolved.settings
-        let root = sessionRoot
 
         let cwd = URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
         var finisher = Finisher(settings: settings, output: output, formatIsFixed: format != nil,
@@ -306,6 +329,8 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             // removes the folder while its pages are read.
             let hold = SessionFolder.Hold(url)
             defer { withExtendedLifetime(hold) {} }
+            console.attachLog(url.appending(path: SessionLog.fileName),
+                              header: "--reprocess by scansnap \(Self.fullVersion): \(Self.commandLine)")
             Self.removeExpiredSessions(settings: settings, root: root, keeping: url, console: console)
             let record: SessionRecord
             do {
@@ -345,7 +370,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         }
 
         Self.removeExpiredSessions(settings: settings, root: root, keeping: nil, console: console)
-        console.detail("scansnap \(Self.version), \(Self.firmwareDescription)")
+        console.detail("scansnap \(Self.fullVersion), \(Self.firmwareDescription)")
         var options = Session.Options()
         options.noWait = noWait
         options.once = once

@@ -97,7 +97,7 @@ scansnap -s image.gamma=1.2 -s 'page.snap=["letter"]'
 
 ## Sessions and `--reprocess`
 
-Each session gets a folder `~/Library/Caches/scansnap/sessions/YYYY-MM-DD-HHMMSS/` holding the raw pages as the scanner delivered them, before any processing, with `session.toml` (the settings and the pages) and, after processing, `processing.toml` (what was measured and done per page), the recognized text, and the proposed name. Folders older than `output.keep_raw` are removed when `scansnap` starts; a cancelled or failed session keeps its folder regardless.
+Each session gets a folder `~/Library/Caches/scansnap/sessions/YYYY-MM-DD-HHMMSS/` holding the raw pages as the scanner delivered them, before any processing, with `session.toml` (the settings, the pages, and the version that scanned them) and, after processing, `processing.toml` (what was measured and done per page, and the version that processed them), the recognized text, and the proposed name. `log.txt` holds every message of the session as `-v` shows it, with its time, whatever the verbosity on the terminal, and ends with the exit status; each `--reprocess` appends its own messages, after a line that names it. A scan that came out wrong can therefore be judged from the folder alone. Folders older than `output.keep_raw` are removed when `scansnap` starts; a cancelled or failed session keeps its folder regardless.
 
 `--reprocess SESSION` runs the processing and the save again on such a folder, with the profile and options given now. `SESSION` is a session folder, a session's name, or a file the tool wrote:
 

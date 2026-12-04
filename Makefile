@@ -41,20 +41,34 @@ DEVELOPER_DIR ?= $(shell xcode-select -p)
 TESTING_PLUGINS ?= $(DEVELOPER_DIR)/usr/lib/swift/host/plugins/testing
 TESTFLAGS ?= $(if $(wildcard $(TESTING_PLUGINS)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
+# The commit of the build, put into a section of the executable (see
+# Sources/ScanSnapCLI/BuildInfo.swift): the short hash, with -dirty when a
+# tracked file differs from it, and nothing outside a checkout. The file is
+# named after the commit, so the link command changes with it and SwiftPM
+# links again.
+COMMIT := $(shell [ "$$(git rev-parse --show-toplevel 2>/dev/null)" = "$$(pwd -P)" ] && \
+	{ printf '%s' "$$(git rev-parse --short=7 HEAD)"; git diff --quiet HEAD -- 2>/dev/null || printf -- '-dirty'; })
+COMMIT_FILE = .build/commit/$(if $(COMMIT),$(COMMIT),none)
+LINK_COMMIT = -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __scansnap_vers -Xlinker $(CURDIR)/$(COMMIT_FILE)
+
 RELEASE_BIN = $(shell $(SWIFT) build -c release --show-bin-path)/scansnap
 DEBUG_BIN = $(shell $(SWIFT) build --show-bin-path)/scansnap
 
-.PHONY: all build debug completions install uninstall firmware no-firmware test hardware-test lint reuse check stats clean distclean help
+.PHONY: all build debug commit-file completions install uninstall firmware no-firmware test hardware-test lint reuse check stats clean distclean help
 
 ##@ Build
 
-all build: ## Release build of scansnap
-	$(SWIFT) build -c release --product scansnap $(MANIFEST_CACHE) $(SWIFTFLAGS)
-	@echo "Built $(RELEASE_BIN)"
+all build: commit-file ## Release build of scansnap
+	$(SWIFT) build -c release --product scansnap $(MANIFEST_CACHE) $(LINK_COMMIT) $(SWIFTFLAGS)
+	@echo "Built $(RELEASE_BIN) from $(if $(COMMIT),$(COMMIT),no commit)"
 
-debug: ## Debug build of scansnap
-	$(SWIFT) build --product scansnap $(MANIFEST_CACHE) $(SWIFTFLAGS)
-	@echo "Built $(DEBUG_BIN)"
+debug: commit-file ## Debug build of scansnap
+	$(SWIFT) build --product scansnap $(MANIFEST_CACHE) $(LINK_COMMIT) $(SWIFTFLAGS)
+	@echo "Built $(DEBUG_BIN) from $(if $(COMMIT),$(COMMIT),no commit)"
+
+commit-file:
+	@mkdir -p .build/commit
+	@printf '%s' "$(COMMIT)" > "$(COMMIT_FILE)"
 
 # Shell completions; `make completions` writes them here and installs nothing.
 COMPLETIONS_DIR = .build/completions

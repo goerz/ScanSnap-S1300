@@ -260,7 +260,7 @@ public final class SessionFolder: @unchecked Sendable {
             let keys = order.filter { t[$0] != nil } + t.keys.filter { !order.contains($0) }.sorted()
             for k in keys { lines.append("\(TOMLValue.key(k)) = \(t[k]!.tomlLiteral)") }
         }
-        table(header, order: ["created", "model", "power", "resolution", "native_resolution", "front_lead_in_lines"])
+        table(header, order: ["created", "scansnap", "model", "power", "resolution", "native_resolution", "front_lead_in_lines"])
         for b in batches {
             lines += ["", "[[session.batch]]"]
             table(b, order: ["batch", "started", "calibration_version", "white_target", "channel_balance", "resolution", "power", "firmware_md5"])

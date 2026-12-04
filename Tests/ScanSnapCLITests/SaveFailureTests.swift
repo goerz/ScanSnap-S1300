@@ -57,7 +57,8 @@ private struct Scratch {
 
     /// The files of a folder and their bytes.
     func contents(_ url: URL) -> [String: Data] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        // The run's log is appended to whatever happens.
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).filter { $0 != SessionLog.fileName }
         return Dictionary(uniqueKeysWithValues: names.map { ($0, (try? Data(contentsOf: url.appending(path: $0))) ?? Data()) })
     }
 
