@@ -12,3 +12,5 @@ Calibration/profiles/
 # Local material that stays out of the repository: notes, plans, and scans.
 CLAUDE.local.md
 /local/
+# Worktrees of agent sessions.
+/.claude/worktrees/
