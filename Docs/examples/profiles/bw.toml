@@ -1,0 +1,5 @@
+description = "Black-and-white text at 300 dpi: the smallest sharp files, about 50 to 100 kB a page"
+
+[image]
+# Every page in black and white, also pages with color or pictures.
+mode = "mono"

@@ -1,0 +1,7 @@
+description = "Scientific papers and lecture notes: formulas made searchable (slow), with the text as Markdown next to the PDF"
+
+[ocr]
+# Formulas are read a second time on the Mac itself and stored as Unicode. A
+# page of formulas takes minutes, an ordinary page seconds more.
+refine = "math"
+sidecar = "md"

@@ -1,0 +1,17 @@
+description = "Receipts and slips: fronts only, any length, faint print darkened, named by date and shop"
+
+[scan]
+sides = "front"
+multifeed = "off"
+
+[page]
+# Each slip keeps its own size.
+snap = []
+
+[image]
+# Faint thermal print survives better in gray than in black and white.
+mode = "gray"
+text_contrast = true
+
+[name]
+template = "{date}_{sender}_Receipt"

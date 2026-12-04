@@ -1,0 +1,6 @@
+description = "US Letter throughout: a check, a receipt, or a small note in the stack is centered on a white letter page"
+
+[page]
+# Every page is 8.5 x 11 in. A smaller sheet is placed in the middle of a
+# white page, a longer one is cut to the size.
+size = "letter"

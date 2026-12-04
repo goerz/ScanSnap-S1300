@@ -1,0 +1,11 @@
+description = "Small files to send: 200 dpi and strong compression, still searchable"
+
+[scan]
+resolution = 200
+
+[image]
+# Gray pages in four shades. Text and forms stay clear, pictures turn coarse.
+depth = 2
+
+[output.pdf]
+quality = 50

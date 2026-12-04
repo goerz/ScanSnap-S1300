@@ -1,0 +1,15 @@
+description = "Cards: recipe and index cards, business cards, ID cards. Both sides at 600 dpi in color, with the card's own tone"
+
+[scan]
+resolution = 600
+multifeed = "off"
+
+[page]
+# Index cards (3 x 5, 4 x 6, 5 x 8 in), business cards (US and metric),
+# and cards the size of a credit card.
+snap = ["3in x 5in", "4in x 6in", "5in x 8in", "3.5in x 2in", "business-card", "85.6mm x 54mm"]
+
+[image]
+mode = "color"
+background = "keep"
+text_contrast = true

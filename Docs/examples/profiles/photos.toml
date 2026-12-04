@@ -1,0 +1,33 @@
+description = "Photo prints: fronts only, 600 dpi color, one JPEG per print, dust specks retouched"
+
+[scan]
+sides = "front"
+resolution = 600
+# A stack of prints is no double feed.
+multifeed = "off"
+
+[page]
+# Common print sizes come out exact: 4 x 6, 5 x 7, 3.5 x 5, and 8 x 10 in.
+snap = ["4in x 6in", "5in x 7in", "3.5in x 5in", "8in x 10in"]
+# Prints stay as fed (there is no text to turn them by), and a pale print
+# is not taken for a blank page.
+rotate = 0
+blank = "keep"
+
+[image]
+mode = "color"
+background = "keep"
+dust = true
+
+[ocr]
+enabled = false
+
+[output]
+format = "jpeg"
+
+[output.jpeg]
+quality = 95
+
+[name]
+extract = false
+fallback = "Photo_{scan_date}_{scan_time}"

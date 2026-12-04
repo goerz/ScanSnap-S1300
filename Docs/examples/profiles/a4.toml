@@ -1,0 +1,9 @@
+description = "A4 throughout: smaller sheets are centered on a white A4 page, text read as German first"
+
+[page]
+size = "a4"
+
+[ocr]
+# The languages to expect, most likely first. Leave the key out to have the
+# language detected.
+languages = ["de-DE", "en-US"]

@@ -1,0 +1,16 @@
+description = "Originals to keep as they are (certificates, contracts, deeds): 600 dpi color, paper tone and blank sides kept"
+
+[scan]
+resolution = 600
+
+[page]
+blank = "keep"
+
+[image]
+mode = "color"
+# The paper keeps its own tone, and nothing is cleaned away at the edges.
+background = "keep"
+edge_fill = "0"
+
+[output.pdf]
+quality = 95
