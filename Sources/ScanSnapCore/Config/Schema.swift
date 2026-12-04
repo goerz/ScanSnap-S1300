@@ -304,7 +304,7 @@ public enum Schema {
     /// the default is refused at startup, so that no setting is accepted
     /// and ignored.
     public static let notImplemented: Set<String> = [
-        "page.dewarp", "image.dust",
+        "page.dewarp",
     ]
 
     /// Keys of the next milestone (names from the content), accepted with

@@ -110,15 +110,10 @@ template = "{date}_Receipt_{sender}"
     }
 
     @Test func photosProfile() throws {
-        // The example sets image.dust, which is not built yet, so it is
-        // refused until then; the rest of it resolves.
-        var profile = try fixture.store.load(selector: "photos")
-        #expect(profile.values["image.dust"] == .bool(true))
-        let refusal = try #require(throws: SettingsError.self) { try ResolvedSettings.resolve(profile: profile, overrides: []) }
-        #expect(refusal.key == "image.dust")
-        profile = Profile(name: profile.name, path: profile.path, values: profile.values.filter { $0.key != "image.dust" })
+        let profile = try fixture.store.load(selector: "photos")
         let r = try ResolvedSettings.resolve(profile: profile, overrides: [])
         let s = r.settings
+        #expect(s.image.dust)
         #expect(s.scan.sides == .front)
         #expect(s.scan.resolution == 600)
         #expect(s.page.snap.isEmpty)
@@ -255,25 +250,25 @@ template = "{date}_Receipt_{sender}"
     @Test func unbuiltKeysAcceptOnlyTheirDefault() throws {
         let fromLine = try #require(throws: SettingsError.self) {
             try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: [
-                Override(path: "image.dust", value: .bool(true), option: "--set"),
+                Override(path: "page.dewarp", value: .bool(true), option: "--set"),
             ])
         }
-        #expect(fromLine.origin == "--set" && fromLine.key == "image.dust")
+        #expect(fromLine.origin == "--set" && fromLine.key == "page.dewarp")
         #expect(fromLine.problem.message.contains("not implemented yet"))
         let fromProfile = try #require(throws: SettingsError.self) {
-            try ResolvedSettings.resolve(profile: Profile(name: "p", path: "/x/p.toml", values: ["image.dust": .bool(true)]),
+            try ResolvedSettings.resolve(profile: Profile(name: "p", path: "/x/p.toml", values: ["page.dewarp": .bool(true)]),
                                          overrides: [])
         }
-        #expect(fromProfile.origin == "/x/p.toml" && fromProfile.key == "image.dust")
+        #expect(fromProfile.origin == "/x/p.toml" && fromProfile.key == "page.dewarp")
         #expect(throws: SettingsError.self) {
             try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["page.dewarp": .bool(true)]),
                                          overrides: [])
         }
-        // The default, stated, is fine, and --show-config marks the keys.
-        let r = try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["image.dust": .bool(false)]),
+        // The default, stated, is fine, and --show-config marks the key.
+        let r = try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["page.dewarp": .bool(false)]),
                                              overrides: [])
         let text = r.renderTOML()
-        for key in ["dewarp = false", "dust = false"] {
+        for key in ["dewarp = false"] {
             #expect(text.split(separator: "\n").first { $0.hasPrefix(key) }?.hasSuffix("Not implemented yet") == true)
         }
     }

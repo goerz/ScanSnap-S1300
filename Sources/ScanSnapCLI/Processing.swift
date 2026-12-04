@@ -305,6 +305,9 @@ final class ProcessingQueue: @unchecked Sendable {
             record["bleed_through_marks"] = .integer(Int64(bleed.marks))
             record["bleed_through_share"] = .float((bleed.fraction * 100_000).rounded() / 100_000)
         }
+        if let dust = result.dust {
+            record["dust_specks"] = .integer(Int64(dust.specks))
+        }
         if let contrast = result.textContrast {
             record["text_contrast_darkened"] = .float((contrast.darkened * 10_000).rounded() / 10_000)
         }

@@ -80,6 +80,8 @@ public struct ProcessedSide: Sendable {
     public var textContrast: TextContrast.Result? = nil
     /// What `image.bleed_through` did, or nil when it did not run.
     public var bleedThrough: BleedThrough.Result? = nil
+    /// What `image.dust` did, or nil when it did not run.
+    public var dust: Dust.Result? = nil
 }
 
 /// The steps for one side: streaks, the edge band, sheet detection,
@@ -316,6 +318,7 @@ public struct PageProcessor: Sendable {
         var cleanup: Cleanup.Result?
         var lost: LostMarks?
         var textContrast: TextContrast.Result?
+        var dust: Dust.Result?
         if let image {
             var decision = image.mode == .auto
                 ? ColorMode.decide(tones, background: prepared.background)
@@ -352,6 +355,12 @@ public struct PageProcessor: Sendable {
                 }
             }
             final = final.applyingGamma(image.gamma)
+            if image.dust, final.kind != .mono {
+                let cleaned = Dust.clean(final)
+                final = cleaned.page
+                dust = cleaned.result
+                details.append("dust: \(cleaned.result.specks) speck\(cleaned.result.specks == 1 ? "" : "s") painted over")
+            }
             let geometry = prepared.geometry
             let cleaned = Cleanup.clean(final, despeckle: image.despeckle, edgeFill: image.edgeFill,
                                         onSheet: geometry.boundary == nil ? nil : { geometry.onSheet(x: $0, y: $1) })
@@ -380,6 +389,7 @@ public struct PageProcessor: Sendable {
         side.faintMarks = faintMarks
         side.textContrast = textContrast
         side.bleedThrough = bleedThrough
+        side.dust = dust
         return side
     }
 

@@ -46,7 +46,7 @@ Paper sizes are names or custom sizes. The names are those of ScanSnap Manager: 
 
 ### Keys that are not built yet
 
-Two keys describe features that are planned but not built: `page.dewarp` and `image.dust`. They accept only their default, so a profile can state them, but any other value is refused with "not implemented yet". `--show-config` marks them.
+One key describes a feature that is planned but not built: `page.dewarp`. It accepts only its default, so a profile can state it, but any other value is refused with "not implemented yet". `--show-config` marks it.
 
 ## Top level
 
@@ -325,9 +325,13 @@ streaks = false
 
 ### `image.dust`
 
-Default: `false`. Not built yet: only `false` is accepted.
+Default: `false`. `true` or `false`.
 
-Will find and paint over specks of dust, for photo prints.
+Finds specks of dust and lint on gray and color pages and paints them over from their surroundings, for photo prints. Without an infrared channel a speck cannot be told from a real detail of the same size, so only clear cases count: a dot 0.15 to 0.5 mm across, much darker or lighter than a smooth area around it (sky, skin, paper), with nothing else within 1 mm. Specks in textured areas, and anything near a letter or a line, stay. `-v` reports how many were painted over.
+
+```toml
+dust = true
+```
 
 ### `image.edge_fill`
 

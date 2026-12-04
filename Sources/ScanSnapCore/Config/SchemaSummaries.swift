@@ -35,7 +35,7 @@ extension Schema {
         "image.bleed_through": "Paint over print showing through from the other side (duplex, pages mostly paper).",
         "image.despeckle": "Black-and-white specks smaller than this many pixels are removed; 0 keeps them.",
         "image.streaks": "Repair vertical streaks from dust on the scanner's glass.",
-        "image.dust": "Find and paint over specks, for photo prints. Not built yet.",
+        "image.dust": "Find and paint over specks of dust on smooth areas, for photo prints.",
         "image.edge_fill": "Margin within which the shadow of the sheet's edge is painted over; \"0\" keeps it.",
         "image.gamma": "Gamma for gray and color pages; above 1 lightens the midtones.",
         "ocr.enabled": "Recognize the text: the PDF's text layer, automatic rotation, and names from the content.",

@@ -54,7 +54,7 @@ Black and white is decided by comparing each pixel with its surroundings (`image
 
 ## 11. Cleanup
 
-On black-and-white pages, isolated specks smaller than `image.despeckle` pixels are removed. On every page, the shadow along the sheet's edges is painted over within `image.edge_fill`, as long as it touches the border and does not reach further into the page, so print close to the edge stays.
+On gray and color pages, `image.dust` paints over specks of dust and lint: dots up to about half a millimeter, found as what a morphological closing (for dark specks) or opening (for light ones) removes, kept only where the area around is smooth and nothing else lies within a millimeter, and filled from their rim inward with the mean of their neighbors. On black-and-white pages, isolated specks smaller than `image.despeckle` pixels are removed. On every page, the shadow along the sheet's edges is painted over within `image.edge_fill`, as long as it touches the border and does not reach further into the page, so print close to the edge stays.
 
 ## 12. Text
 
