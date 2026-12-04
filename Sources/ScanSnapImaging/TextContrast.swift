@@ -16,8 +16,9 @@ import ScanSnapCore
 /// itself and pure black where they are. Photographs and large shaded or
 /// tinted areas do not reach the paper's level within the window, so they
 /// keep their tones, and so does text printed on them. Pixels within a few
-/// percent of the local paper are left alone, so that the paper's grain is
-/// not enhanced along with the text.
+/// percent of the local paper are left alone, and only marks that hold
+/// real ink are darkened (`inkMask`), so that the paper's grain, fibers,
+/// and tint, faint specks, and show-through stay as they are.
 public enum TextContrast {
     /// The window's half width at 300 dpi: 1.2 mm, wider than a stroke of
     /// body text and of most headings.
@@ -59,6 +60,7 @@ public enum TextContrast {
                 table[m * 256 + y] = UInt8((Double(y) + weight * (target - Double(y))).rounded())
             }
         }
+        let ink = inkMask(luminance, local: local, width: page.width, height: page.height, paper: paper)
         var pixels = page.pixels
         var darkened = 0
         let count = page.width * page.height
@@ -66,7 +68,7 @@ public enum TextContrast {
             local.withUnsafeBufferPointer { maxima in
                 table.withUnsafeBufferPointer { curve in
                     pixels.withUnsafeMutableBufferPointer { out in
-                        for i in 0..<count {
+                        for i in 0..<count where ink[i] {
                             let y = Int(lum[i]), m = Int(maxima[i])
                             let new = Int(curve[m * 256 + y])
                             guard new != y else { continue }
@@ -88,6 +90,60 @@ public enum TextContrast {
         let result = RasterPage(kind: page.kind, width: page.width, height: page.height, resolution: page.resolution,
                                 pixels: pixels)
         return (result, Result(darkened: Double(darkened) / Double(count)))
+    }
+
+    /// A core of ink is darker than this share of the local paper ...
+    static let coreShare = 0.75
+    /// ... and darker than it by this many times the paper's spread.
+    static let coreSpread = 8.0
+    /// The fringe a core grows into is darker than the local paper by this
+    /// many times the spread (and by `darkFrom` of it at least).
+    static let fringeSpread = 3.0
+    /// How far the fringe reaches from a core, in pixels.
+    static let fringeReach = 2
+
+    /// The pixels of marks that hold real ink: pixels clearly below the
+    /// local paper (the fringe) within `fringeReach` of a core well below
+    /// it, a hysteresis as in edge linking, limited in reach. The paper's own
+    /// fibers, wrinkles, and tint variations, faint specks, and show-through
+    /// from the other side have no core, so they stay as they are.
+    static func inkMask(_ luminance: [UInt8], local: [UInt8], width w: Int, height h: Int, paper: Double) -> [Bool] {
+        let spread = paperSpread(luminance, local: local, paper: paper)
+        var core = [Bool](repeating: false, count: w * h)
+        var fringe = [Bool](repeating: false, count: w * h)
+        for i in 0..<(w * h) {
+            let y = Double(luminance[i]), m = Double(local[i])
+            guard m > 0 else { continue }
+            let depth = m - y
+            fringe[i] = depth >= max(fringeSpread * spread, darkFrom * m)
+            core[i] = fringe[i] && y <= coreShare * m && depth >= coreSpread * spread
+        }
+        // The fringe within reach of a core: a stroke's soft edge, not a
+        // wrinkle or fiber that happens to touch it.
+        let reach = BlankDetector.dilate(core, w: w, h: h, radius: fringeReach)
+        var mask = [Bool](repeating: false, count: w * h)
+        for i in 0..<(w * h) { mask[i] = fringe[i] && reach[i] }
+        return mask
+    }
+
+    /// The spread of the paper's own pixels around their local level: the
+    /// median absolute difference, scaled to a standard deviation, over
+    /// pixels whose closing is at the paper's level and that lie within a
+    /// fifth of it. At least one level.
+    static func paperSpread(_ luminance: [UInt8], local: [UInt8], paper: Double) -> Double {
+        var differences: [Double] = []
+        let step = max(1, luminance.count / 200_000)
+        for i in stride(from: 0, to: luminance.count, by: step) {
+            let m = Double(local[i]), y = Double(luminance[i])
+            guard m >= paperFull * paper, abs(m - y) <= 0.2 * m else { continue }
+            differences.append(m - y)
+        }
+        guard !differences.isEmpty else { return 1 }
+        differences.sort()
+        let median = differences[differences.count / 2]
+        var deviations = differences.map { abs($0 - median) }
+        deviations.sort()
+        return max(1, 1.4826 * deviations[deviations.count / 2])
     }
 
     /// 0 below `from`, 1 above `full`, linear between.

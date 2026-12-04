@@ -55,6 +55,37 @@ import Testing
         #expect(result.darkened > 0)
     }
 
+    /// Tinted paper at 150 with a texture of ±4 levels, wrinkles 10 levels
+    /// darker, faint show-through at 0.88 of the paper, and two strokes.
+    @Test func tintedTexturedPaperStaysAsItIs() {
+        let w = 240, h = 160
+        var state: UInt64 = 5
+        var pixels = (0..<(w * h)).map { _ -> UInt8 in
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return UInt8(150 + Int(state >> 61) - 4)
+        }
+        for y in 0..<h { pixels[y * w + (y + 30) % w] = 140; pixels[y * w + (y + 31) % w] = 141 }
+        for y in 30..<130 { for x in 150..<153 { pixels[y * w + x] = 132 } }
+        for y in 20..<140 {
+            for x in 60..<63 { pixels[y * w + x] = 50 }
+            for x in 100..<102 { pixels[y * w + x] = 95 }
+        }
+        let original = RasterPage(kind: .gray, width: w, height: h, resolution: 300, pixels: pixels)
+        let (out, result) = TextContrast.apply(original, paper: 150)
+        var changedPaper = 0, paperPixels = 0
+        for y in 0..<h {
+            for x in 0..<w where !(55..<68).contains(x) && !(95..<107).contains(x) {
+                paperPixels += 1
+                if out.pixels[y * w + x] != pixels[y * w + x] { changedPaper += 1 }
+            }
+        }
+        #expect(changedPaper == 0, "\(changedPaper) of \(paperPixels) paper pixels changed")
+        // The strokes get darker: 95 of 150 is ink.
+        #expect(out.pixels[80 * w + 100] < 70)
+        #expect(out.pixels[80 * w + 61] <= 50)
+        #expect(result.darkened < 0.05)
+    }
+
     @Test func colorKeepsItsHue() {
         let w = 40, h = 40
         var pixels = [UInt8](repeating: 250, count: w * h * 3)
