@@ -348,8 +348,8 @@ public struct NamingRequest: Sendable {
         }
         guard let index = position(answer["family"], count: families.count) else { return resolved }
         let family = families[index]
-        if family.isContradicted(by: text.text, among: allFamilies) {
-            resolved.familySetAside = "the text has none of its own words"
+        if !family.isSupported(by: text.text, among: allFamilies, offered: families) {
+            resolved.familySetAside = "the text does not show more of its own words than of another family's"
             return resolved
         }
         let date = resolved.date?.date(calendar: calendar) ?? scanDate

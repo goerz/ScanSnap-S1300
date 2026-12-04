@@ -90,12 +90,12 @@ The code then decides everything else, and checks the answer:
 
 - The form of the name, from the family, the folder, or the template, as above.
 - A family's fixed text and formats, and the parts that follow a rule.
-- A family is set aside when the text contains none of its own words while it does contain another family's, or when one of its parts has no value in the text. The name then falls through to the folder's form or the template, and `-v` says why.
+- A family is set aside unless the text contains more of its own words (those of its fixed text that no other family in the folder has) than of any other offered family's, and also when one of its parts has no value in the text. Where several families look alike, the model alone often picks the wrong one; this check removes most of those choices, at the cost of some right ones, which is the better trade, because a wrong family gives a confidently wrong name while the folder's form or the template gives a plain one. The name then falls through to the folder's form or the template, and `-v` says why.
 - A sender whose words do not all occur in the text is dropped, and so is a number in the title or kind that does not.
 - Each field is cut to `name.max_words` words, turned into ASCII with `name.ascii`, and stripped of characters that file names should not have.
 - A counter is added if the name is taken, unless `output.overwrite` is set.
 
-When the model picks no date, or the text has none, `{date}` is the scan date, and the proposal says so: `proposed name: 2026-12-03_Lease_Renewal_Offer.pdf (date: today, none found in the document)`.
+The date in a proposed name is the date found in the document: the date of a letter or a statement, and for a check the date written on it, even when the date it was cashed would suit you better; type the name to use another. When the model picks no date, or the text has none, `{date}` is the scan date, and the proposal says so: `proposed name: 2026-12-03_Lease_Renewal_Offer.pdf (date: today, none found in the document)`.
 
 The model starts on the proposal as soon as enough text is recognized, usually a few seconds after the first sheet, while the rest of the stack is still feeding. A later page can change it, and the proposal is printed again when it does. Pressing Enter before it is ready waits for it. The proposal is saved in the session folder, so `--reprocess` into the same folder proposes the same name.
 

@@ -156,9 +156,17 @@ private extension NameFamily {
         #expect(water.ownWords(among: families) == ["water", "bill"])
         let text = "PSEG Electric service statement for November 2026, amount due"
         #expect(NameFamily.ranked(families, for: text).map(\.skeleton) == [electric.skeleton, water.skeleton])
-        #expect(water.isContradicted(by: text, among: families))
-        #expect(!electric.isContradicted(by: text, among: families))
-        #expect(!water.isContradicted(by: "Invoice for consulting", among: families))
+        #expect(!water.isSupported(by: text, among: families, offered: families))
+        #expect(electric.isSupported(by: text, among: families, offered: families))
+        // No own word at all, or fewer than another family's: not supported.
+        #expect(!water.isSupported(by: "Invoice for consulting", among: families, offered: families))
+        #expect(!water.isSupported(by: "PSEG electric statement, water", among: families, offered: families))
+        #expect(water.isSupported(by: "Water bill, electric", among: families, offered: families))
+        // A tie supports neither.
+        #expect(!water.isSupported(by: "Water, electric", among: families, offered: families))
+        #expect(!electric.isSupported(by: "Water, electric", among: families, offered: families))
+        // A family not offered does not count against it.
+        #expect(water.isSupported(by: "PSEG electric statement, water", among: families, offered: [water]))
         let letters = (0..<30).map { "kind" + String(UnicodeScalar(97 + $0 % 26)!) + String(repeating: "z", count: $0 / 26) }
         let many = letters.map { NameFamily(pieces: [.date(DateSlot([.year, .literal("-"), .month])), .text("_" + $0)],
                                             members: 2, newest: "", words: [$0]) }

@@ -679,14 +679,16 @@ public struct NameFamily: Equatable, Sendable {
             .prefix(limit).map(\.family)
     }
 
-    /// Whether `text` contradicts choosing this family among `families`:
-    /// none of its own words occur in it, while another family's own
-    /// words do.
-    public func isContradicted(by text: String, among families: [NameFamily]) -> Bool {
+    /// Whether `text` supports choosing this family: at least one of its
+    /// own words (among `families`) occurs in it, and every other family
+    /// of `offered` has fewer of its own words in it. A wrong family is worse
+    /// than none, and the model's choice alone picks the wrong one of
+    /// similar families too often.
+    public func isSupported(by text: String, among families: [NameFamily], offered: [NameFamily]) -> Bool {
         let present = Set(Self.words(text))
-        let own = ownWords(among: families)
-        guard !own.isEmpty, own.isDisjoint(with: present) else { return false }
-        return families.contains { $0 != self && !$0.ownWords(among: families).isDisjoint(with: present) }
+        func hits(_ family: NameFamily) -> Int { family.ownWords(among: families).intersection(present).count }
+        let own = hits(self)
+        return own > 0 && offered.allSatisfy { $0 == self || hits($0) < own }
     }
 
     /// A value in a document's text that may fill a part.

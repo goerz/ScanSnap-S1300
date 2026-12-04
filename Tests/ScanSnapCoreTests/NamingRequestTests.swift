@@ -116,12 +116,12 @@ private func page(_ lines: [String], height: Int = 3300) -> PageText {
         resolved = request.resolve(answer, scanDate: scan, calendar: utc)
         #expect(resolved.date == nil)
         #expect(resolved.familyName == "2026-12-01_ACME_Invoice_0031570555")
-        // The water family is contradicted: none of its words, another's present.
+        // The water family is not supported: none of its words, another's present.
         let water = request.families.firstIndex { $0.skeleton == "{date}_Water_Bill" }!
         answer["family"] = String(water + 1)
         resolved = request.resolve(answer, scanDate: scan, calendar: utc)
         #expect(resolved.family == nil)
-        #expect(resolved.familySetAside == "the text has none of its own words")
+        #expect(resolved.familySetAside == "the text does not show more of its own words than of another family's")
         // A family number off the list is none.
         answer["family"] = "9"
         #expect(request.resolve(answer, scanDate: scan, calendar: utc).family == nil)
