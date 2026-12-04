@@ -31,7 +31,7 @@ extension Schema {
         "image.binarize": "How black and white is decided: a local adaptive threshold, or a fixed one.",
         "image.threshold": "The fixed threshold, for binarize = \"fixed\".",
         "image.brightness": "Darker (positive) or lighter (negative) black and white.",
-        "image.text_contrast": "Increase the contrast of text. Not built yet.",
+        "image.text_contrast": "Darker text and lines on gray and color pages; paper and pictures stay.",
         "image.bleed_through": "Suppress print showing through from the other side. Not built yet.",
         "image.despeckle": "Black-and-white specks smaller than this many pixels are removed; 0 keeps them.",
         "image.streaks": "Repair vertical streaks from dust on the scanner's glass.",

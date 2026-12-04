@@ -301,6 +301,9 @@ final class ProcessingQueue: @unchecked Sendable {
             record["color_share"] = .float((mode.color * 1_000_000).rounded() / 1_000_000)
             record["gray_share"] = .float((mode.gray * 100_000).rounded() / 100_000)
         }
+        if let contrast = result.textContrast {
+            record["text_contrast_darkened"] = .float((contrast.darkened * 10_000).rounded() / 10_000)
+        }
         if let faint = result.faintMarks {
             record["faint_marks"] = .float((faint * 1_000_000).rounded() / 1_000_000)
         }

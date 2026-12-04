@@ -76,6 +76,8 @@ public struct ProcessedSide: Sendable {
     /// and white would lose (`LostMarks`, creases and the other side's
     /// marks cleared).
     public var faintMarks: Double? = nil
+    /// What `image.text_contrast` did, or nil when it did not run.
+    public var textContrast: TextContrast.Result? = nil
 }
 
 /// The steps for one side: streaks, the edge band, sheet detection,
@@ -279,6 +281,7 @@ public struct PageProcessor: Sendable {
         var mode: ColorMode.Decision?
         var cleanup: Cleanup.Result?
         var lost: LostMarks?
+        var textContrast: TextContrast.Result?
         if let image {
             var decision = image.mode == .auto
                 ? ColorMode.decide(tones, background: prepared.background)
@@ -304,6 +307,16 @@ public struct PageProcessor: Sendable {
             }
             mode = decision
             details.append("\(decision.mode.rawValue): \(decision.reason)")
+            if image.textContrast, final.kind != .mono {
+                if let paper = Self.paperLevel(prepared.background) {
+                    let (page, result) = TextContrast.apply(final, paper: paper)
+                    final = page
+                    textContrast = result
+                    details.append(String(format: "text contrast: %.2f%% of the page darkened", result.darkened * 100))
+                } else {
+                    details.append("text contrast: no paper to set the text against")
+                }
+            }
             final = final.applyingGamma(image.gamma)
             let geometry = prepared.geometry
             let cleaned = Cleanup.clean(final, despeckle: image.despeckle, edgeFill: image.edgeFill,
@@ -327,7 +340,18 @@ public struct PageProcessor: Sendable {
                              notes: prepared.notes, details: details, streaks: prepared.streaks,
                              unchanged: prepared.identity && final.kind == original.kind && final.pixels == original.pixels)
         side.faintMarks = faintMarks
+        side.textContrast = textContrast
         return side
+    }
+
+    /// The paper's luminance on the output page: white where the background
+    /// was flattened, the measured paper where it was kept, nil where the
+    /// page has no paper background (a photograph).
+    static func paperLevel(_ background: Background.Result?) -> Double? {
+        guard let background else { return nil }
+        if background.decision == .white { return 255 }
+        guard background.coverage >= Background.paperCoverage, let (r, g, b) = background.paper else { return nil }
+        return 0.299 * r + 0.587 * g + 0.114 * b
     }
 
     /// The multifeed rule of `scan.multifeed = "length"`: a sheet whose

@@ -46,7 +46,7 @@ Each page's ink is measured: marks of a dozen pixels or more, clearly darker tha
 
 With `image.mode = "auto"`, each page is stored in the smallest form that keeps what is on it: color when it has colored content away from its edges, gray when it has shades between ink and paper (photographs, shaded boxes), and black and white otherwise. A page also stays gray when black and white would lose faint marks of its own, such as pencil notes; a fold's crease and marks showing through from the other side do not count.
 
-Black and white is decided by comparing each pixel with its surroundings (`image.binarize = "adaptive"`), which keeps faint print on uneven paper; `image.brightness` makes the result darker or lighter. Gray and color pages get `image.gamma`.
+Black and white is decided by comparing each pixel with its surroundings (`image.binarize = "adaptive"`), which keeps faint print on uneven paper; `image.brightness` makes the result darker or lighter. With `image.text_contrast`, strokes on gray and color pages are darkened relative to the paper around them: wherever a closing of the page (its local maximum, then the local minimum of that, over a window of 2.5 mm) is at the paper's level, the pixel is part of a thin mark, and its brightness is set to the square of its share of that local paper. Large areas such as shaded boxes and photographs close to their own tone and are left alone. Gray and color pages then get `image.gamma`.
 
 ## 10. Cleanup
 

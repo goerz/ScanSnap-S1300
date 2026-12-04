@@ -46,7 +46,7 @@ Paper sizes are names or custom sizes. The names are those of ScanSnap Manager: 
 
 ### Keys that are not built yet
 
-A few keys describe features that are planned but not built: `page.dewarp`, `image.depth`, `image.text_contrast`, `image.bleed_through`, and `image.dust`. They accept only their default, so a profile can state them, but any other value is refused with "not implemented yet". `--show-config` marks them.
+A few keys describe features that are planned but not built: `page.dewarp`, `image.depth`, `image.bleed_through`, and `image.dust`. They accept only their default, so a profile can state them, but any other value is refused with "not implemented yet". `--show-config` marks them.
 
 ## Top level
 
@@ -281,9 +281,13 @@ brightness = 2
 
 ### `image.text_contrast`
 
-Default: `false`. Not built yet: only `false` is accepted.
+Default: `false`. `true` or `false`.
 
-Will increase the contrast of text, as ScanSnap Manager's "Increase text contrast" does.
+Makes text and lines on gray and color pages darker, as ScanSnap Manager's "Increase text contrast" does. Strokes standing on paper (text, handwriting, rules) are darkened relative to the paper around them: a mid-gray stroke at half the paper's brightness comes out at a quarter. The paper itself stays as it is, and so do photographs, shaded boxes, and tinted areas larger than about 2.5 mm, including text printed on them. Use it for faint print, pencil, and handwriting that should stay in gray or color. Black-and-white pages are not affected; for them, `image.brightness` does the same job. It applies before `image.gamma`.
+
+```toml
+text_contrast = true
+```
 
 ### `image.bleed_through`
 
