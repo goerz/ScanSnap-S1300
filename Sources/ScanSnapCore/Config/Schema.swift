@@ -309,9 +309,7 @@ public enum Schema {
 
     /// Keys of the next milestone (names from the content), accepted with
     /// their shipped defaults and marked by --show-config.
-    public static let notBuilt: Set<String> = [
-        "name.follow", "name.extract", "name.examples", "name.instructions", "name.max_words",
-    ]
+    public static let notBuilt: Set<String> = []
 
     public static let sections: [String] = {
         var seen: [String] = []

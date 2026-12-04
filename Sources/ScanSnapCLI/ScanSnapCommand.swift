@@ -239,6 +239,23 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         }
 
         try finisher.checkDestination()
+        if output == nil {
+            // The extractor needs the text; without recognition or with
+            // name.extract off, the folder still gives the form.
+            var extractor: (any NameExtractor)?
+            var unavailable: String?
+            if settings.name.extract && settings.ocr.enabled {
+                if let reason = FoundationModelsExtractor.unavailability {
+                    unavailable = reason
+                } else {
+                    let model = FoundationModelsExtractor()
+                    extractor = model
+                    Thread.detachNewThread { model.prewarm() }
+                }
+            }
+            finisher.naming = Naming(settings: settings, directory: SaveTarget.outputDirectory(settings, workingDirectory: cwd),
+                                     extractor: extractor, unavailable: unavailable, console: console)
+        }
 
         if let reprocess {
             let url: URL
@@ -260,6 +277,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             guard !record.pages.isEmpty else {
                 throw ExitError(.error, "\(url.path) holds no pages, nothing saved")
             }
+            finisher.naming?.useRecorded(in: record.url)
             let pages = try await Self.processedPages(record, queue: nil, finisher: finisher, console: console)
             do {
                 try await Self.save(pages, folder: record.url, typed: nil, scanDate: record.scanDate, finisher: finisher,
@@ -279,6 +297,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         options.proposal = { [finisher] pages, date in finisher.proposal(pages: pages, scanDate: date) }
         options.processor = finisher.processor
         options.recognition = finisher.recognition
+        options.naming = finisher.naming
         let session = Session(settings: settings, console: console, options: options, settingsTOML: resolved.renderTOML())
         defer { session.detachTerminal() }
         let outcome = try await session.run()
@@ -388,6 +407,14 @@ public struct ScanSnapCommand: AsyncParsableCommand {
     static func save(_ pages: Pages, folder: URL, typed: String?, scanDate: Date?,
                      finisher: Finisher, console: Console, stdout: some TextSink) async throws(Saver.SaveError) {
         let session = folder.lastPathComponent
+        // Enter before the proposal was ready: it is worked out now and used.
+        if let naming = finisher.naming {
+            await naming.settle(queue: pages.queue)
+            if let proposal = naming.proposal(pages: pages.count, scanDate: scanDate ?? Date()) {
+                console.detail("name: \(proposal.form)")
+                naming.record(proposal, in: folder)
+            }
+        }
         let saved = try finisher.save(pages.files, scanDate: scanDate ?? Date(), typed: typed, session: session)
         for file in saved.files { stdout.write(file.path + "\n") }
         SessionRecord.appendSaved(saved.files, to: folder)

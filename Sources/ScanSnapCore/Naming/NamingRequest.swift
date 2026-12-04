@@ -10,6 +10,16 @@ public struct NamingText: Equatable, Sendable {
     public var text: String
     /// The pages it comes from, counted from 1.
     public var pages: [Int]
+    /// Whether later pages cannot change it: it is long enough, has its
+    /// most pages, or stopped at a page that has text. False while it ends
+    /// at a page still being read or at the last page so far.
+    public var complete: Bool
+
+    public init(text: String, pages: [Int], complete: Bool = true) {
+        self.text = text
+        self.pages = pages
+        self.complete = complete
+    }
 
     /// The text grows by following pages while under this many characters.
     public static let coverSheet = 300
@@ -21,21 +31,30 @@ public struct NamingText: Equatable, Sendable {
         var lines: [String] = []
         var used: [Int] = []
         var length = 0
+        var complete = false
         for (index, page) in pages.enumerated() {
             if page.blank { continue }
             guard let text = page.text else { break }
             let pageLines = text.lines.map(\.text).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             if pageLines.isEmpty { continue }
-            if !used.isEmpty, length >= coverSheet { break }
+            if !used.isEmpty, length >= coverSheet {
+                complete = true
+                break
+            }
             used.append(index + 1)
             for line in pageLines {
-                if length + line.count + 1 > maxCharacters { return NamingText(text: lines.joined(separator: "\n"), pages: used) }
+                if length + line.count + 1 > maxCharacters {
+                    return NamingText(text: lines.joined(separator: "\n"), pages: used, complete: true)
+                }
                 lines.append(line)
                 length += line.count + 1
             }
-            if length >= coverSheet || used.count == maxPages { break }
+            if length >= coverSheet || used.count == maxPages {
+                complete = true
+                break
+            }
         }
-        return used.isEmpty ? nil : NamingText(text: lines.joined(separator: "\n"), pages: used)
+        return used.isEmpty ? nil : NamingText(text: lines.joined(separator: "\n"), pages: used, complete: complete)
     }
 
     /// The text cut at the last line that ends within `characters`.
@@ -48,7 +67,7 @@ public struct NamingText: Equatable, Sendable {
             kept.append(line)
             length += line.count + 1
         }
-        return NamingText(text: kept.joined(separator: "\n"), pages: pages)
+        return NamingText(text: kept.joined(separator: "\n"), pages: pages, complete: complete)
     }
 }
 
@@ -98,13 +117,13 @@ public struct DateCandidate: Equatable, Sendable {
                 for match in text.matches(of: /(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})(?!\d)/) where free(match.range) {
                     found.append((match.range, Int(match.3)!, Int(match.2)!, Int(match.1)!))
                 }
-                // "3. Dezember 2026", "3 December 2026", "December 3, 2026", "Dec. 3 2026".
-                for match in text.matches(of: /(\d{1,2})\.?\s+(\p{L}{3,})\.?,?\s+(\d{4})(?!\d)/) where free(match.range) {
+                // "3. Dezember 2026", "3 December 2026", "December 3, 2026", "December 3,2026", "Dec. 3 2026".
+                for match in text.matches(of: /(\d{1,2})\.?\s+(\p{L}{3,})\.?(?:,\s*|\s+)(\d{4})(?!\d)/) where free(match.range) {
                     if let month = DateSlot.month(String(match.2))?.month {
                         found.append((match.range, Int(match.3)!, month, Int(match.1)!))
                     }
                 }
-                for match in text.matches(of: /(\p{L}{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?!\d)/) {
+                for match in text.matches(of: /(\p{L}{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,\s*|\s+)(\d{4})(?!\d)/) {
                     if let month = DateSlot.month(String(match.1))?.month {
                         found.append((match.range, Int(match.3)!, month, Int(match.2)!))
                     }

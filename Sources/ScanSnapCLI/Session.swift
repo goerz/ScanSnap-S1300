@@ -74,6 +74,8 @@ struct DeviceEnvironment: Sendable {
 enum SessionInput: Sendable {
     case device(DeviceEnvironment.Notice)
     case event(SessionMachine.Input)
+    /// The proposed name may have changed.
+    case proposal
 }
 
 /// One run of `scansnap`: wait for the scanner, connect, and react to the
@@ -91,7 +93,9 @@ final class Session: @unchecked Sendable {
         var environment = ProcessInfo.processInfo.environment
         /// The proposed name for a page count and scan date, shown above the
         /// save prompt whenever it changes.
-        var proposal: (@Sendable (_ pages: Int, _ scanDate: Date) -> String)?
+        var proposal: (@Sendable (_ pages: Int, _ scanDate: Date) -> String?)?
+        /// Works out the proposal from the pages' text as it arrives.
+        var naming: Naming?
         /// Processes pages in the background as they arrive.
         var processor: PageProcessor?
         /// Text recognition, alongside the processing.
@@ -162,8 +166,18 @@ final class Session: @unchecked Sendable {
         do {
             folder = try SessionFolder.create(root: options.folderRoot, settingsTOML: settingsTOML)
             if let processor = options.processor, let folder {
-                processing = ProcessingQueue(processor: processor, folder: folder.url, console: console,
-                                             recognition: options.recognition, waitForFiles: { _ = folder.waitUntilWritten() })
+                let queue = ProcessingQueue(processor: processor, folder: folder.url, console: console,
+                                            recognition: options.recognition, waitForFiles: { _ = folder.waitUntilWritten() })
+                processing = queue
+                if let naming = options.naming {
+                    let order = settings.scan.duplexOrder
+                    queue.observe { [weak queue] in
+                        guard let queue else { return }
+                        naming.consider(queue.snapshot(order: order), final: false)
+                    }
+                    let feed = self.feed
+                    naming.observe { feed.yield(.proposal) }
+                }
             }
         } catch {
             throw ExitError(.error, "cannot create the session folder: \(error.localizedDescription)")
@@ -194,6 +208,9 @@ final class Session: @unchecked Sendable {
             case .device(.removed):
                 console.detail("scanner removed from the bus")
                 continue
+            case .proposal:
+                showProposal()
+                continue
             case let .event(event):
                 switch event {
                 case .line: console.promptAnswered()
@@ -208,11 +225,7 @@ final class Session: @unchecked Sendable {
                 case let .detail(message): console.detail(message)
                 case let .warning(message): console.warning(message)
                 case let .prompt(text):
-                    if let proposal = options.proposal?(state.pageCount, state.scanDate ?? Date()),
-                       proposal != shownProposal {
-                        shownProposal = proposal
-                        console.status("proposed name: \(proposal)")
-                    }
+                    showProposal()
                     console.showPrompt(text)
                 case .startDevice: break
                 case .requestScan: monitor?.requestScan()
@@ -225,6 +238,15 @@ final class Session: @unchecked Sendable {
             }
         }
         return .finished(name: nil)
+    }
+
+    /// Prints the proposed name when it is known and differs from the one
+    /// shown last.
+    private func showProposal() {
+        guard state.pageCount > 0, let proposal = options.proposal?(state.pageCount, state.scanDate ?? Date()),
+              proposal != shownProposal else { return }
+        shownProposal = proposal
+        console.status("proposed name: \(proposal)")
     }
 
     private func startDeviceThread(_ connection: ScannerConnection) {

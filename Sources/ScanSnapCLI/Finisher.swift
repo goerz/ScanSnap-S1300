@@ -19,9 +19,22 @@ struct Finisher: Sendable {
     var processor: PageProcessor?
     /// Text recognition, with `ocr.enabled`.
     var recognition: ProcessingQueue.Recognition?
+    /// The proposed name from the document and the destination; without
+    /// it, the `[name]` templates with the always known fields.
+    var naming: Naming?
 
     func fields(pages: Int, scanDate: Date) -> NameFields {
         NameFields(scanDate: scanDate, pages: pages, profile: settings.profileName)
+    }
+
+    /// The proposal from `[name]`; nil while the naming waits for the
+    /// extractor.
+    func proposed(pages: Int, scanDate: Date) -> Naming.Proposal? {
+        if let naming { return naming.proposal(pages: pages, scanDate: scanDate) }
+        let fields = fields(pages: pages, scanDate: scanDate)
+        let (stem, form) = NameBuilder(settings: settings.name).proposal(fields)
+        let template = form == .fallback ? settings.name.fallback : settings.name.template
+        return Naming.Proposal(stem: stem, template: template, fields: fields, form: "from the template \(template)")
     }
 
     /// A name typed at the prompt wins over `OUTPUT`, which wins over the
@@ -36,16 +49,26 @@ struct Finisher: Sendable {
             return SaveTarget.named(output, bareNameDirectory: workingDirectory, workingDirectory: workingDirectory,
                                     format: settings.output.format, formatIsFixed: formatIsFixed)
         }
+        if let proposal = proposed(pages: fields.pages, scanDate: fields.scanDate) {
+            return SaveTarget(directory: SaveTarget.outputDirectory(settings, workingDirectory: workingDirectory),
+                              stem: proposal.stem, format: settings.output.format, template: proposal.template)
+        }
         return SaveTarget.proposed(fields, settings: settings, workingDirectory: workingDirectory)
     }
 
     /// The proposed name as the session shows it: the file name, and the
     /// number of files when there are several.
-    func proposal(pages: Int, scanDate: Date) -> String {
+    func proposal(pages: Int, scanDate: Date) -> String? {
+        var note: String?
+        if output == nil {
+            guard let proposal = proposed(pages: pages, scanDate: scanDate) else { return nil }
+            note = proposal.note
+        }
         let fields = fields(pages: pages, scanDate: scanDate)
         let plan = target(typed: nil, fields: fields).plan(pageCount: pages, settings: settings, fields: fields)
         let first = plan.files[0].url.lastPathComponent
-        return plan.files.count == 1 ? first : "\(first) and \(plan.files.count - 1) more"
+        let name = plan.files.count == 1 ? first : "\(first) and \(plan.files.count - 1) more"
+        return note.map { "\(name) (\($0))" } ?? name
     }
 
     /// What a save wrote, for adding the text afterwards.
@@ -59,7 +82,10 @@ struct Finisher: Sendable {
     /// the planned name first, the next free counter is used.
     func save(_ pages: [(url: URL, resolution: Int)], scanDate: Date, typed: String?,
               session: String? = nil) throws(Saver.SaveError) -> Saved {
-        let fields = fields(pages: pages.count, scanDate: scanDate)
+        var fields = fields(pages: pages.count, scanDate: scanDate)
+        if typed == nil, output == nil, let proposal = proposed(pages: pages.count, scanDate: scanDate) {
+            fields = proposal.fields
+        }
         let target = target(typed: typed, fields: fields)
         let metadata: PDFMetadata? = settings.output.pdf.metadata
             ? PDFMetadata(title: fields.title, keywords: [fields.sender, fields.kind].compactMap { $0 }, created: scanDate)

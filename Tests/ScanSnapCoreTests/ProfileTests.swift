@@ -273,8 +273,7 @@ template = "{date}_Receipt_{sender}"
         let r = try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["image.dust": .bool(false)]),
                                              overrides: [])
         let text = r.renderTOML()
-        for key in ["dewarp = false", "depth = 8", "text_contrast = false", "bleed_through = false", "dust = false",
-                    "extract = true", "max_words = 6"] {
+        for key in ["dewarp = false", "depth = 8", "text_contrast = false", "bleed_through = false", "dust = false"] {
             #expect(text.split(separator: "\n").first { $0.hasPrefix(key) }?.hasSuffix("Not implemented yet") == true)
         }
     }

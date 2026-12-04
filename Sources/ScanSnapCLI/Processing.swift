@@ -66,6 +66,13 @@ final class ProcessingQueue: @unchecked Sendable {
     /// Recognition runs on its own queue, behind the page processing.
     private let textOperations: OperationQueue
     private var texts: [String: PageText] = [:]
+    /// For naming: the sheets submitted and those whose pages are all
+    /// processed, the recognition of each page, and whom to tell when a
+    /// page or its text is done.
+    private var submitted: [Int] = []
+    private var finishedSheets: Set<Int> = []
+    private var textOperationsByKey: [String: Operation] = [:]
+    private var onChange: (@Sendable () -> Void)?
 
     init(processor: PageProcessor, folder: URL, console: Console, recognition: Recognition? = nil,
          waitForFiles: @escaping @Sendable () -> Void = {}) {
@@ -86,8 +93,76 @@ final class ProcessingQueue: @unchecked Sendable {
         if recognition != nil { try? FileManager.default.removeItem(at: folder.appending(path: Self.textFolderName)) }
     }
 
+    /// Called whenever a page is processed or its text recognized.
+    func observe(_ change: @escaping @Sendable () -> Void) {
+        lock.withLock { onChange = change }
+    }
+
+    private func changed() {
+        let change = lock.withLock { onChange }
+        change?()
+    }
+
+    /// The pages processed so far in reading order, up to the first sheet
+    /// not yet done, each with its text: nil while it is being recognized,
+    /// an empty page where none is coming (recognition off or failed, or
+    /// past `ocr.pages`). Blank pages, by their own measure, carry no text.
+    func snapshot(order: Settings.DuplexOrder) -> [(text: PageText?, blank: Bool)] {
+        lock.withLock {
+            var done: [Entry] = []
+            for sheet in submitted.sorted() {
+                guard finishedSheets.contains(sheet) else { break }
+                done += entries.filter { $0.sheet == sheet }
+            }
+            return Self.ordered(done, order: order).map { entry in
+                let key = entry.file.deletingPathExtension().lastPathComponent
+                if entry.blank { return (nil, true) }
+                if let text = texts[key] { return (text, false) }
+                if let operation = textOperationsByKey[key], !operation.isFinished { return (nil, false) }
+                return (Self.noText, false)
+            }
+        }
+    }
+
+    static let noText = PageText(width: 1, height: 1, resolution: 1, source: "none", lines: [])
+
+    static func ordered(_ entries: [Entry], order: Settings.DuplexOrder) -> [Entry] {
+        entries.sorted { a, b in
+            let rank: (Side) -> Int = { side in (side == .front) == (order == .normal) ? 0 : 1 }
+            return (a.sheet, rank(a.side)) < (b.sheet, rank(b.side))
+        }
+    }
+
+    /// Every page once processed, in reading order, blank ones included.
+    func processed(order: Settings.DuplexOrder) async -> [Entry] {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let operations = self.operations
+            DispatchQueue.global(qos: .userInitiated).async {
+                operations.waitUntilAllOperationsAreFinished()
+                done.resume()
+            }
+        }
+        return Self.ordered(lock.withLock { entries }, order: order)
+    }
+
+    /// The text of one page, once recognized; an empty page where none is
+    /// coming.
+    func text(for entry: Entry) async -> PageText {
+        let key = entry.file.deletingPathExtension().lastPathComponent
+        if let operation = lock.withLock({ textOperationsByKey[key] }) {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    operation.waitUntilFinished()
+                    done.resume()
+                }
+            }
+        }
+        return lock.withLock { texts[key] } ?? Self.noText
+    }
+
     /// Queues one sheet's raw pages.
     func submit(sheet: Int, pages: [(side: Side, file: URL, resolution: Int)]) {
+        lock.withLock { submitted.append(sheet) }
         operations.addOperation { [self] in
             waitForFiles()
             let sorted = pages.sorted(by: { ($0.side == .front ? 0 : 1) < ($1.side == .front ? 0 : 1) })
@@ -111,6 +186,8 @@ final class ProcessingQueue: @unchecked Sendable {
                                    prepared: page.prepared, other: other)
                 lock.withLock { entries.append(entry) }
             }
+            lock.withLock { _ = finishedSheets.insert(sheet) }
+            changed()
         }
     }
 
@@ -263,7 +340,8 @@ final class ProcessingQueue: @unchecked Sendable {
     }
 
     private func recognize(_ page: RasterPage, key: String, name: String, recognition: Recognition) {
-        textOperations.addOperation { [self] in
+        let operation = BlockOperation { [self] in
+            defer { changed() }
             do {
                 let text = try recognition.recognizer.recognize(page, languages: recognition.languages)
                 lock.withLock { texts[key] = text }
@@ -278,6 +356,8 @@ final class ProcessingQueue: @unchecked Sendable {
                 console.warning("\(name): text recognition failed (\(error)); the page has no text layer")
             }
         }
+        lock.withLock { textOperationsByKey[key] = operation }
+        textOperations.addOperation(operation)
     }
 
     /// The recognized text of `entries` (as `finish` returns them), once

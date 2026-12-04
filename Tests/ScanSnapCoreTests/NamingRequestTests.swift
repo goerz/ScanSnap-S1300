@@ -48,10 +48,10 @@ private func page(_ lines: [String], height: Int = 3300) -> PageText {
     @Test func datesInTheirCommonForms() {
         let dates = DateCandidate.find([(1, page([
             "Springfield, December 3, 2026", "Datum: 04.12.2026", "Due 2027-01-05 at 10:30",
-            "am 7. Januar 2027 und 8 Feb 2027", "Invoice 12/09/2026", "next Monday", "Ref 2026-13-45",
+            "am 7. Januar 2027 und 8 Feb 2027", "Invoice 12/09/2026", "next Monday", "Ref 2026-13-45", "Paid March 4,2027",
             "Again December 3, 2026",
         ]))], calendar: utc)
-        #expect(dates.map(\.iso) == ["2026-12-03", "2026-12-04", "2027-01-05", "2027-01-07", "2027-02-08", "2026-12-09"])
+        #expect(dates.map(\.iso) == ["2026-12-03", "2026-12-04", "2027-01-05", "2027-01-07", "2027-02-08", "2026-12-09", "2027-03-04"])
         #expect(dates.first?.top == true)
         #expect(dates.last?.top == false)
         let many = DateCandidate.find([(1, page((1...20).map { "2026-01-\(String(format: "%02d", $0))" }))], calendar: utc)
