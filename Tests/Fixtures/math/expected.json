@@ -1,0 +1,1194 @@
+[
+ {
+  "id": "p1_00",
+  "page": 1,
+  "latex": "$\\Omega$",
+  "unicode": "Ω",
+  "meaning_latex": "vessel rotation rate",
+  "meaning": "vessel rotation rate"
+ },
+ {
+  "id": "p1_01",
+  "page": 1,
+  "latex": "$\\Omega_0$",
+  "unicode": "Ω₀",
+  "meaning_latex": "estimate of $\\Omega$ that sets the working point",
+  "meaning": "estimate of Ω that sets the working point"
+ },
+ {
+  "id": "p1_02",
+  "page": 1,
+  "latex": "$\\delta\\Omega = \\Omega - \\Omega_0$",
+  "unicode": "δΩ = Ω − Ω₀",
+  "meaning_latex": "deviation of $\\Omega$ from the estimate $\\Omega_0$",
+  "meaning": "deviation of Ω from the estimate Ω₀"
+ },
+ {
+  "id": "p1_03",
+  "page": 1,
+  "latex": "$\\varphi(t)$",
+  "unicode": "φ(t)",
+  "meaning_latex": "angle of the lattice frame against the instrument",
+  "meaning": "angle of the lattice frame against the instrument"
+ },
+ {
+  "id": "p1_04",
+  "page": 1,
+  "latex": "$\\phi_{\\pm}(t)$",
+  "unicode": "ϕ_±(t)",
+  "meaning_latex": "azimuthal lattice displacement, pure control",
+  "meaning": "azimuthal lattice displacement, pure control"
+ },
+ {
+  "id": "p1_05",
+  "page": 1,
+  "latex": "$\\omega_{\\pm}(t) = \\dot\\phi_{\\pm}(t)$",
+  "unicode": "ω_±(t) = ϕ̇_±(t)",
+  "meaning_latex": "rate of the azimuthal lattice displacement",
+  "meaning": "rate of the azimuthal lattice displacement"
+ },
+ {
+  "id": "p1_06",
+  "page": 1,
+  "latex": "$\\phi^{(0)}_{\\pm}(t)$, $\\omega^{(0)}_{\\pm}(t)$",
+  "unicode": "ϕ⁽⁰⁾_±(t), ω⁽⁰⁾_±(t)",
+  "meaning_latex": "pre-defined part of the control",
+  "meaning": "pre-defined part of the control"
+ },
+ {
+  "id": "p1_07",
+  "page": 1,
+  "latex": "$\\delta\\phi_{\\pm}(t)$, $\\delta\\omega_{\\pm}(t)$",
+  "unicode": "δϕ_±(t), δω_±(t)",
+  "meaning_latex": "noise-countering correction",
+  "meaning": "noise-countering correction"
+ },
+ {
+  "id": "p1_08",
+  "page": 1,
+  "latex": "$\\phi_{\\pm} = \\pm\\phi(t)$, $\\omega_{\\pm} = \\pm\\omega(t)$",
+  "unicode": "ϕ_± = ±ϕ(t), ω_± = ±ω(t)",
+  "meaning_latex": "scalar drive of the antisymmetric control",
+  "meaning": "scalar drive of the antisymmetric control"
+ },
+ {
+  "id": "p1_09",
+  "page": 1,
+  "latex": "$\\omega^{(0)}_{\\pm} = \\pm\\omega^{(0)}(t)$",
+  "unicode": "ω⁽⁰⁾_± = ±ω⁽⁰⁾(t)",
+  "meaning_latex": "scalar drive of the pre-defined control",
+  "meaning": "scalar drive of the pre-defined control"
+ },
+ {
+  "id": "p1_10",
+  "page": 1,
+  "latex": "$\\alpha_{\\pm}(t) = \\Omega_0 t - \\phi_{\\pm}(t)$",
+  "unicode": "α_±(t) = Ω₀t − ϕ_±(t)",
+  "meaning_latex": "rotation angle from the vessel basis to the lattice basis",
+  "meaning": "rotation angle from the vessel basis to the lattice basis"
+ },
+ {
+  "id": "p1_11",
+  "page": 1,
+  "latex": "$\\gamma(t)$",
+  "unicode": "γ(t)",
+  "meaning_latex": "angle of the inertial acceleration to the site axis",
+  "meaning": "angle of the inertial acceleration to the site axis"
+ },
+ {
+  "id": "p1_12",
+  "page": 1,
+  "latex": "$\\nu$",
+  "unicode": "ν",
+  "meaning_latex": "turning rate of a steady acceleration, instrument basis",
+  "meaning": "turning rate of a steady acceleration, instrument basis"
+ },
+ {
+  "id": "p1_13",
+  "page": 1,
+  "latex": "$T$",
+  "unicode": "T",
+  "meaning_latex": "final time of the interferometer",
+  "meaning": "final time of the interferometer"
+ },
+ {
+  "id": "p1_14",
+  "page": 1,
+  "latex": "$t_{\\rm r}$",
+  "unicode": "t_r",
+  "meaning_latex": "ramp duration",
+  "meaning": "ramp duration"
+ },
+ {
+  "id": "p1_15",
+  "page": 1,
+  "latex": "$\\omega_0$",
+  "unicode": "ω₀",
+  "meaning_latex": "free-evolution lattice rate",
+  "meaning": "free-evolution lattice rate"
+ },
+ {
+  "id": "p1_16",
+  "page": 1,
+  "latex": "$n$",
+  "unicode": "n",
+  "meaning_latex": "number of interferometric cycles",
+  "meaning": "number of interferometric cycles"
+ },
+ {
+  "id": "p1_17",
+  "page": 1,
+  "latex": "$A = n\\pi R^2/2$",
+  "unicode": "A = nπR²/2",
+  "meaning_latex": "interferometric area",
+  "meaning": "interferometric area"
+ },
+ {
+  "id": "p2_00",
+  "page": 2,
+  "latex": "$\\tilde{\\omega}_{\\pm}(t) = \\omega_{\\pm}(t) + \\Omega$",
+  "unicode": "ω̃_±(t) = ω_±(t) + Ω",
+  "meaning_latex": "inertial angular velocity of the ``$\\pm$'' lattice frame",
+  "meaning": "inertial angular velocity of the “±” lattice frame"
+ },
+ {
+  "id": "p2_01",
+  "page": 2,
+  "latex": "$\\Phi^{(\\pm)}$",
+  "unicode": "Φ^(±)",
+  "meaning_latex": "phase accumulated by an arm",
+  "meaning": "phase accumulated by an arm"
+ },
+ {
+  "id": "p2_02",
+  "page": 2,
+  "latex": "$\\Delta\\Phi = \\Phi^{(-)} - \\Phi^{(+)}$",
+  "unicode": "ΔΦ = Φ⁽⁻⁾ − Φ⁽⁺⁾",
+  "meaning_latex": "interferometric phase",
+  "meaning": "interferometric phase"
+ },
+ {
+  "id": "p2_03",
+  "page": 2,
+  "latex": "$\\Delta\\Phi_S$",
+  "unicode": "ΔΦ_S",
+  "meaning_latex": "Sagnac phase",
+  "meaning": "Sagnac phase"
+ },
+ {
+  "id": "p2_04",
+  "page": 2,
+  "latex": "$\\Delta\\Phi_0$",
+  "unicode": "ΔΦ₀",
+  "meaning_latex": "residual phase",
+  "meaning": "residual phase"
+ },
+ {
+  "id": "p2_05",
+  "page": 2,
+  "latex": "$\\chi$",
+  "unicode": "χ",
+  "meaning_latex": "phase kick of the recombination pulse",
+  "meaning": "phase kick of the recombination pulse"
+ },
+ {
+  "id": "p2_06",
+  "page": 2,
+  "latex": "$\\Phi^{(\\pm)}_W$",
+  "unicode": "Φ_W^(±)",
+  "meaning_latex": "noise phase of an arm, linear in the acceleration",
+  "meaning": "noise phase of an arm, linear in the acceleration"
+ },
+ {
+  "id": "p2_07",
+  "page": 2,
+  "latex": "$\\Delta\\Phi_W = \\Phi^{(-)}_W - \\Phi^{(+)}_W$",
+  "unicode": "ΔΦ_W = Φ⁽⁻⁾_W − Φ⁽⁺⁾_W",
+  "meaning_latex": "noise phase, arm difference",
+  "meaning": "noise phase, arm difference"
+ },
+ {
+  "id": "p2_08",
+  "page": 2,
+  "latex": "$\\Phi^{(\\pm)}_{W,2}$",
+  "unicode": "Φ_(W,2)^(±)",
+  "meaning_latex": "quadratic correction to $\\Phi^{(\\pm)}_W$",
+  "meaning": "quadratic correction to Φ_W^(±)"
+ },
+ {
+  "id": "p2_09",
+  "page": 2,
+  "latex": "$\\Delta\\Phi_{W,2} = \\Phi^{(-)}_{W,2} - \\Phi^{(+)}_{W,2}$",
+  "unicode": "ΔΦ_(W,2) = Φ⁽⁻⁾_(W,2) − Φ⁽⁺⁾_(W,2)",
+  "meaning_latex": "quadratic correction, arm difference",
+  "meaning": "quadratic correction, arm difference"
+ },
+ {
+  "id": "p2_10",
+  "page": 2,
+  "latex": "$\\sigma_\\Phi$",
+  "unicode": "σ_Φ",
+  "meaning_latex": "rms of the noise phase $\\Delta\\Phi_W$",
+  "meaning": "rms of the noise phase ΔΦ_W"
+ },
+ {
+  "id": "p2_11",
+  "page": 2,
+  "latex": "$\\sigma_\\theta$",
+  "unicode": "σ_θ",
+  "meaning_latex": "rms width of $\\Psi_0$ in $\\theta$",
+  "meaning": "rms width of Ψ₀ in θ"
+ },
+ {
+  "id": "p2_12",
+  "page": 2,
+  "latex": "$N$",
+  "unicode": "N",
+  "meaning_latex": "number of measurement cycles",
+  "meaning": "number of measurement cycles"
+ },
+ {
+  "id": "p2_13",
+  "page": 2,
+  "latex": "$T_c$",
+  "unicode": "T_c",
+  "meaning_latex": "cycle time of the interferometer",
+  "meaning": "cycle time of the interferometer"
+ },
+ {
+  "id": "p2_14",
+  "page": 2,
+  "latex": "$\\tau = N T_c$",
+  "unicode": "τ = NT_c",
+  "meaning_latex": "averaging time",
+  "meaning": "averaging time"
+ },
+ {
+  "id": "p2_15",
+  "page": 2,
+  "latex": "$\\sigma_{\\rm res}$",
+  "unicode": "σ_res",
+  "meaning_latex": "rms residual phase per interrogation after mitigation",
+  "meaning": "rms residual phase per interrogation after mitigation"
+ },
+ {
+  "id": "p2_16",
+  "page": 2,
+  "latex": "$\\sigma_{\\Omega}(\\tau)$",
+  "unicode": "σ_Ω(τ)",
+  "meaning_latex": "Allan deviation of the measured rotation rate",
+  "meaning": "Allan deviation of the measured rotation rate"
+ },
+ {
+  "id": "p2_17",
+  "page": 2,
+  "latex": "$\\Delta\\bar{\\Phi}$",
+  "unicode": "ΔΦ̄",
+  "meaning_latex": "interferometric phase of the antipodal atom",
+  "meaning": "interferometric phase of the antipodal atom"
+ },
+ {
+  "id": "p2_18",
+  "page": 2,
+  "latex": "$j$",
+  "unicode": "j",
+  "meaning_latex": "index of the measurement cycle, $j = 1, \\dots, N$",
+  "meaning": "index of the measurement cycle, j = 1, …, N"
+ },
+ {
+  "id": "p2_19",
+  "page": 2,
+  "latex": "$\\Delta\\Phi_{W,j}$",
+  "unicode": "ΔΦ_(W,j)",
+  "meaning_latex": "predicted noise phase of measurement cycle $j$",
+  "meaning": "predicted noise phase of measurement cycle j"
+ },
+ {
+  "id": "p2_20",
+  "page": 2,
+  "latex": "$\\Delta\\Phi_{W,2,j}$",
+  "unicode": "ΔΦ_(W,2,j)",
+  "meaning_latex": "predicted quadratic phase of measurement cycle $j$",
+  "meaning": "predicted quadratic phase of measurement cycle j"
+ },
+ {
+  "id": "p2_21",
+  "page": 2,
+  "latex": "$P_{-,j}$",
+  "unicode": "P_(−,j)",
+  "meaning_latex": "measured port population of measurement cycle $j$",
+  "meaning": "measured port population of measurement cycle j"
+ },
+ {
+  "id": "p2_22",
+  "page": 2,
+  "latex": "$\\hat{\\Omega}$",
+  "unicode": "Ω̂",
+  "meaning_latex": "estimate of the rotation rate from the fit",
+  "meaning": "estimate of the rotation rate from the fit"
+ },
+ {
+  "id": "p2_23",
+  "page": 2,
+  "latex": "$R$",
+  "unicode": "R",
+  "meaning_latex": "ring radius",
+  "meaning": "ring radius"
+ },
+ {
+  "id": "p2_24",
+  "page": 2,
+  "latex": "$m$",
+  "unicode": "m",
+  "meaning_latex": "number of lattice sites",
+  "meaning": "number of lattice sites"
+ },
+ {
+  "id": "p2_25",
+  "page": 2,
+  "latex": "$V_0$",
+  "unicode": "V₀",
+  "meaning_latex": "lattice amplitude (depth $2V_0$)",
+  "meaning": "lattice amplitude (depth 2V₀)"
+ },
+ {
+  "id": "p2_26",
+  "page": 2,
+  "latex": "$\\theta_0 = \\pi/m$",
+  "unicode": "θ₀ = π/m",
+  "meaning_latex": "site of the atom",
+  "meaning": "site of the atom"
+ },
+ {
+  "id": "p2_27",
+  "page": 2,
+  "latex": "$\\bar{\\theta}_0 = \\theta_0 + \\pi$",
+  "unicode": "θ̄₀ = θ₀ + π",
+  "meaning_latex": "antipodal site",
+  "meaning": "antipodal site"
+ },
+ {
+  "id": "p2_28",
+  "page": 2,
+  "latex": "$m_\\Rb$",
+  "unicode": "m_Rb",
+  "meaning_latex": "atomic mass",
+  "meaning": "atomic mass"
+ },
+ {
+  "id": "p2_29",
+  "page": 2,
+  "latex": "$I = m_\\Rb R^2$",
+  "unicode": "I = m_Rb R²",
+  "meaning_latex": "moment of inertia",
+  "meaning": "moment of inertia"
+ },
+ {
+  "id": "p2_30",
+  "page": 2,
+  "latex": "$\\omega_{\\rm trap} = m\\sqrt{V_0/I}$",
+  "unicode": "ω_trap = m√(V₀/I)",
+  "meaning_latex": "oscillation frequency of an atom in a well",
+  "meaning": "oscillation frequency of an atom in a well"
+ },
+ {
+  "id": "p2_31",
+  "page": 2,
+  "latex": "$V_{\\rm ring}$",
+  "unicode": "V_ring",
+  "meaning_latex": "radial ring confinement",
+  "meaning": "radial ring confinement"
+ },
+ {
+  "id": "p2_32",
+  "page": 2,
+  "latex": "$V^{(\\pm)}_{\\ifr}(\\vec{r}, t)$",
+  "unicode": "V_i^(±)(r, t)",
+  "meaning_latex": "full device potential in the instrument frame",
+  "meaning": "full device potential in the instrument frame"
+ },
+ {
+  "id": "p2_33",
+  "page": 2,
+  "latex": "$\\rot(\\alpha)$",
+  "unicode": "R(α)",
+  "meaning_latex": "rotation matrix",
+  "meaning": "rotation matrix"
+ },
+ {
+  "id": "p2_34",
+  "page": 2,
+  "latex": "$\\Theta(\\vec{v})$",
+  "unicode": "Θ(v)",
+  "meaning_latex": "polar angle of $\\vec{v}$, modulo $2\\pi$",
+  "meaning": "polar angle of v, modulo 2π"
+ },
+ {
+  "id": "p2_35",
+  "page": 2,
+  "latex": "$\\vec{e}_z \\times \\vec{v} = (-v_y, v_x)$",
+  "unicode": "e_z × v = (−v_y, v_x)",
+  "meaning_latex": "planar cross product, $\\vec{e}_z$ along the rotation axis",
+  "meaning": "planar cross product, e_z along the rotation axis"
+ },
+ {
+  "id": "p2_36",
+  "page": 2,
+  "latex": "$\\vec{e}_r(\\theta) = (\\cos\\theta, \\sin\\theta)$",
+  "unicode": "e_r(θ) = (cos θ, sin θ)",
+  "meaning_latex": "radial unit vector; operator-valued as $\\vec{e}_r(\\hat{\\theta})$",
+  "meaning": "radial unit vector; operator-valued as e_r(θ̂)"
+ },
+ {
+  "id": "p2_37",
+  "page": 2,
+  "latex": "$\\vec{e}_\\theta(\\theta) = (-\\sin\\theta, \\cos\\theta)$",
+  "unicode": "e_θ(θ) = (−sin θ, cos θ)",
+  "meaning_latex": "tangential unit vector, $\\dd\\vec{e}_r/\\dd\\theta$",
+  "meaning": "tangential unit vector, de_r/dθ"
+ },
+ {
+  "id": "p2_38",
+  "page": 2,
+  "latex": "$\\vec{R}_{F}(t) = (X_{F}, Y_{F})$",
+  "unicode": "R_F(t) = (X_F, Y_F)",
+  "meaning_latex": "ring-center coordinates in frame $F$; $\\vec{R}_{\\ifr} = \\vec{R}_{\\lrf} = 0$",
+  "meaning": "ring-center coordinates in frame F; R_i = R_l = 0"
+ },
+ {
+  "id": "p2_39",
+  "page": 2,
+  "latex": "$\\vec{D}(t)$",
+  "unicode": "D(t)",
+  "meaning_latex": "vessel rotation axis, world frame; zero by (A2)",
+  "meaning": "vessel rotation axis, world frame; zero by (A2)"
+ },
+ {
+  "id": "p2_40",
+  "page": 2,
+  "latex": "$\\vec{r}_{F}(t) = (x_{F}, y_{F})$",
+  "unicode": "r_F(t) = (x_F, y_F)",
+  "meaning_latex": "atom coordinates in frame $F$",
+  "meaning": "atom coordinates in frame F"
+ },
+ {
+  "id": "p2_41",
+  "page": 2,
+  "latex": "$\\theta$",
+  "unicode": "θ",
+  "meaning_latex": "polar angle of the ring",
+  "meaning": "polar angle of the ring"
+ },
+ {
+  "id": "p2_42",
+  "page": 2,
+  "latex": "$\\theta_{\\ifr}(t)$, $\\theta_{\\lrf}(t)$",
+  "unicode": "θ_i(t), θ_l(t)",
+  "meaning_latex": "polar angle of the atom, instrument and lattice frames",
+  "meaning": "polar angle of the atom, instrument and lattice frames"
+ },
+ {
+  "id": "p2_43",
+  "page": 2,
+  "latex": "$r_{\\ifr}(t) = r_{\\lrf}(t) = R$",
+  "unicode": "r_i(t) = r_l(t) = R",
+  "meaning_latex": "radial coordinate of the atom, fixed at the ring radius",
+  "meaning": "radial coordinate of the atom, fixed at the ring radius"
+ },
+ {
+  "id": "p2_44",
+  "page": 2,
+  "latex": "$\\Delta\\vec{r}(t)$",
+  "unicode": "Δr(t)",
+  "meaning_latex": "arm separation, from ``$-$'' to ``$+$'', instrument basis",
+  "meaning": "arm separation, from “−” to “+”, instrument basis"
+ },
+ {
+  "id": "p3_00",
+  "page": 3,
+  "latex": "$\\Delta\\bar{\\vec{r}}(t) = -\\Delta\\vec{r}(t)$",
+  "unicode": "Δr̄(t) = −Δr(t)",
+  "meaning_latex": "separation vector of the antipodal arms",
+  "meaning": "separation vector of the antipodal arms"
+ },
+ {
+  "id": "p3_01",
+  "page": 3,
+  "latex": "$\\vec{a}(t) = (a_x(t), a_y(t))$",
+  "unicode": "a(t) = (a_x(t), a_y(t))",
+  "meaning_latex": "acceleration trace of the structural vibration",
+  "meaning": "acceleration trace of the structural vibration"
+ },
+ {
+  "id": "p3_02",
+  "page": 3,
+  "latex": "$\\vec{u}(t) = (u_x, u_y)$",
+  "unicode": "u(t) = (u_x, u_y)",
+  "meaning_latex": "velocity trace",
+  "meaning": "velocity trace"
+ },
+ {
+  "id": "p3_03",
+  "page": 3,
+  "latex": "$\\vec{s}(t) = (s_x, s_y)$",
+  "unicode": "s(t) = (s_x, s_y)",
+  "meaning_latex": "displacement trace",
+  "meaning": "displacement trace"
+ },
+ {
+  "id": "p3_04",
+  "page": 3,
+  "latex": "$\\vec{a}_j(t)$, $\\vec{u}_j(t)$, $\\vec{s}_j(t)$",
+  "unicode": "a_j(t), u_j(t), s_j(t)",
+  "meaning_latex": "recorded traces of measurement cycle $j$",
+  "meaning": "recorded traces of measurement cycle j"
+ },
+ {
+  "id": "p3_05",
+  "page": 3,
+  "latex": "$a_{\\perp,j}(t)$",
+  "unicode": "a_(⟂,j)(t)",
+  "meaning_latex": "recorded $a_\\perp(t)$ of measurement cycle $j$",
+  "meaning": "recorded a_⟂(t) of measurement cycle j"
+ },
+ {
+  "id": "p3_06",
+  "page": 3,
+  "latex": "$a(t)$",
+  "unicode": "a(t)",
+  "meaning_latex": "scalar trace along one axis",
+  "meaning": "scalar trace along one axis"
+ },
+ {
+  "id": "p3_07",
+  "page": 3,
+  "latex": "$\\vec{n} = (n_x, n_y)$",
+  "unicode": "n = (n_x, n_y)",
+  "meaning_latex": "fixed direction of the noise, $\\vec{a}(t) = a(t)\\,\\vec{n}$",
+  "meaning": "fixed direction of the noise, a(t) = a(t)n"
+ },
+ {
+  "id": "p3_08",
+  "page": 3,
+  "latex": "$M$",
+  "unicode": "M",
+  "meaning_latex": "number of random sinusoids in a trace",
+  "meaning": "number of random sinusoids in a trace"
+ },
+ {
+  "id": "p3_09",
+  "page": 3,
+  "latex": "$A_k$, $\\omega_k$, $\\varphi_k$",
+  "unicode": "A_k, ω_k, φ_k",
+  "meaning_latex": "amplitudes, frequencies, and phases of the sinusoids",
+  "meaning": "amplitudes, frequencies, and phases of the sinusoids"
+ },
+ {
+  "id": "p3_10",
+  "page": 3,
+  "latex": "$\\vec{n}_k = (\\cos\\vartheta_k, \\sin\\vartheta_k)$",
+  "unicode": "n_k = (cos ϑ_k, sin ϑ_k)",
+  "meaning_latex": "direction of the $k$-th sinusoid",
+  "meaning": "direction of the k-th sinusoid"
+ },
+ {
+  "id": "p3_11",
+  "page": 3,
+  "latex": "$f_k = \\omega_k/2\\pi$",
+  "unicode": "f_k = ω_k/2π",
+  "meaning_latex": "frequency of a sinusoid",
+  "meaning": "frequency of a sinusoid"
+ },
+ {
+  "id": "p3_12",
+  "page": 3,
+  "latex": "$f_{\\min}$, $f_{\\max}$",
+  "unicode": "f_min, f_max",
+  "meaning_latex": "band of the sinusoids",
+  "meaning": "band of the sinusoids"
+ },
+ {
+  "id": "p3_13",
+  "page": 3,
+  "latex": "$f^{\\mathrm{PSD}}_{\\min}$, $f^{\\mathrm{PSD}}_{\\max}$",
+  "unicode": "f_min^PSD, f_max^PSD",
+  "meaning_latex": "measured range of $S_{\\rm PSD}(f)$",
+  "meaning": "measured range of S_PSD(f)"
+ },
+ {
+  "id": "p3_14",
+  "page": 3,
+  "latex": "$f_{\\rm el}$",
+  "unicode": "f_el",
+  "meaning_latex": "frequency of the lowest elastic mode of the vessel",
+  "meaning": "frequency of the lowest elastic mode of the vessel"
+ },
+ {
+  "id": "p3_15",
+  "page": 3,
+  "latex": "$F_{\\rm el}(f)$",
+  "unicode": "F_el(f)",
+  "meaning_latex": "share of the power in the deformation",
+  "meaning": "share of the power in the deformation"
+ },
+ {
+  "id": "p3_16",
+  "page": 3,
+  "latex": "$f_{\\rm rb}$",
+  "unicode": "f_rb",
+  "meaning_latex": "frequency of the rigid-body motion",
+  "meaning": "frequency of the rigid-body motion"
+ },
+ {
+  "id": "p3_17",
+  "page": 3,
+  "latex": "$\\sigma_{\\rm rb}$",
+  "unicode": "σ_rb",
+  "meaning_latex": "rms acceleration of the rigid-body motion",
+  "meaning": "rms acceleration of the rigid-body motion"
+ },
+ {
+  "id": "p3_18",
+  "page": 3,
+  "latex": "$S_{\\rm rb}$",
+  "unicode": "S_rb",
+  "meaning_latex": "level of the continued density at $f_{\\rm rb}$",
+  "meaning": "level of the continued density at f_rb"
+ },
+ {
+  "id": "p3_19",
+  "page": 3,
+  "latex": "$\\xi$",
+  "unicode": "ξ",
+  "meaning_latex": "exponent of the continued density above $f_{\\rm rb}$",
+  "meaning": "exponent of the continued density above f_rb"
+ },
+ {
+  "id": "p3_20",
+  "page": 3,
+  "latex": "$p(f)$",
+  "unicode": "p(f)",
+  "meaning_latex": "sampling density of the frequencies $f_k$",
+  "meaning": "sampling density of the frequencies f_k"
+ },
+ {
+  "id": "p3_21",
+  "page": 3,
+  "latex": "$d \\in \\{1, 2\\}$",
+  "unicode": "d ∈ {1, 2}",
+  "meaning_latex": "number of axes that the noise fills",
+  "meaning": "number of axes that the noise fills"
+ },
+ {
+  "id": "p3_22",
+  "page": 3,
+  "latex": "$M_b$, $\\Delta f_b$",
+  "unicode": "M_b, Δf_b",
+  "meaning_latex": "sinusoids in, and width of, the $b$-th band",
+  "meaning": "sinusoids in, and width of, the b-th band"
+ },
+ {
+  "id": "p3_23",
+  "page": 3,
+  "latex": "$\\tilde{\\vec{u}}(t)$, $\\tilde{\\vec{a}}(t)$",
+  "unicode": "ũ(t), ã(t)",
+  "meaning_latex": "inertial velocity and acceleration of the ring center",
+  "meaning": "inertial velocity and acceleration of the ring center"
+ },
+ {
+  "id": "p3_24",
+  "page": 3,
+  "latex": "$\\tilde{\\vec{u}}_{F}(t)$",
+  "unicode": "ũ_F(t)",
+  "meaning_latex": "inertial velocity in the basis of frame $F$",
+  "meaning": "inertial velocity in the basis of frame F"
+ },
+ {
+  "id": "p3_25",
+  "page": 3,
+  "latex": "$\\tilde{\\vec{a}}_{F}(t) = (\\tilde{a}_{F,x}, \\tilde{a}_{F,y})$",
+  "unicode": "ã_F(t) = (ã_(F,x), ã_(F,y))",
+  "meaning_latex": "inertial acceleration in the basis of frame $F$",
+  "meaning": "inertial acceleration in the basis of frame F"
+ },
+ {
+  "id": "p3_26",
+  "page": 3,
+  "latex": "$\\omega_f$",
+  "unicode": "ω_f",
+  "meaning_latex": "frequency scale of the single-component estimate",
+  "meaning": "frequency scale of the single-component estimate"
+ },
+ {
+  "id": "p3_27",
+  "page": 3,
+  "latex": "$a_\\parallel(t) = \\tilde{\\vec{a}}_{\\ifr}\\cdot\\vec{e}_r(\\theta_0)$",
+  "unicode": "a_∥(t) = ã_i ⋅ e_r(θ₀)",
+  "meaning_latex": "inertial acceleration along the site axis",
+  "meaning": "inertial acceleration along the site axis"
+ },
+ {
+  "id": "p3_28",
+  "page": 3,
+  "latex": "$a_\\perp(t) = \\tilde{\\vec{a}}_{\\ifr}\\cdot\\vec{e}_\\theta(\\theta_0)$",
+  "unicode": "a_⟂(t) = ã_i ⋅ e_θ(θ₀)",
+  "meaning_latex": "inertial acceleration along the separation diameter",
+  "meaning": "inertial acceleration along the separation diameter"
+ },
+ {
+  "id": "p3_29",
+  "page": 3,
+  "latex": "$\\vec{b}(t)$",
+  "unicode": "b(t)",
+  "meaning_latex": "inertial acceleration of a translating vessel origin",
+  "meaning": "inertial acceleration of a translating vessel origin"
+ },
+ {
+  "id": "p3_30",
+  "page": 3,
+  "latex": "$\\dot{a}_\\perp$",
+  "unicode": "ȧ_⟂",
+  "meaning_latex": "drift rate of $a_\\perp(t)$ within an interrogation",
+  "meaning": "drift rate of a_⟂(t) within an interrogation"
+ },
+ {
+  "id": "p3_31",
+  "page": 3,
+  "latex": "$\\Omega_{\\rm eq}$",
+  "unicode": "Ω_eq",
+  "meaning_latex": "rotation rate equivalent to an acceleration",
+  "meaning": "rotation rate equivalent to an acceleration"
+ },
+ {
+  "id": "p3_32",
+  "page": 3,
+  "latex": "$S(f)$",
+  "unicode": "S(f)",
+  "meaning_latex": "power spectral density along any direction",
+  "meaning": "power spectral density along any direction"
+ },
+ {
+  "id": "p3_33",
+  "page": 3,
+  "latex": "$S_{\\rm PSD}(f)$",
+  "unicode": "S_PSD(f)",
+  "meaning_latex": "density of a platform spectrum, with its continuations",
+  "meaning": "density of a platform spectrum, with its continuations"
+ },
+ {
+  "id": "p3_34",
+  "page": 3,
+  "latex": "$S_\\perp(f)$",
+  "unicode": "S_⟂(f)",
+  "meaning_latex": "power spectral density of $a_\\perp(t)$",
+  "meaning": "power spectral density of a_⟂(t)"
+ },
+ {
+  "id": "p3_35",
+  "page": 3,
+  "latex": "$S_{ij}(f)$, $i, j \\in \\{x, y\\}$",
+  "unicode": "S_ij(f), i, j ∈ {x, y}",
+  "meaning_latex": "cross-spectral densities of the components $a_i(t)$",
+  "meaning": "cross-spectral densities of the components a_i(t)"
+ },
+ {
+  "id": "p3_36",
+  "page": 3,
+  "latex": "$G(f)$",
+  "unicode": "G(f)",
+  "meaning_latex": "window transform of $\\sin\\phi$",
+  "meaning": "window transform of sin ϕ"
+ },
+ {
+  "id": "p3_37",
+  "page": 3,
+  "latex": "$f_L = \\omega_0/2\\pi$",
+  "unicode": "f_L = ω₀/2π",
+  "meaning_latex": "``lock-in'' frequency",
+  "meaning": "“lock-in” frequency"
+ },
+ {
+  "id": "p3_38",
+  "page": 3,
+  "latex": "$\\mathcal{T}(f)$",
+  "unicode": "T(f)",
+  "meaning_latex": "amplitude transmissibility of an isolator",
+  "meaning": "amplitude transmissibility of an isolator"
+ },
+ {
+  "id": "p3_39",
+  "page": 3,
+  "latex": "$F(f) = |\\mathcal{T}(f)|^2$",
+  "unicode": "F(f) = |T(f)|²",
+  "meaning_latex": "power transfer function of an isolator",
+  "meaning": "power transfer function of an isolator"
+ },
+ {
+  "id": "p3_40",
+  "page": 3,
+  "latex": "$f_0$",
+  "unicode": "f₀",
+  "meaning_latex": "resonance frequency of an isolator",
+  "meaning": "resonance frequency of an isolator"
+ },
+ {
+  "id": "p3_41",
+  "page": 3,
+  "latex": "$Q$",
+  "unicode": "Q",
+  "meaning_latex": "quality factor of a viscous isolator",
+  "meaning": "quality factor of a viscous isolator"
+ },
+ {
+  "id": "p3_42",
+  "page": 3,
+  "latex": "$\\zeta$",
+  "unicode": "ζ",
+  "meaning_latex": "loss factor of a hysteretic isolator",
+  "meaning": "loss factor of a hysteretic isolator"
+ },
+ {
+  "id": "p3_43",
+  "page": 3,
+  "latex": "$v = \\omega_0 R$",
+  "unicode": "v = ω₀R",
+  "meaning_latex": "speed of the arms relative to the device",
+  "meaning": "speed of the arms relative to the device"
+ },
+ {
+  "id": "p3_44",
+  "page": 3,
+  "latex": "$a_L$",
+  "unicode": "a_L",
+  "meaning_latex": "amplitude of an acceleration at $f_L$",
+  "meaning": "amplitude of an acceleration at f_L"
+ },
+ {
+  "id": "p3_45",
+  "page": 3,
+  "latex": "$k_{\\rm eff}$",
+  "unicode": "k_eff",
+  "meaning_latex": "effective wave number of light pulses",
+  "meaning": "effective wave number of light pulses"
+ },
+ {
+  "id": "p4_00",
+  "page": 4,
+  "latex": "$\\kappa$",
+  "unicode": "κ",
+  "meaning_latex": "coherence of a witness sensor with the noise",
+  "meaning": "coherence of a witness sensor with the noise"
+ },
+ {
+  "id": "p4_01",
+  "page": 4,
+  "latex": "$\\hat{\\vec{r}} = (\\hat{x}, \\hat{y})$, $\\hat{\\vec{p}} = (\\hat{p}_x, \\hat{p}_y)$",
+  "unicode": "r̂ = (x̂, ŷ), p̂ = (p̂_x, p̂_y)",
+  "meaning_latex": "Cartesian position and momentum operators",
+  "meaning": "Cartesian position and momentum operators"
+ },
+ {
+  "id": "p4_02",
+  "page": 4,
+  "latex": "$\\hat{L}_z$",
+  "unicode": "L̂_z",
+  "meaning_latex": "angular momentum operator; on the ring, $\\hat{L}_z = \\hat{L}$",
+  "meaning": "angular momentum operator; on the ring, L̂_z = L̂"
+ },
+ {
+  "id": "p4_03",
+  "page": 4,
+  "latex": "$\\hat{r}$, $\\hat{\\theta}$",
+  "unicode": "r̂, θ̂",
+  "meaning_latex": "polar position operators of the ring reduction",
+  "meaning": "polar position operators of the ring reduction"
+ },
+ {
+  "id": "p4_04",
+  "page": 4,
+  "latex": "$\\hat{L} = -\\ii\\hbar\\,\\partial/\\partial\\theta$",
+  "unicode": "L̂ = −iℏ∂/∂θ",
+  "meaning_latex": "angular momentum operator on the ring",
+  "meaning": "angular momentum operator on the ring"
+ },
+ {
+  "id": "p4_05",
+  "page": 4,
+  "latex": "$\\Delta\\hat{\\theta} = \\hat{\\theta} - \\theta_0$",
+  "unicode": "Δθ̂ = θ̂ − θ₀",
+  "meaning_latex": "displacement of the wave packet from $\\theta_0$, lattice frame",
+  "meaning": "displacement of the wave packet from θ₀, lattice frame"
+ },
+ {
+  "id": "p4_06",
+  "page": 4,
+  "latex": "$\\hat{T}_r$, $\\ket{\\chi_0}$",
+  "unicode": "T̂_r, |χ₀⟩",
+  "meaning_latex": "radial kinetic operator and its ground state",
+  "meaning": "radial kinetic operator and its ground state"
+ },
+ {
+  "id": "p4_07",
+  "page": 4,
+  "latex": "$\\hat{K} = \\hat{L}^2/(2I)$",
+  "unicode": "K̂ = L̂²/(2I)",
+  "meaning_latex": "kinetic operator on the ring",
+  "meaning": "kinetic operator on the ring"
+ },
+ {
+  "id": "p4_08",
+  "page": 4,
+  "latex": "$\\hat{\\Pi}$",
+  "unicode": "Π̂",
+  "meaning_latex": "parity operator, $(\\hat{\\Pi}\\Psi)(\\theta) = \\Psi(-\\theta)$",
+  "meaning": "parity operator, (Π̂Ψ)(θ) = Ψ(−θ)"
+ },
+ {
+  "id": "p4_09",
+  "page": 4,
+  "latex": "$\\hat{\\Pi}_0$",
+  "unicode": "Π̂₀",
+  "meaning_latex": "reflection about the site axis, $(\\hat{\\Pi}_0\\Psi)(\\theta) = \\Psi(2\\theta_0 - \\theta)$",
+  "meaning": "reflection about the site axis, (Π̂₀Ψ)(θ) = Ψ(2θ₀ − θ)"
+ },
+ {
+  "id": "p4_10",
+  "page": 4,
+  "latex": "$\\hat{V}$",
+  "unicode": "V̂",
+  "meaning_latex": "boost by the angular momentum $I\\,\\Omega$",
+  "meaning": "boost by the angular momentum IΩ"
+ },
+ {
+  "id": "p4_11",
+  "page": 4,
+  "latex": "$\\ket{+}$, $\\ket{-}$",
+  "unicode": "|+⟩, |−⟩",
+  "meaning_latex": "the two spin states, carrying the ``$+$'' and ``$-$'' lattice",
+  "meaning": "the two spin states, carrying the “+” and “−” lattice"
+ },
+ {
+  "id": "p4_12",
+  "page": 4,
+  "latex": "$\\hat{U}_{\\pi/2}$",
+  "unicode": "Û_(π/2)",
+  "meaning_latex": "beam-splitter pulse",
+  "meaning": "beam-splitter pulse"
+ },
+ {
+  "id": "p4_13",
+  "page": 4,
+  "latex": "$\\Psi_0(\\theta)$",
+  "unicode": "Ψ₀(θ)",
+  "meaning_latex": "ground state of one well of $\\hat{K} + V_0\\cos(m\\hat{\\theta})$",
+  "meaning": "ground state of one well of K̂ + V₀cos(mθ̂)"
+ },
+ {
+  "id": "p4_14",
+  "page": 4,
+  "latex": "$E_0$",
+  "unicode": "E₀",
+  "meaning_latex": "energy of $\\Psi_0(\\theta)$",
+  "meaning": "energy of Ψ₀(θ)"
+ },
+ {
+  "id": "p4_15",
+  "page": 4,
+  "latex": "$\\Psi_{\\tilde{\\omega}}(\\theta)$",
+  "unicode": "Ψ_ω̃(θ)",
+  "meaning_latex": "moving ground state at the inertial rate $\\tilde{\\omega}$",
+  "meaning": "moving ground state at the inertial rate ω̃"
+ },
+ {
+  "id": "p4_16",
+  "page": 4,
+  "latex": "$\\Psi_T(\\theta)$",
+  "unicode": "Ψ_T(θ)",
+  "meaning_latex": "the ``$+$'' arm at $T$, propagated without $-\\Omega\\hat{L}$",
+  "meaning": "the “+” arm at T, propagated without −ΩL̂"
+ },
+ {
+  "id": "p4_17",
+  "page": 4,
+  "latex": "$P_{\\pm}$",
+  "unicode": "P_±",
+  "meaning_latex": "port populations",
+  "meaning": "port populations"
+ },
+ {
+  "id": "p4_18",
+  "page": 4,
+  "latex": "$\\eta$",
+  "unicode": "η",
+  "meaning_latex": "overlap of the arms at $T$",
+  "meaning": "overlap of the arms at T"
+ },
+ {
+  "id": "p4_19",
+  "page": 4,
+  "latex": "$\\eta_0$",
+  "unicode": "η₀",
+  "meaning_latex": "overlap of the arms with the Sagnac factor split off",
+  "meaning": "overlap of the arms with the Sagnac factor split off"
+ },
+ {
+  "id": "p4_20",
+  "page": 4,
+  "latex": "$\\bar{P}_-$",
+  "unicode": "P̄₋",
+  "meaning_latex": "port population of the antipodal atom",
+  "meaning": "port population of the antipodal atom"
+ },
+ {
+  "id": "p4_21",
+  "page": 4,
+  "latex": "$\\bar{\\eta}$",
+  "unicode": "η̄",
+  "meaning_latex": "overlap of the arms of the antipodal atom",
+  "meaning": "overlap of the arms of the antipodal atom"
+ },
+ {
+  "id": "p4_22",
+  "page": 4,
+  "latex": "$x$, $\\bar{x} \\in \\{0, 1\\}$",
+  "unicode": "x, x̄ ∈ {0, 1}",
+  "meaning_latex": "single-atom measurement outcomes",
+  "meaning": "single-atom measurement outcomes"
+ },
+ {
+  "id": "p4_23",
+  "page": 4,
+  "latex": "$\\mathcal{F}$",
+  "unicode": "F",
+  "meaning_latex": "Fisher information on $\\Delta\\Phi_S$ per measurement cycle",
+  "meaning": "Fisher information on ΔΦ_S per measurement cycle"
+ },
+ {
+  "id": "p4_24",
+  "page": 4,
+  "latex": "$\\sigma_2$",
+  "unicode": "σ₂",
+  "meaning_latex": "rms of the quadratic noise phase $\\Delta\\Phi_{W,2}$",
+  "meaning": "rms of the quadratic noise phase ΔΦ_(W,2)"
+ },
+ {
+  "id": "p4_25",
+  "page": 4,
+  "latex": "$\\hat{H}^{(\\pm)}_{F}(t)$, $\\Psi^{(\\pm)}_{F}(\\theta, t)$",
+  "unicode": "Ĥ_F^(±)(t), Ψ_F^(±)(θ, t)",
+  "meaning_latex": "Hamiltonian and wave function of spin ``$\\pm$'' in frame $F$",
+  "meaning": "Hamiltonian and wave function of spin “±” in frame F"
+ },
+ {
+  "id": "p4_26",
+  "page": 4,
+  "latex": "$\\Psi^{(\\pm)}(\\theta, t)$",
+  "unicode": "Ψ^(±)(θ, t)",
+  "meaning_latex": "wave function of the ``$\\pm$'' arm in its lattice frame",
+  "meaning": "wave function of the “±” arm in its lattice frame"
+ },
+ {
+  "id": "p4_27",
+  "page": 4,
+  "latex": "$\\hat{H}^{(\\pm)}_{\\ifr,\\rm ring}(t)$",
+  "unicode": "Ĥ_(i,ring)^(±)(t)",
+  "meaning_latex": "ring-reduced instrument Hamiltonian",
+  "meaning": "ring-reduced instrument Hamiltonian"
+ },
+ {
+  "id": "p4_28",
+  "page": 4,
+  "latex": "$\\hat{H}^{(\\pm)}_{T}(t)$, $\\hat{H}^{(\\pm)}_{TB}(t)$",
+  "unicode": "Ĥ_T^(±)(t), Ĥ_TB^(±)(t)",
+  "meaning_latex": "intermediate Hamiltonians after $\\hat{T}$, and after $\\hat{T}$ and $\\hat{B}$",
+  "meaning": "intermediate Hamiltonians after T̂, and after T̂ and B̂"
+ },
+ {
+  "id": "p4_29",
+  "page": 4,
+  "latex": "$\\hat{H}^{(\\pm)}_{\\lrf,0}(t)$",
+  "unicode": "Ĥ_(l,0)^(±)(t)",
+  "meaning_latex": "lattice-frame Hamiltonian without $-\\Omega\\hat{L}$",
+  "meaning": "lattice-frame Hamiltonian without −ΩL̂"
+ },
+ {
+  "id": "p4_30",
+  "page": 4,
+  "latex": "$W_{\\ifr}(\\hat{\\theta}, t)$",
+  "unicode": "W_i(θ̂, t)",
+  "meaning_latex": "ring-reduced noise potential in the instrument frame",
+  "meaning": "ring-reduced noise potential in the instrument frame"
+ },
+ {
+  "id": "p4_31",
+  "page": 4,
+  "latex": "$W^{(\\pm)}_{\\lrf}(\\hat{\\theta}, t)$",
+  "unicode": "W_l^(±)(θ̂, t)",
+  "meaning_latex": "ring-reduced noise potential in the lattice frame",
+  "meaning": "ring-reduced noise potential in the lattice frame"
+ },
+ {
+  "id": "p4_32",
+  "page": 4,
+  "latex": "$W_{\\rm c}(t)$, $W_{\\rm d}(t)$",
+  "unicode": "W_c(t), W_d(t)",
+  "meaning_latex": "common- and differential-mode noise potential",
+  "meaning": "common- and differential-mode noise potential"
+ },
+ {
+  "id": "p4_33",
+  "page": 4,
+  "latex": "$\\hat{U}_{F}(t)$",
+  "unicode": "Û_F(t)",
+  "meaning_latex": "unitary into frame $F$ from the preceding frame",
+  "meaning": "unitary into frame F from the preceding frame"
+ },
+ {
+  "id": "p4_34",
+  "page": 4,
+  "latex": "$\\hat{T}(t)$",
+  "unicode": "T̂(t)",
+  "meaning_latex": "translation, factor of $\\hat{U}_{\\ifr}$",
+  "meaning": "translation, factor of Û_i"
+ },
+ {
+  "id": "p4_35",
+  "page": 4,
+  "latex": "$\\hat{B}(t)$",
+  "unicode": "B̂(t)",
+  "meaning_latex": "Galilean boost, factor of $\\hat{U}_{\\ifr}$",
+  "meaning": "Galilean boost, factor of Û_i"
+ },
+ {
+  "id": "p4_36",
+  "page": 4,
+  "latex": "$\\hat{U}_{\\mathrm{rot}}(t)$",
+  "unicode": "Û_rot(t)",
+  "meaning_latex": "counter-rotation, factor of $\\hat{U}_{\\ifr}$",
+  "meaning": "counter-rotation, factor of Û_i"
+ },
+ {
+  "id": "p4_37",
+  "page": 4,
+  "latex": "$\\hat{U}^{(\\pm)}(t)$",
+  "unicode": "Û^(±)(t)",
+  "meaning_latex": "lattice-frame propagator",
+  "meaning": "lattice-frame propagator"
+ },
+ {
+  "id": "p4_38",
+  "page": 4,
+  "latex": "$\\hat{U}^{(\\pm)}_0(t)$",
+  "unicode": "Û₀^(±)(t)",
+  "meaning_latex": "lattice-frame propagator without $-\\Omega\\hat{L}$",
+  "meaning": "lattice-frame propagator without −ΩL̂"
+ },
+ {
+  "id": "p4_39",
+  "page": 4,
+  "latex": "$\\hat{U}^{(\\pm)}_{\\rm mirror}(T)$",
+  "unicode": "Û_mirror^(±)(T)",
+  "meaning_latex": "propagator of the mirror convention",
+  "meaning": "propagator of the mirror convention"
+ }
+]

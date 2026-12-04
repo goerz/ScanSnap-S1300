@@ -9,3 +9,8 @@ SPDX-License-Identifier = "MIT"
 path = ["Calibration/charts/**"]
 SPDX-FileCopyrightText = "2026 Michael Goerz"
 SPDX-License-Identifier = "MIT OR CC-BY-4.0"
+
+[[annotations]]
+path = ["Tests/Fixtures/**"]
+SPDX-FileCopyrightText = "2026 Michael Goerz"
+SPDX-License-Identifier = "MIT OR CC-BY-4.0"
