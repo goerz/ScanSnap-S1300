@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 Michael Goerz
+# SPDX-License-Identifier: MIT
+#
+# Lint and the ungated unit tests. The gated tests (recorded scans, the
+# language model, long sessions, the scanner) need private data or Apple
+# Intelligence and run only locally, with `make check` and FIXTURES set.
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reuse:
+    name: REUSE and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: REUSE lint
+        uses: fsfe/reuse-action@v6
+      - name: Python scripts compile
+        run: python3 -m py_compile $(git ls-files '*.py')
+
+  swift:
+    name: Lint and test (macOS 27)
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      # The Xcode whose Swift matches the Command Line Tools 27.2 used
+      # locally, so `make lint` sees the same warnings.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: |
+          sw_vers
+          swift --version
+      - name: Lint (no compiler warnings)
+        run: make lint
+      - name: Test
+        run: make test

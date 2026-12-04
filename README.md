@@ -1,5 +1,7 @@
 # ScanSnap-S1300
 
+[![CI](https://github.com/goerz/ScanSnap-S1300/actions/workflows/ci.yml/badge.svg)](https://github.com/goerz/ScanSnap-S1300/actions/workflows/ci.yml)
+
 A command-line replacement `scansnap` for ScanSnap Manager, for one scanner: the Fujitsu ScanSnap S1300 (USB `04c5:11ed`) on an Apple silicon Mac. It talks to the scanner directly over USB, cleans up the pages (crop, deskew, white paper, black-and-white where that suffices), adds a text layer with Apple's on-device OCR, and proposes a file name from the content with the on-device language model. Nothing leaves the machine, and it runs no external programs.
 
 **Status:** in daily use with one S1300, tested on that unit only. A session scans sheets as they are fed (one side or both), crops and straightens each page, snaps it to its size, flattens white paper, and stores each page as black and white, gray, or color as its content needs. The saved PDF gets a searchable text layer from on-device recognition, and the file is named from its content, continuing the series of names in the destination folder. Sessions are kept, so a scan can be processed again with other settings. Other ScanSnap models are not supported.
