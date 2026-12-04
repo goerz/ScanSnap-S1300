@@ -207,8 +207,9 @@ public struct NameRules: Sendable, Equatable {
 extension DateCandidate {
     /// The date of a rule's name, by a fixed rule and not by the model: the
     /// first date in the upper third of the first page, else the first date
-    /// found; nil for the scan date.
+    /// on that page; nil for the scan date. A date found only on a later
+    /// page is boilerplate (terms, instructions) more often than not.
     public static func ruleDate(_ dates: [DateCandidate], firstPage: Int) -> DateCandidate? {
-        dates.first { $0.page == firstPage && $0.top } ?? dates.first
+        dates.first { $0.page == firstPage && $0.top } ?? dates.first { $0.page == firstPage }
     }
 }

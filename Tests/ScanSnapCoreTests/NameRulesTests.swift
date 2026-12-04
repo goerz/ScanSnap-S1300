@@ -117,6 +117,17 @@ private func defaults() throws -> Settings {
         #expect(try NameRules.load(url).rules.isEmpty)
     }
 
+    @Test func aRuleTakesItsDateFromTheFirstPage() {
+        func date(_ day: Int, page: Int, top: Bool) -> DateCandidate {
+            DateCandidate(year: 2026, month: 3, day: day, page: page, top: top)
+        }
+        // The first page is the first that is not blank (here page 2).
+        #expect(DateCandidate.ruleDate([date(1, page: 2, top: false), date(2, page: 2, top: true)], firstPage: 2)?.day == 2)
+        #expect(DateCandidate.ruleDate([date(1, page: 2, top: false), date(3, page: 3, top: true)], firstPage: 2)?.day == 1)
+        // A date found only on a later page is not taken: the scan date is.
+        #expect(DateCandidate.ruleDate([date(3, page: 3, top: true)], firstPage: 2) == nil)
+    }
+
     @Test func folderYearIsForRulesOnly() {
         #expect(throws: NameTemplate.ParseError.self) { try NameTemplate(parsing: "{folder_year}_{title}") }
         #expect((try? NameTemplate(parsing: "{folder_year}_x", rules: true)) != nil)
