@@ -239,8 +239,10 @@ Default: `8`. One of `8`, `4`, `2`.
 
 The bits per pixel of gray pages: 4 bits give 16 shades of gray, 2 bits give 4. Fewer shades make smaller files for pages that need some gray but no smooth tones, such as forms with shaded boxes or pencil notes. In a PDF, such pages are stored with 4 or 2 bits per pixel and compressed with Flate, since JPEG has no form with fewer than 8 bits, so `output.pdf.color_compression` and `output.pdf.quality` do not apply to them. PNG and TIFF files keep the 16 or 4 shades in 8-bit samples (macOS's image writer stores gray with 8 bits), and JPEG files get the shades with JPEG's usual artifacts. Color pages always have 8 bits per channel, and black-and-white pages 1 bit.
 
+`2` is the setting that shrinks files: on a six-page gray letter, 8 bits as JPEG came to 4.5 MB, 4 bits to 3.7 MB, and 2 bits to 1.0 MB. Four bits save little, because the paper's grain still varies in all 16 shades and Flate compresses it poorly.
+
 ```toml
-depth = 4
+depth = 2
 ```
 
 ### `image.background`
