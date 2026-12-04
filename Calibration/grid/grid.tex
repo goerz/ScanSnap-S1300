@@ -1,0 +1,90 @@
+% SPDX-FileCopyrightText: 2026 Michael Goerz
+% SPDX-License-Identifier: MIT
+%
+% A millimeter grid on US Letter or A4, two pages (side A and side B), as a
+% target for measuring how the scanner maps a sheet: shear per head, scale
+% across and along the feed, and how lines bend along the feed. See README.md.
+% Build: `make` in this folder, or lualatex grid.tex (Letter) and
+% lualatex -jobname=scansnap-grid-a4 "\def\papersize{a4}\input{grid.tex}" (A4).
+\providecommand{\papersize}{letter}
+\documentclass{article}
+\def\letterpaper{letter}
+\ifx\papersize\letterpaper
+  \def\pw{215.9}\def\ph{279.4}\def\papername{US Letter}
+\else
+  \def\pw{210}\def\ph{297}\def\papername{A4}
+\fi
+\usepackage[paperwidth=\pw mm,paperheight=\ph mm,margin=0mm]{geometry}
+\usepackage{fontspec}
+\usepackage{tikz}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+
+% The grid: 190 mm wide and 250 mm tall, centered on the page.
+\newcommand{\gridwidth}{190}
+\newcommand{\gridheight}{250}
+% The left and top edges of the grid, in mm from the paper's edges.
+\pgfmathsetmacro{\ox}{(\pw-\gridwidth)/2}
+\pgfmathsetmacro{\oy}{(\ph-\gridheight)/2}
+% The right and bottom margins' marks, and the middle of the page.
+\pgfmathsetmacro{\rx}{\pw-7}
+\pgfmathsetmacro{\by}{\ph-5}
+\pgfmathsetmacro{\bt}{\ph-9}
+\pgfmathsetmacro{\bn}{\ph-7}
+\pgfmathsetmacro{\mx}{\pw/2}
+\pgfmathsetmacro{\cut}{min(\pw,\ph)}
+
+\newcommand{\lineweight}[1]{% the weight of line number #1
+  \pgfmathtruncatemacro{\ten}{mod(#1,10)}%
+  \pgfmathtruncatemacro{\five}{mod(#1,5)}%
+  \ifnum\ten=0 \def\w{0.35}\else\ifnum\five=0 \def\w{0.2}\else\def\w{0.1}\fi\fi}
+
+% #1: the side's letter, #2: 1 or 2 (the number of bars in the top margin)
+\newcommand{\gridpage}[2]{%
+\begin{tikzpicture}[remember picture, overlay]
+\begin{scope}[shift={(current page.north west)}, x=1mm, y=-1mm, line cap=butt]
+  % lines along the sheet and across it
+  \foreach \i in {0,...,\gridwidth} {
+    \lineweight{\i}
+    \draw[line width=\w mm] (\ox+\i, \oy-0.175) -- (\ox+\i, \oy+\gridheight+0.175);
+  }
+  \foreach \j in {0,...,\gridheight} {
+    \lineweight{\j}
+    \draw[line width=\w mm] (\ox-0.175, \oy+\j) -- (\ox+\gridwidth+0.175, \oy+\j);
+  }
+  % numbers at every 10 mm, on all four sides
+  \foreach \i in {0,10,...,\gridwidth} {
+    \node[anchor=south, inner sep=0pt, font=\sffamily\fontsize{5}{5}\selectfont] at (\ox+\i, \oy-1.0) {\i};
+    \node[anchor=north, inner sep=0pt, font=\sffamily\fontsize{5}{5}\selectfont] at (\ox+\i, \oy+\gridheight+1.0) {\i};
+  }
+  \foreach \j in {0,10,...,\gridheight} {
+    \node[anchor=east, inner sep=0pt, font=\sffamily\fontsize{5}{5}\selectfont] at (\ox-1.0, \oy+\j) {\j};
+    \node[anchor=west, inner sep=0pt, font=\sffamily\fontsize{5}{5}\selectfont] at (\ox+\gridwidth+1.0, \oy+\j) {\j};
+  }
+  % corner marks: a square at the top left, a disk at the top right, a
+  % triangle at the bottom left, nothing at the bottom right
+  \fill (5, 5) rectangle (9, 9);
+  \fill (\rx, 7) circle [radius=2];
+  \fill (5, \by) -- (9, \by) -- (5, \bt) -- cycle;
+  % the side: one bar for A, two for B
+  \fill (\mx-3, 5.5) rectangle (\mx+3, 7.5);
+  \ifnum#2=2 \fill (\mx-3, 8.5) rectangle (\mx+3, 10.5);\fi
+  \node[anchor=west, inner sep=0pt, font=\sffamily\bfseries\fontsize{9}{9}\selectfont] at (30, 7.5) {SIDE #1 \quad TOP};
+  \node[anchor=east, inner sep=0pt, font=\sffamily\fontsize{6}{6}\selectfont] at (185, 7.5) {feed this edge first, then the opposite edge};
+  % marks for an optional cut to a square, as long as the paper is wide
+  % (side A only)
+  \ifnum#2=1
+    \draw[line width=0.2mm] (4.5, \cut) -- (8, \cut);
+    \draw[line width=0.2mm] (\pw-8, \cut) -- (\pw-4.5, \cut);
+  \fi
+  \node[anchor=west, inner sep=0pt, font=\sffamily\fontsize{5.5}{5.5}\selectfont] at (20, \bn)
+    {scansnap grid target, 2026-12-04, \papername. Grid 190 mm by 250 mm, lines every 1 mm (0.1 mm wide), 5 mm (0.2 mm), and 10 mm (0.35 mm). Print at 100 percent.};
+\end{scope}
+\end{tikzpicture}%
+}
+
+\begin{document}
+\gridpage{A}{1}
+\newpage
+\gridpage{B}{2}
+\end{document}

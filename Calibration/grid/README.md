@@ -1,0 +1,37 @@
+<!--
+SPDX-FileCopyrightText: 2026 Michael Goerz
+SPDX-License-Identifier: MIT OR CC-BY-4.0
+-->
+
+# Geometry target: a millimeter grid
+
+A printed millimeter grid for measuring how this scanner unit maps a sheet. Scanned on both heads and in several orientations, it gives the shear of each head (the angle between its scan lines and the feed), the scale across the feed (the sensor's pixel pitch), the scale along the feed (how far the rollers advance the paper per line), and how straight lines bend along the feed. The results go into `~/.config/scansnap/calibration/geometry.toml`, which `scansnap` reads when it straightens and sizes a page.
+
+## What is here
+
+- `grid.tex`: the source, for LuaLaTeX with TikZ. One file makes both paper sizes.
+- `scansnap-grid-letter.pdf` and `scansnap-grid-a4.pdf`: the built targets, two pages each (side A and side B).
+- `check.py`: renders a target at 1200 dpi and measures its lines, as a check of the PDF itself: `uv run check.py scansnap-grid-letter.pdf OUTPUT_FOLDER` prints the line count, span, and pitch error of each page, and writes previews to `OUTPUT_FOLDER`.
+- `Makefile`: `make` rebuilds both PDFs from `grid.tex`.
+
+The grid is 190 mm wide and 250 mm tall on both paper sizes, centered on the page, with a line every 1 mm (0.1 mm wide), heavier lines every 5 mm (0.2 mm), and the heaviest every 10 mm (0.35 mm), numbered every 10 mm on all four sides. The corners carry marks that tell the orientation in a scan: a square at the top left, a disk at the top right, a triangle at the bottom left, and nothing at the bottom right. One bar in the top margin marks side A, two bars side B. Side A also has two short marks at the height of the paper's width, for cutting the sheet to a square.
+
+## Printing
+
+Print at 100 percent on both sides of one sheet, flipping on the long edge. Print dialogs scale to fit by default, which shrinks the grid by a few percent, so print from the command line instead:
+
+```sh
+lp -o print-scaling=none -o sides=two-sided-long-edge scansnap-grid-letter.pdf
+```
+
+A laser print is not a length standard. Printers are often 0.5 to 1 percent off along their own feed, which is the size of the effect being measured. Measure the printed grid with a good ruler, 190 mm across and 250 mm along, and write the two lengths down with the scans. The scans then separate the printer's error from the scanner's: an error of the print turns with the sheet, and an error of the scanner stays in the scanner's frame.
+
+## Scanning
+
+Scan at 300 dpi with the raw pages kept (`output.keep_raw = "always"`), duplex, blank pages kept, without recognition. Feed the sheet short edge first in all four ways: side A up with the top edge leading, side A up with the bottom edge leading, and the same twice with side B up. Each feed is one press of the Scan button, and all four can go into one session. Write down which feed was which.
+
+Cut to a square (along the marks on side A), the sheet can also be fed turned by 90 degrees, so that the 190 mm lines run across the feed instead of along it. That measures each axis of the print once across the feed, where the scanner's pixel pitch is its own ruler.
+
+## Analysis
+
+The analysis script is not in the repository yet. It will find the grid lines in the raw pages, fit the two line families per head and feed, and write `geometry.toml`.

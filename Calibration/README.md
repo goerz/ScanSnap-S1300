@@ -16,6 +16,7 @@ A color target for characterizing the S1300's two sensor heads, printed by a pho
   - `chart_A.png`, `chart_B.png`, `chart_C.png`: the files sent to the lab.
   - `patches.csv`: the predicted color of every patch.
   - `manifest.txt`: the profile's md5, summary statistics, and the md5 of each output file.
+- `grid/`: a printable millimeter grid for measuring the scanner's geometry (shear, scale, and bend); see `grid/README.md`.
 
 The predictions are valid only for the exact files the lab printed, so a chart set is never edited or regenerated in place. A set made from a different profile gets a new folder (for example `nations-lustre-2`), and each set's `manifest.txt` records the profile it was made for.
 
