@@ -99,7 +99,7 @@ directory = "~/Pictures/ScanSnap"
 template = "{date}_{title}"
 ```
 
-`scansnap --show-config` is the complete reference: it prints every key with its value, where the value came from, and the values it allows, as a TOML file you can save and edit as a profile. `scansnap --list-profiles` lists the profiles. Any key can be set for one run with `-s SECTION.KEY=VALUE`, and the common ones have their own options (`--mono`, `-r 600`, `--simplex`, ...; see `scansnap --help`).
+`scansnap --show-config` is the complete reference: it prints every key with its value, where the value came from, and the values it allows, as a TOML file you can save and edit as a profile. `scansnap --list-profiles` lists the profiles, and `scansnap --list-sizes` the size names, including those you define in `~/.config/scansnap/sizes.toml` ([details](Docs/configuration.md#size-names-of-your-own)). Any key can be set for one run with `-s SECTION.KEY=VALUE`, and the common ones have their own options (`--mono`, `-r 600`, `--simplex`, ...; see `scansnap --help`).
 
 ## Geometry calibration
 

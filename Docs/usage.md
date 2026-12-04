@@ -74,6 +74,7 @@ Settings come from the built-in defaults, then the profile, then the command lin
 | `--no-wait` | Exit with status 3 if the scanner is not connected, instead of waiting | |
 | `--show-config` | Print the resolved settings as a TOML profile, with where each value came from, and exit | |
 | `--list-profiles` | List the profiles with their descriptions, and exit | |
+| `--list-sizes` | List the size names with their sizes and where each comes from (built in or `sizes.toml`), and exit | |
 | `-q`, `--quiet` | Print only warnings and errors | |
 | `-v`, `--verbose` | Print processing details, including where the proposed name's form came from | |
 | `--version`, `-h`, `--help` | | |

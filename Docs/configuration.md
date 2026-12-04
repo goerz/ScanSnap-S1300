@@ -9,6 +9,7 @@ The configuration lives in `~/.config/scansnap/`:
 ```
 ~/.config/scansnap/
 ├── default.toml            the profile used without --profile
+├── sizes.toml              size names of your own (see "Size names of your own")
 ├── profiles/
 │   ├── photos.toml         used with --profile photos
 │   └── receipts.toml
@@ -68,7 +69,22 @@ Rename the copy to give the profile another name, and edit it to suit, for insta
 
 Lengths are strings with a unit: `"10mm"`, `"1.5cm"`, `"0.25in"`, `"12pt"`. Zero needs none: `"0"`.
 
-Paper sizes are names or custom sizes. The built-in names are those of ScanSnap Manager, `letter` (8.5 × 11 in), `legal` (8.5 × 14 in), `a4` (210 × 297 mm), `a5` (148 × 210 mm), `a6` (105 × 148 mm), `b5` (182 × 257 mm, JIS), `b6` (128 × 182 mm, JIS), `postcard` (100 × 148 mm), and `business-card` (55 × 90 mm), and in addition `half-letter` (5.5 × 8.5 in), the index cards `index-3x5`, `index-4x6`, and `index-5x8` (3 × 5, 4 × 6, and 5 × 8 in), and `credit-card` (53.98 × 85.6 mm, the ID-1 size of ISO/IEC 7810). Each is upright, its width the shorter side. A custom size is `"WIDTH x HEIGHT"` with units, such as `"100mm x 148mm"` or `"6in x 2.75in"`. A size must fit the scanner: at most 8.5 in (216 mm) wide.
+Paper sizes are names or custom sizes. The built-in names are those of ScanSnap Manager, `letter` (8.5 × 11 in), `legal` (8.5 × 14 in), `a4` (210 × 297 mm), `a5` (148 × 210 mm), `a6` (105 × 148 mm), `b5` (182 × 257 mm, JIS), `b6` (128 × 182 mm, JIS), `postcard` (100 × 148 mm), and `business-card` (55 × 90 mm), and in addition `half-letter` (5.5 × 8.5 in), the index cards `index-3x5`, `index-4x6`, and `index-5x8` (3 × 5, 4 × 6, and 5 × 8 in), and `credit-card` (53.98 × 85.6 mm, the ID-1 size of ISO/IEC 7810). Each is upright, its width the shorter side. A custom size is `"WIDTH x HEIGHT"` with units, such as `"100mm x 148mm"` or `"6in x 2.75in"`. A size must fit the scanner: at most 8.5 in (216 mm) wide. More names can be defined in `sizes.toml`.
+
+### Size names of your own
+
+The optional file `~/.config/scansnap/sizes.toml` gives names to sizes you scan often, one line per size:
+
+```toml
+check = "6in x 2.75in"
+photo-5x7 = "5in x 7in"
+```
+
+A name is made of lowercase letters, digits, and hyphens, and begins with a letter; `auto` cannot be a name. The value is a custom size that fits the scanner as written, not another name. A name from the file works wherever a built-in name does: in `page.size` and `page.snap` of every profile, and with `--paper` and `--set`. A name that is also built in replaces the built-in size. A profile that uses a name from the file works only where the file has that name, so a profile meant for others should use built-in names or custom sizes.
+
+The file is read at every start. A wrong line stops the run with an error that names the file, the name, and the reason, as a wrong `names.toml` does, and a size name that is not known lists the built-in names and those of the file.
+
+`scansnap --list-sizes` lists every name with its size in inches and millimeters and where it comes from: built in, `sizes.toml`, or `sizes.toml` in place of a built-in size. `--show-config` lists the names among the values `page.size` and `page.snap` allow, and ends with the number of sizes in the file. The example [examples/sizes.toml](examples/sizes.toml) defines 16 common sizes (checks, cards, photo prints, paper, and envelopes) to copy from.
 
 ### Keys that are not built yet
 
@@ -152,7 +168,7 @@ finish_on_close = false
 
 ### `page.size`
 
-Default: `"auto"`. `"auto"`, a size name, or a custom size.
+Default: `"auto"`. `"auto"`, a size name (built in or from `sizes.toml`), or a custom size.
 
 With `"auto"`, each sheet is found against the scanner's gray backing and cropped to its own outline, so a letter and a check can share one document, each at its size. Tinted and dark paper are found as well as white, and nothing of the sheet is cut away, including print at its very edge. A fixed size gives every page exactly that size: the sheet is found, straightened, cropped, turned upright, and cleaned as with `"auto"`, and only then placed in the middle of a white page of the fixed size, or cut to it around its middle where it is larger. Both sides of a sheet are placed alike. The size is upright as named (letter is 8.5 × 11 in) wherever the page fits that way, so a check or a receipt comes out upright in the middle of an upright letter page; it is turned only for a page that fits turned and not as written, such as a letter sheet lying sideways. A page within `page.snap_tolerance` of the size is that size. The padding is white in every mode. Use a fixed size when every page must come out the same, such as a document of letter pages from a stack of letters, checks, and receipts. The option `--paper` sets this key.
 
@@ -162,7 +178,7 @@ size = "a4"
 
 ### `page.snap`
 
-Default: `["letter", "legal", "a4", "a5"]`. A list of size names or custom sizes.
+Default: `["letter", "legal", "a4", "a5"]`. A list of size names (built in or from `sizes.toml`) or custom sizes.
 
 With `page.size = "auto"`, a sheet found within `page.snap_tolerance` of one of these sizes comes out at exactly that size, in whichever orientation it was fed. The page is rescaled along the feed direction rather than cropped, because the small excess length is the feed's own error. Both sides of a sheet get the same size. Add the sizes you scan often, such as `"6in x 2.75in"` for US personal checks; an empty list keeps every sheet at its measured size. The widths in this list also decide which sheets `scan.multifeed` checks.
 
