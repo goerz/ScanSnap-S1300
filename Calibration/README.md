@@ -53,16 +53,19 @@ The predicted paper white is L 92.3, a 1.2, b −6.2. The negative b* comes from
 When the prints arrive:
 
 1. Feed one print by itself first, on AC power, as a test that photo paper survives the paper path. If it jams or scratches, stop.
-2. Scan each print at 300 dpi with raw pages kept, once face down (front head) and once face up (back head). Repeat at two or three positions across the feeder (left, center, right), so that each head sees patches over most of its width.
-3. Write down which session folder belongs to which print, head, and position.
+2. Scan each print at 300 dpi with raw pages kept, always short edge first, once face down (front head) and once face up (back head). Feed it once with the top (title line) leading and once with the bottom leading. Repeat at two or three positions across the feeder (left, center, right), so that each head sees patches over most of its width.
+3. Write down which session folder belongs to which print, head, leading edge, and position.
+
+The two leading edges matter because the front head reads the first 8 to 10 mm of a paper sheet too dark, by up to 18 counts, likely because the leading edge does not yet lie flat. Fed short edge first, every patch is at least once far from the leading edge. Fed sideways, the first patch column (centers at 12.3 mm) would sit inside that band.
 
 The analysis is not written yet. Planned steps:
 
 1. Apply the per-column correction from a blank sheet to the raw pages first, so that the fit does not absorb column position.
 2. Find the four corner squares, map the `x_mm`, `y_mm` centers into the scan, and average the central 3 to 4 mm of each patch.
-3. Check the shared patches across the three prints and the positions, as a measure of print and scanner consistency.
-4. Fit, per head, three tone curves from the neutral ramp and a 3×3 matrix to XYZ over all patches, weighting by `engine_spread_dE00` and leaving out paper white. The fit stays a matrix rather than a 3-D lookup table, because three narrow LEDs see different materials differently, and a table fitted to photo dyes would carry over badly to toner and inkjet.
-5. Compare the residuals against `L`, `a`, `b` and against `L_rel`, `a_rel`, `b_rel`, to see which intent the lab actually used.
+3. Compare each patch between the top-leading and bottom-leading feeds. The difference near either short edge measures the leading-edge band on photo paper, for each head. Leave patches within 12 mm of the leading edge out of the fit unless that difference shows the band is absent.
+4. Check the shared patches across the three prints and the positions, as a measure of print and scanner consistency.
+5. Fit, per head, three tone curves from the neutral ramp and a 3×3 matrix to XYZ over all patches, weighting by `engine_spread_dE00` and leaving out paper white. The fit stays a matrix rather than a 3-D lookup table, because three narrow LEDs see different materials differently, and a table fitted to photo dyes would carry over badly to toner and inkjet.
+6. Compare the residuals against `L`, `a`, `b` and against `L_rel`, `a_rel`, `b_rel`, to see which intent the lab actually used.
 
 The result (curves and matrices per head, with a record of the scanner settings they were measured under) is meant for the calibration file of a later `scansnap --calibrate`.
 
