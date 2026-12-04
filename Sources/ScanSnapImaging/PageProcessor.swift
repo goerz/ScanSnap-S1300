@@ -134,11 +134,15 @@ public struct PageProcessor: Sendable {
         /// A side without ink: its text peak was dropped, and the edges
         /// straighten it.
         var withoutInk = false
+        /// For the dewarp, the top and bottom edges of a sheet as wide as
+        /// the frame, which has no outline.
+        var ends: SheetOutline? = nil
     }
 
-    /// The outline of one side, when cropping or deskewing needs it.
+    /// The outline of one side, when cropping, deskewing, or the dewarp
+    /// needs it.
     public func outline(_ raw: RasterPage, side: Side) -> SheetOutline? {
-        page.crop || page.deskew != .off ? SheetDetector.detect(raw, side: side) : nil
+        page.crop || page.deskew != .off || page.dewarp ? SheetDetector.detect(raw, side: side, traceSides: page.dewarp) : nil
     }
 
     /// Streaks, the edge band, and the orientation of one side. `outline`
@@ -214,8 +218,14 @@ public struct PageProcessor: Sendable {
                 details.append("no clear text lines")
             }
         }
-        return Analysis(side: side, original: original, raw: raw, outline: outline, band: band, streaks: streaks,
-                        details: details, rotation: rotation, fixed: fixed, textAngle: textAngle)
+        var analysis = Analysis(side: side, original: original, raw: raw, outline: outline, band: band, streaks: streaks,
+                                details: details, rotation: rotation, fixed: fixed, textAngle: textAngle)
+        // A sheet as wide as the frame has no outline; the dewarp can still
+        // go by its top and bottom edges.
+        if page.dewarp, outline.map({ o in o.edges.keys.allSatisfy { o.borrowed.contains($0) } }) ?? true {
+            analysis.ends = SheetDetector.ends(original, side: side)
+        }
+        return analysis
     }
 
     /// Both sides of a sheet up to their continuous-tone pages. The sides
@@ -286,7 +296,9 @@ public struct PageProcessor: Sendable {
         }
         let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: side,
                                             settings: page, resolution: raw.resolution, calibration: calibration,
-                                            front: front, rotation: rotation ?? 0, textAngle: analysis.textAngle)
+                                            front: front, rotation: rotation ?? 0, textAngle: analysis.textAngle,
+                                            ends: analysis.ends)
+        if let dewarp = geometry.dewarp { details.append(dewarp.detail) }
         let identity = geometry.isIdentity(width: raw.width, height: raw.height)
         var tones = identity ? raw : Resampler.resample(raw, geometry)
         var background: Background.Result?
@@ -461,16 +473,20 @@ public struct PageProcessor: Sendable {
 extension PageGeometry {
     /// The same page at `factor` times the size.
     func scaled(by factor: Double) -> PageGeometry {
-        PageGeometry(width: max(1, Int((Double(width) * factor).rounded())), height: max(1, Int((Double(height) * factor).rounded())),
-                     origin: origin, dx: dx / factor, dy: dy / factor,
-                     sheet: sheet.map { ($0.x0 * factor, $0.y0 * factor, $0.x1 * factor, $0.y1 * factor) },
-                     angle: angle, angleSource: angleSource, feedScale: feedScale, snapped: snapped,
-                     sheetSize: sheetSize, notes: notes)
+        var scaled = PageGeometry(width: max(1, Int((Double(width) * factor).rounded())),
+                                  height: max(1, Int((Double(height) * factor).rounded())),
+                                  origin: origin, dx: dx / factor, dy: dy / factor,
+                                  sheet: sheet.map { ($0.x0 * factor, $0.y0 * factor, $0.x1 * factor, $0.y1 * factor) },
+                                  angle: angle, angleSource: angleSource, feedScale: feedScale, snapped: snapped,
+                                  sheetSize: sheetSize, notes: notes)
+        // The correction is in frame rows, the same at any output size.
+        scaled.rows = rows
+        return scaled
     }
 
     /// Whether the output is the frame itself, pixel for pixel.
     func isIdentity(width frameWidth: Int, height frameHeight: Int) -> Bool {
-        width == frameWidth && height == frameHeight && sheet == nil
+        width == frameWidth && height == frameHeight && sheet == nil && rows == nil
             && origin == SIMD2(0, 0) && dx == SIMD2(1, 0) && dy == SIMD2(0, 1)
     }
 }

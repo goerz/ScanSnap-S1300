@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 //
 // The single resampling pass: every output pixel is interpolated once from
-// the raw frame, through the affine map of PageGeometry, with cubic
+// the raw frame, through the affine map of PageGeometry (and the dewarp's
+// correction per frame row, when there is one), with cubic
 // convolution (Keys, "Cubic convolution interpolation for digital image
 // processing", IEEE Trans. ASSP 29, 1981, with a = -0.5).
 
@@ -20,6 +21,7 @@ public enum Resampler {
         var output = [UInt8](repeating: 255, count: outRow * outHeight)
         let srcWidth = page.width, srcHeight = page.height, srcRow = page.bytesPerRow
         let sheet = geometry.sheet
+        let rows = geometry.rows
 
         page.pixels.withUnsafeBufferPointer { src in
             output.withUnsafeMutableBufferPointer { dst in
@@ -41,7 +43,8 @@ public enum Resampler {
                                 continue // white
                             }
                             // Source position in pixel units, centers at k + 0.5.
-                            let p = geometry.origin + cx * geometry.dx + cy * geometry.dy
+                            var p = geometry.origin + cx * geometry.dx + cy * geometry.dy
+                            if let rows { p = rows.apply(p) }
                             let sx = p.x - 0.5, sy = p.y - 0.5
                             let ix = Int(sx.rounded(.down)), iy = Int(sy.rounded(.down))
                             let fx = sx - Double(ix), fy = sy - Double(iy)

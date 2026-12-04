@@ -7,7 +7,9 @@
 // perpendicular to the sensor line), and K the feed scale, which stretches
 // the feed axis only. The output page is the inverse of that map, composed
 // with the crop, the snapped size, and the orientation into one affine
-// transform, so that the image is resampled once.
+// transform, so that the image is resampled once. The dewarp, when on, adds
+// a correction per frame row to that transform (Dewarp.swift), in the same
+// pass.
 
 import Foundation
 import ScanSnapCore
@@ -143,8 +145,16 @@ public struct PageGeometry: Sendable {
     public let notes: [String]
     /// Where the sheet ends in the frame, when it was cropped.
     public var boundary: SheetBoundary? = nil
+    /// The dewarp's correction per frame row, applied after the affine map,
+    /// or nil for the affine map alone.
+    public var rows: Dewarp.RowMap? = nil
+    /// What the dewarp found, when it was asked for.
+    public var dewarp: Dewarp.Result? = nil
 
-    public func source(x: Double, y: Double) -> SIMD2<Double> { origin + x * dx + y * dy }
+    public func source(x: Double, y: Double) -> SIMD2<Double> {
+        let p = origin + x * dx + y * dy
+        return rows?.apply(p) ?? p
+    }
 
     /// Whether the output pixel `(x, y)` shows the sheet (true without a
     /// crop).
@@ -168,9 +178,36 @@ public enum GeometryPlanner {
     ///     `deskew = "text"`, and with "auto" where no sheet edge is found.
     ///     Text lines are not sheared, so it is θ itself, like the top and
     ///     bottom edges.
+    ///   - ends: for the dewarp, the top and bottom edges of a sheet as wide
+    ///     as the frame, which has no outline (`SheetDetector.ends`).
     public static func plan(outline: SheetOutline?, frameWidth: Int, frameHeight: Int, side: Side,
                             settings: Settings.Page, resolution: Int, calibration: GeometryCalibration,
-                            front: SheetSize? = nil, rotation: Int = 0, textAngle: Double? = nil) -> PageGeometry {
+                            front: SheetSize? = nil, rotation: Int = 0, textAngle: Double? = nil,
+                            ends: SheetOutline? = nil) -> PageGeometry {
+        var geometry = affine(outline: outline, frameWidth: frameWidth, frameHeight: frameHeight, side: side,
+                              settings: settings, resolution: resolution, calibration: calibration, front: front,
+                              rotation: rotation, textAngle: textAngle)
+        guard settings.dewarp else { return geometry }
+        if geometry.angleSource == "none" && geometry.notes.contains(where: { $0.contains("too large to trust") }) {
+            geometry.dewarp = Dewarp.Result(outcome: .refused, source: "", shift: 0, turn: 0,
+                                            detail: "dewarp: the sheet's angle is not trusted, so the page is not dewarped either")
+            return geometry
+        }
+        // The feed scale only enters to second order; without a crop the
+        // map has none, and the calibrated one is the best guess.
+        let feedScale = geometry.sheetSize == nil ? calibration.feedScale ?? 1 : geometry.feedScale
+        let (rows, result) = Dewarp.plan(outline: outline, ends: ends, frameWidth: frameWidth, frameHeight: frameHeight,
+                                         resolution: resolution, feedScale: feedScale)
+        geometry.rows = rows
+        geometry.dewarp = result
+        return geometry
+    }
+
+    /// The affine part of `plan`: deskew, shear, scales, crop, and the
+    /// orientation.
+    static func affine(outline: SheetOutline?, frameWidth: Int, frameHeight: Int, side: Side,
+                       settings: Settings.Page, resolution: Int, calibration: GeometryCalibration,
+                       front: SheetSize?, rotation: Int, textAngle: Double?) -> PageGeometry {
         var notes: [String] = []
         let w = Double(frameWidth), h = Double(frameHeight)
         let pixelsPerMM = Double(resolution) / 25.4
