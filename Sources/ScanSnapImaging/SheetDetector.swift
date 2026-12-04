@@ -183,7 +183,8 @@ public enum SheetDetector {
     /// Finds the sheet's edges. `side` matters for the top edge: the back
     /// head's frame starts at the sheet, so the back has no top edge to find.
     /// Returns nil when no backing or no sheet is found, or when the sheet
-    /// fills the frame's width (the backing was not told from the sheet).
+    /// fills the frame's width on some scan line (the backing was not told
+    /// from the sheet).
     /// With `traceSides`, the outline also holds the side edges' points
     /// along the whole sheet (`SheetOutline.traces`).
     public static func detect(_ page: RasterPage, side: Side, traceSides: Bool = false) -> SheetOutline? {
@@ -303,8 +304,11 @@ public enum SheetDetector {
         guard let region = largestRegion(mask, w: rw, h: rh),
               Double(region.count) >= minimumShare * Double(rw * rh) else { return nil }
         let sheet = filled(region.mask, w: rw, h: rh)
-        // As wide as the frame: the backing was not told apart.
-        guard fullWidth || region.minX > 0 || region.maxX < rw - 1 else { return nil }
+        // As wide as the frame on some scan line: the backing was not told
+        // apart. A slanted sheet close to both sides, whose side shadows
+        // reach the frame's border, touches one side near its top and the
+        // other near its bottom, and is kept.
+        guard fullWidth || !spansTheFrame(region, w: rw) else { return nil }
 
         // The paper: the 90th percentile of the luminance inside the sheet.
         var inside: [Double] = []
@@ -402,8 +406,7 @@ public enum SheetDetector {
                 }
                 if c.sheet[ry * c.rw + rx] { boundary = i; break }
             }
-            // The border must show backing.
-            guard let boundary, boundary >= 2 else { continue }
+            guard let boundary else { continue }
             // The line's pixels, from the border inward.
             for i in 0..<length {
                 let (x, y) = switch edge {
@@ -416,6 +419,10 @@ public enum SheetDetector {
                 for k in 0..<channels { channel[k][i] = Double(pixels[(y * w + x) * channels + k]) }
             }
             func luminance(_ i: Int) -> Double { (0..<channels).reduce(0.0) { $0 + channel[$1][i] } / Double(channels) }
+            // The border must show backing: on the reduced copy, or, where
+            // the edge's shadow reaches the frame's border, in the line's
+            // first pixels, which are then no lighter than the backing.
+            if boundary < 2, (luminance(0) + luminance(1)) / 2 > c.backing.reduce(0, +) / Double(channels) + level { continue }
             let start = max(0, boundary * c.f - before)
             let end = min(length - run - back, boundary * c.f + after)
             guard end > start else { continue }
@@ -532,6 +539,12 @@ public enum SheetDetector {
         guard let best else { return nil }
         return Region(mask: label.map { $0 == best.label }, count: best.count,
                       minX: best.box.0, maxX: best.box.1, minY: best.box.2, maxY: best.box.3)
+    }
+
+    /// Whether `region` reaches both sides of the frame on one scan line.
+    static func spansTheFrame(_ region: Region, w: Int) -> Bool {
+        guard region.minX == 0, region.maxX == w - 1 else { return false }
+        return (region.minY...region.maxY).contains { region.mask[$0 * w] && region.mask[$0 * w + w - 1] }
     }
 
     /// The region with its holes: everything that the outside, reached

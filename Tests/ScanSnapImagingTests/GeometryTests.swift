@@ -124,6 +124,59 @@ private func pageSettings(_ changes: (inout Settings.Page) -> Void = { _ in }) t
         #expect(SheetDetector.detect(ruledFrame(paper: 181, between: 181, band: 0, pitch: 40), side: .front) == nil)
     }
 
+    /// A front frame at 300 dpi, 1000 px wide: a sheet 968 px wide and 1200
+    /// rows long on the backing (178, 184, 181), turned by `theta` about
+    /// its center at column `centerX`, row 700. Along each side the sheet
+    /// casts a shadow 20 counts deep at the edge, which fades out over 12 px
+    /// on the left and over 30 px on the right, as measured on a scan.
+    private func narrowBackingFrame(theta: Double, centerX: Double) -> RasterPage {
+        let width = 1000, height = 1400
+        let sheetW = 968.0, sheetH = 1200.0
+        let backing = [178.0, 184.0, 181.0], paper = [228.0, 226.0, 222.0]
+        let c = cos(theta * .pi / 180), s = sin(theta * .pi / 180)
+        var pixels = [UInt8](repeating: 0, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                // Four samples across the pixel, so the side edges carry
+                // partial coverage.
+                var sum = [0.0, 0.0, 0.0]
+                for k in 0..<4 {
+                    let dx = Double(x) + (Double(k) + 0.5) / 4 - centerX, dy = Double(y) + 0.5 - 700
+                    // Into the sheet's frame: the sheet is turned by theta.
+                    let u = c * dx + s * dy, v = -s * dx + c * dy
+                    let outside = abs(u) - sheetW / 2
+                    let fade = u < 0 ? 12.0 : 30.0
+                    let drop = abs(v) <= sheetH / 2 && outside > 0 ? max(0, 20 * (1 - outside / fade)) : 0
+                    let inside = outside <= 0 && abs(v) <= sheetH / 2
+                    for ch in 0..<3 { sum[ch] += inside ? paper[ch] : backing[ch] - drop }
+                }
+                for ch in 0..<3 { pixels[(y * width + x) * 3 + ch] = UInt8((sum[ch] / 4).rounded()) }
+            }
+        }
+        return RasterPage(kind: .rgb, width: width, height: height, resolution: 300, pixels: pixels)
+    }
+
+    /// A slanted sheet close to both sides of the frame: its shadows reach
+    /// the left border near its bottom (18 px of backing at the top, 4 at
+    /// the bottom) and the right border near its top (14 px, then 28), but
+    /// never both on one scan line. Both side edges are found, and with
+    /// them the angle, also on the scan lines where the shadow reaches the
+    /// border.
+    @Test func aSlantedSheetCloseToBothSidesIsFound() throws {
+        let theta = atan(14.0 / 1200) * 180 / .pi
+        let page = narrowBackingFrame(theta: theta, centerX: 495)
+        let found = SheetDetector.detect(page, side: .front)
+        let outline = try #require(found)
+        let left = try #require(outline.edges[.left]), right = try #require(outline.edges[.right])
+        #expect(left.candidates >= 100, "\(left.candidates) points on the left edge")
+        #expect(abs(left.value(at: 700) - (495 - 484 * cos(theta * .pi / 180))) < 1.5, "\(left.value(at: 700))")
+        #expect(abs(right.value(at: 700) - (495 + 484 * cos(theta * .pi / 180))) < 1.5, "\(right.value(at: 700))")
+        for edge in [SheetOutline.Edge.left, .right] {
+            let angle = try #require(outline.angle(edge))
+            #expect(abs(angle - theta) < 0.05, "\(edge): \(angle)")
+        }
+    }
+
     /// Side edges show θ + φ, horizontal lines θ (φ = -shear).
     @Test func shearTiltsOnlyTheSides() throws {
         let outline = try #require(SheetDetector.detect(frame(theta: 0.3, shear: 0.5), side: .front))
