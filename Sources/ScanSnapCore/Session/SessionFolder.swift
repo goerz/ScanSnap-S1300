@@ -62,7 +62,10 @@ public final class SessionFolder: @unchecked Sendable {
     deinit { unlock() }
 
     private func holdFolder() {
-        let fd = open(url.path, O_RDONLY)
+        // Close-on-exec: a child process (a test running alongside, a tool
+        // started by the session) must not inherit the lock and hold the
+        // folder after the session let it go.
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return }
         if flock(fd, LOCK_EX | LOCK_NB) == 0 {
             lockDescriptor = fd
@@ -80,7 +83,7 @@ public final class SessionFolder: @unchecked Sendable {
 
     /// Whether a running session holds the folder.
     static func isInUse(_ url: URL) -> Bool {
-        let fd = open(url.path, O_RDONLY)
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         if flock(fd, LOCK_EX | LOCK_NB) == 0 {
