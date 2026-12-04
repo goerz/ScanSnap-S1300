@@ -49,11 +49,12 @@ import Testing
         #expect(rendered.contains(Schema.referencePage))
     }
 
-    /// The example profiles at the end of the page are valid.
+    /// The example profile at the end of the page is valid (the files in
+    /// Docs/examples are tested by ExampleProfilesTests).
     @Test func theExampleProfilesResolve() throws {
         let examples = Self.page.components(separatedBy: "## A complete example").last ?? ""
         let blocks = examples.matches(of: /```toml\n([\s\S]*?)```/).map { String($0.1) }
-        #expect(blocks.count == 3)
+        #expect(blocks.count == 1)
         for block in blocks {
             let fixture = try ConfigFixture(["profiles/example.toml": block])
             #expect(throws: Never.self) { _ = try fixture.store.load(selector: "example") }
