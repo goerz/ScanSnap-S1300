@@ -433,7 +433,7 @@ pages = 2
 
 Default: `"off"`. One of `"off"`, `"txt"`, `"md"`.
 
-Also writes the recognized text to a file next to the output, with the same name and the extension `.txt` (plain text) or `.md` (Markdown paragraphs, with a comment marking where each page starts).
+Also writes the recognized text to a file next to the output, with the same name and the extension `.txt` (plain text) or `.md` (Markdown paragraphs, with a comment marking where each page starts). The name's counter (`output.overwrite`) counts the sidecar too: with `doc.txt` in the folder, the document becomes `doc_002.pdf` with `doc_002.txt`. A sidecar whose name a file takes after the save is not written: the PDF still gets its text layer, and a warning names the sidecar and the command that writes it.
 
 ```toml
 sidecar = "md"
@@ -503,7 +503,7 @@ color_resolution = 200
 
 Default: `false`. `true` or `false`.
 
-With `false`, an existing file is never replaced: the new name gets a counter, `name.separator` and `name.counter_digits` digits starting at 2 (`letter.pdf`, then `letter_002.pdf`). The proposed name shown at the prompt already includes it. With `true`, a file of the same name is replaced.
+With `false`, an existing file is never replaced: the new name gets a counter, `name.separator` and `name.counter_digits` digits starting at 2 (`letter.pdf`, then `letter_002.pdf`). The counter is chosen for every file the save writes under the name (each file of a split, and the text sidecar), and the proposed name shown at the prompt already includes it. With `true`, a file of the same name is replaced, in one step where the volume can exchange two files. A save that fails after that puts the old file back; on a volume that cannot exchange files (exFAT, for example), the new file stays and the error names it.
 
 ```toml
 overwrite = true

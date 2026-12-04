@@ -215,8 +215,8 @@ private func pdf(_ text: PageText, to url: URL) throws {
         let raw = String(decoding: try Data(contentsOf: files[0]), as: UTF8.self)
         #expect(raw.contains("/Font << /F0") && raw.contains("/Count 2"))
         #expect(PDFWriter.session(of: files[0]) == "2026-12-03-120000")
-        #expect(sidecars.map(\.lastPathComponent) == ["doc.txt"])
-        #expect(try String(contentsOf: sidecars[0], encoding: .utf8) == "\n\u{0C}Quartz sphinx judge\nGröße Ω≤1\n")
+        #expect(sidecars.sidecars.map(\.lastPathComponent) == ["doc.txt"])
+        #expect(try String(contentsOf: sidecars.sidecars[0], encoding: .utf8) == "\n\u{0C}Quartz sphinx judge\nGröße Ω≤1\n")
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix(".") }.isEmpty)
     }
 
@@ -230,10 +230,10 @@ private func pdf(_ text: PageText, to url: URL) throws {
         let files = try saver.save([(page, 300)], plan: plan, metadata: nil)
         let sidecars = try saver.addText([letter], pages: [(page, 300)], plan: plan, metadata: nil)
         #expect(try String(contentsOf: files[0], encoding: .utf8) == "IMAGE")
-        #expect(sidecars.map(\.lastPathComponent) == ["doc.md"])
+        #expect(sidecars.sidecars.map(\.lastPathComponent) == ["doc.md"])
         // Without a sidecar, there is nothing to write for images.
         let none = try Saver(settings: try settings("off"), encoder: Encoder())
             .addText([letter], pages: [(page, 300)], plan: plan, metadata: nil)
-        #expect(none.isEmpty)
+        #expect(none.sidecars.isEmpty)
     }
 }

@@ -114,12 +114,12 @@ struct Finisher: Sendable {
     }
 
     /// Adds the recognized text to what `save` wrote: the PDF text layer
-    /// and the sidecar files. Returns the sidecar files. `cancelled` true
+    /// and the sidecar files. Returns what it wrote. `cancelled` true
     /// stops it, which leaves the saved files as they were and throws a
     /// `SaveError` of kind `.cancelled`.
     func addText(_ texts: [PageText?], pages: [(url: URL, resolution: Int)], to saved: Saved,
                  session: String? = nil, lock: NSLock = NSLock(),
-                 cancelled: @escaping @Sendable () -> Bool = { false }) throws(Saver.SaveError) -> [URL] {
+                 cancelled: @escaping @Sendable () -> Bool = { false }) throws(Saver.SaveError) -> Saver.AddedText {
         try Saver(settings: settings, encoder: encoder, cancelled: cancelled).addText(texts, pages: pages, plan: saved.plan,
                                                                metadata: saved.metadata, session: session, lock: lock)
     }

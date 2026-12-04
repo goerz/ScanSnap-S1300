@@ -283,6 +283,27 @@ private func texts(_ count: Int) -> [PageText?] {
     }
 }
 
+/// A sidecar whose name a file took after the save: the PDF gets its text
+/// layer all the same, and the file there stays as it was.
+@Suite struct ASidecarThatCannotBeWritten {
+    @Test func doesNotKeepTheTextFromThePDF() throws {
+        let w = try Workspace()
+        defer { w.remove() }
+        let saver = Saver(settings: try defaults(["ocr.sidecar": .string("txt")]), encoder: HookedEncoder())
+        let plan = w.plan(.pdf)
+        let saved = try saver.save(w.pages, plan: plan, metadata: nil)
+        let theirs = w.output.appending(path: "doc.txt")
+        try Data("theirs".utf8).write(to: theirs)
+        let added = try saver.addText(texts(3), pages: w.pages, plan: plan, metadata: nil)
+        #expect(added.sidecars.isEmpty)
+        #expect(added.failedSidecars.map(\.url) == [theirs])
+        #expect(added.failedSidecars.first?.error.kind == .exists)
+        #expect(String(decoding: try Data(contentsOf: saved[0]), as: UTF8.self).contains("/Font << /F0"))
+        #expect(try Data(contentsOf: theirs) == Data("theirs".utf8))
+        #expect(w.names == ["doc.pdf", "doc.txt"])
+    }
+}
+
 /// A value that hooks set and tests read.
 private final class Locked<Value>: @unchecked Sendable {
     private let lock = NSLock()
@@ -428,7 +449,7 @@ private func cancelling(at: Int, also action: @escaping @Sendable () -> Void = {
             for (url, data) in before { #expect(try Data(contentsOf: url) == data, "cancelled at \(at)") }
         }
         let saver = Saver(settings: settings, encoder: HookedEncoder(), cancelled: cancelling(at: questions + 1))
-        #expect(try saver.addText(texts(3), pages: w.pages, plan: plan, metadata: nil).count == 3)
+        #expect(try saver.addText(texts(3), pages: w.pages, plan: plan, metadata: nil).sidecars.count == 3)
         #expect(try saved.allSatisfy { String(decoding: try Data(contentsOf: $0), as: UTF8.self).contains("/Font << /F0") })
     }
 }

@@ -124,3 +124,34 @@ import Testing
         #expect(String(decoding: data, as: UTF8.self) == text)
     }
 }
+
+@Suite struct CancellingTheSave {
+    @Test func onlyAnArmedInterruptCancels() {
+        let cancel = SaveCancel()
+        cancel.interrupt()
+        #expect(!cancel.isCancelled, "during the session, Ctrl+C is the session's")
+        cancel.arm()
+        cancel.interrupt()
+        #expect(cancel.check())
+        cancel.reset()
+        #expect(!cancel.isCancelled, "a save tried again under another name starts afresh")
+        cancel.disarm()
+        cancel.interrupt()
+        #expect(!cancel.isCancelled)
+    }
+
+    @Test func aCancelledSaveExits130WithTheWayBack() {
+        let folder = URL(filePath: "/tmp/sessions/2026-12-04-101500")
+        let plain = ScanSnapCommand.failure(Saver.SaveError(message: "cancelled", kind: .cancelled), folder: folder)
+        #expect(plain.status == .cancelled)
+        #expect(plain.message == "cancelled, nothing saved. The raw pages are in /tmp/sessions/2026-12-04-101500; "
+            + "to save them: scansnap --reprocess /tmp/sessions/2026-12-04-101500")
+        let left = ScanSnapCommand.failure(Saver.SaveError(message: "cancelled; could not remove /out/.a.pdf.scansnap-1",
+                                                           kind: .cancelled, leftovers: [URL(filePath: "/out/.a.pdf.scansnap-1")]),
+                                           folder: folder)
+        #expect(left.message.hasPrefix("cancelled, nothing saved (could not remove /out/.a.pdf.scansnap-1). The raw pages"))
+        let full = ScanSnapCommand.failure(Saver.SaveError(message: "cannot save /out/a.pdf: No space left on device",
+                                                           kind: .destination), folder: folder)
+        #expect(full.status == .error)
+    }
+}

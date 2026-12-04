@@ -118,6 +118,9 @@ final class Session: @unchecked Sendable {
     /// What was typed or signaled and not yet taken, and whether stdin
     /// has ended.
     private let typed = TypedInput()
+    /// Armed while the session's pages are saved: Ctrl+C then cancels the
+    /// save.
+    let saveCancel = SaveCancel()
     /// A scanner that arrived while the device thread of the one before was
     /// still ending, started once that one is released.
     private var waitingConnection: ScannerConnection?
@@ -140,6 +143,7 @@ final class Session: @unchecked Sendable {
     /// Feeds an input to the session, as stdin and the signal handlers do.
     /// Safe from any thread.
     func send(_ input: SessionMachine.Input) {
+        if input == .interrupt { saveCancel.interrupt() }
         typed.received(input)
         feed.yield(.event(input))
     }
@@ -439,8 +443,10 @@ final class Session: @unchecked Sendable {
             let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
             let feed = self.feed
             let typed = self.typed
+            let saveCancel = self.saveCancel
             source.setEventHandler {
                 let input: SessionMachine.Input = number == SIGINT ? .interrupt : .terminate
+                if number == SIGINT { saveCancel.interrupt() }
                 typed.received(input)
                 feed.yield(.event(input))
             }

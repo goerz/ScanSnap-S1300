@@ -44,16 +44,22 @@ public struct SaveTarget: Equatable, Sendable {
     }
 
     /// The file names, with a counter when a file of the plan exists and
-    /// overwriting is off.
+    /// overwriting is off. The counter is chosen for every file the save
+    /// writes under the name, the text sidecars included, so that
+    /// `doc.txt` alone moves the document to `doc_002.pdf` with
+    /// `doc_002.txt`.
     public func plan(pageCount: Int, settings: Settings, fields: NameFields,
                      fileManager: FileManager = .default) -> OutputPlan {
         let digits = settings.name.counterDigits
+        let companions = settings.ocr.enabled && settings.ocr.sidecar != .off ? [settings.ocr.sidecar.rawValue] : []
         func plan(_ stem: String) -> OutputPlan {
             OutputPlan(directory: directory, stem: stem, format: format, pageCount: pageCount,
                        split: settings.output.split, counterDigits: digits)
         }
         let first = plan(stem)
-        guard !settings.output.overwrite, first.collides(fileManager: fileManager) else { return first }
+        guard !settings.output.overwrite, first.collides(companions: companions, fileManager: fileManager) else {
+            return first
+        }
         let builder = NameBuilder(settings: settings.name)
         for counter in 2..<100_000 {
             let stem: String
@@ -64,7 +70,7 @@ public struct SaveTarget: Equatable, Sendable {
                 stem = self.stem + settings.name.separator + builder.counterText(counter)
             }
             let candidate = plan(stem)
-            if !candidate.collides(fileManager: fileManager) { return candidate }
+            if !candidate.collides(companions: companions, fileManager: fileManager) { return candidate }
         }
         return first
     }
@@ -115,6 +121,12 @@ public struct Saver: Sendable {
         /// a final or a temporary name. The message names them.
         public var leftovers: [URL] = []
         public var description: String { message }
+
+        public init(message: String, kind: Kind = .source, leftovers: [URL] = []) {
+            self.message = message
+            self.kind = kind
+            self.leftovers = leftovers
+        }
 
         /// The error with `leftovers` added and named in the message.
         func leaving(_ files: [URL]) -> SaveError {
@@ -189,32 +201,46 @@ public struct Saver: Sendable {
         return plan.files.map(\.url)
     }
 
+    /// What a text pass wrote.
+    public struct AddedText: Sendable {
+        /// The sidecar files written.
+        public var sidecars: [URL] = []
+        /// The sidecars that could not be written, such as one whose name
+        /// a file took after the save. The PDFs have their text layer all
+        /// the same.
+        public var failedSidecars: [(url: URL, error: SaveError)] = []
+    }
+
     /// Adds the text of the pages to files `save` wrote from `plan`: each
     /// PDF is written again with its text layer and replaces the file
     /// without text, and with `ocr.sidecar`, the text goes to a file of the
     /// same name next to it. `texts` holds one entry per page, nil where a
-    /// page has no text. Returns the sidecar files written.
+    /// page has no text.
     /// Every file is written under its temporary name first; then all are
     /// moved into place while holding `lock`, so that whoever else holds it
     /// (an interrupt) sees the files either all before or all after. A
-    /// failure or a cancellation leaves the files as they were, without
-    /// the new text, and no temporary file.
+    /// failure of a PDF or a cancellation leaves the files as they were,
+    /// without the new text, and no temporary file. A sidecar that cannot
+    /// be written does not keep the text from the PDFs: it is listed in
+    /// `failedSidecars`, and its temporary file is removed.
     public func addText(_ texts: [PageText?], pages: [(url: URL, resolution: Int)], plan: OutputPlan,
-                        metadata: PDFMetadata?, session: String? = nil, lock: NSLock = NSLock()) throws(SaveError) -> [URL] {
+                        metadata: PDFMetadata?, session: String? = nil,
+                        lock: NSLock = NSLock()) throws(SaveError) -> AddedText {
         guard texts.count == pages.count else {
             throw SaveError(message: "text for \(texts.count) pages, not \(pages.count)")
         }
-        // Each file, and whether it replaces what is there whatever
-        // `output.overwrite` says: a PDF is this tool's own, just written.
-        var moves: [(temporary: URL, final: URL, replacing: Bool)] = []
-        var sidecars: [URL] = []
+        // A PDF replaces what is there whatever `output.overwrite` says: it
+        // is this tool's own, just written. A sidecar follows the setting.
+        var documents: [(temporary: URL, final: URL)] = []
+        var sidecars: [(temporary: URL, final: URL)] = []
+        var result = AddedText()
         var placement = Placement()
         do throws(SaveError) {
             for file in plan.files {
                 let slice = Array(texts[file.pages])
                 if plan.format == .pdf, slice.contains(where: { $0.map { !$0.isEmpty } ?? false }) {
                     let temporary = Self.temporary(for: file.url)
-                    moves.append((temporary, file.url, true))
+                    documents.append((temporary, file.url))
                     try writePDF(Array(pages[file.pages]), to: temporary, metadata: metadata, session: session, texts: slice)
                 }
                 let sidecar: (ext: String, text: String)? = switch settings.ocr.sidecar {
@@ -226,30 +252,41 @@ public struct Saver: Sendable {
                     try checkCancelled()
                     let url = file.url.deletingPathExtension().appendingPathExtension(sidecar.ext)
                     let temporary = Self.temporary(for: url)
-                    moves.append((temporary, url, settings.output.overwrite))
                     do {
                         try Data(sidecar.text.utf8).write(to: temporary)
+                        sidecars.append((temporary, url))
                     } catch {
-                        throw SaveError(message: "cannot write \(url.path): \(error.localizedDescription)", kind: .destination)
+                        let failure = SaveError(message: "cannot write \(url.path): \(error.localizedDescription)",
+                                                kind: .destination)
+                        result.failedSidecars.append((url, failure.leaving(Self.remove([temporary]))))
                     }
-                    sidecars.append(url)
                 }
             }
             lock.lock()
             defer { lock.unlock() }
             do throws(SaveError) {
-                for move in moves {
+                for move in documents {
                     try checkCancelled()
-                    try placement.place(move.temporary, at: move.final, replacing: move.replacing)
+                    try placement.place(move.temporary, at: move.final, replacing: true)
+                }
+                for move in sidecars {
+                    try checkCancelled()
+                    do throws(SaveError) {
+                        try placement.place(move.temporary, at: move.final, replacing: settings.output.overwrite)
+                        result.sidecars.append(move.final)
+                    } catch {
+                        result.failedSidecars.append((move.final, error.leaving(Self.remove([move.temporary]))))
+                    }
                 }
             } catch {
                 throw error.leaving(placement.undo())
             }
             placement.commit()
         } catch {
-            throw error.leaving(Self.remove(moves.map(\.temporary).filter { !placement.previousVersions.contains($0) }))
+            let temporaries = (documents + sidecars).map(\.temporary)
+            throw error.leaving(Self.remove(temporaries.filter { !placement.previousVersions.contains($0) }))
         }
-        return sidecars
+        return result
     }
 
     /// The name a file is written under until it is complete: hidden, next

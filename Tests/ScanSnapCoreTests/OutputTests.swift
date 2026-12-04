@@ -197,6 +197,21 @@ private func writePPM(_ url: URL, width: Int, height: Int, value: (Int, Int) -> 
         #expect(target.plan(pageCount: 1, settings: overwrite, fields: fields).files[0].url.lastPathComponent == "letter.pdf")
     }
 
+    @Test func aSidecarOfTheNameTakesACounterForEveryFile() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fields = NameFields(scanDate: Date(), pages: 1, profile: "default")
+        let target = SaveTarget(directory: dir, stem: "doc", format: .pdf)
+        try Data().write(to: dir.appending(path: "doc.txt"))
+        let txt = try defaults(["ocr.sidecar": .string("txt")])
+        #expect(target.plan(pageCount: 1, settings: txt, fields: fields).files[0].url.lastPathComponent == "doc_002.pdf")
+        // Without the sidecar, or another kind of it, doc.txt is no collision.
+        for other in [try defaults(), try defaults(["ocr.sidecar": .string("md")]),
+                      try defaults(["ocr.sidecar": .string("txt"), "ocr.enabled": .bool(false)])] {
+            #expect(target.plan(pageCount: 1, settings: other, fields: fields).files[0].url.lastPathComponent == "doc.pdf")
+        }
+    }
+
     @Test func aCounterInTheTemplateCountsUp() throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

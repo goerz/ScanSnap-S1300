@@ -36,8 +36,13 @@ public struct OutputPlan: Equatable, Sendable {
         return String(repeating: "0", count: max(0, digits - text.count)) + text
     }
 
-    /// Whether any of the files exists already.
-    public func collides(fileManager: FileManager = .default) -> Bool {
-        files.contains { fileManager.fileExists(atPath: $0.url.path) }
+    /// Whether any of the files exists already, or a file of the same name
+    /// with one of `companions` as its extension (a text sidecar).
+    public func collides(companions: [String] = [], fileManager: FileManager = .default) -> Bool {
+        files.contains { file in
+            fileManager.fileExists(atPath: file.url.path) || companions.contains { ext in
+                fileManager.fileExists(atPath: file.url.deletingPathExtension().appendingPathExtension(ext).path)
+            }
+        }
     }
 }

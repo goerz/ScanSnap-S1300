@@ -45,7 +45,7 @@ Nothing is lost by cancelling: the raw pages are already in the session folder, 
 
 If the save fails for a reason another name could fix (the folder of a typed path does not exist, say), the tool says so and asks again. There, Enter retries, Ctrl+C cancels, and Ctrl+D gives up and prints the `--reprocess` command.
 
-Ctrl+C while the text layer is being added after the save keeps the saved file without its text layer and prints the command that adds it.
+Ctrl+C while the pages are being saved cancels the save: no file is left, under its final name or a temporary one, and the message prints the `--reprocess` command, with exit status 130. The same holds for a save by `--reprocess`. SIGTERM and SIGHUP (closing the terminal window) do not interrupt a save, which runs to its end. Ctrl+C while the text layer is being added after the save keeps the saved file without its text layer and prints the command that adds it.
 
 ## Options
 

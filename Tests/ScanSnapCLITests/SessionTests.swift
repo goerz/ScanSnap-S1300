@@ -71,12 +71,46 @@ private func runSession(
 }
 
 /// Saves into `directory` with the default settings.
-private func finisher(_ directory: URL) -> Finisher {
+private func finisher(_ directory: URL, encoder: any ImageEncoder = ImageIOEncoder()) -> Finisher {
     let settings = try! ResolvedSettings.resolve(
         profile: Profile(name: "default", path: nil, values: [:]),
         overrides: [Override(path: "output.directory", value: .string(directory.path), option: "-d")]
     ).settings
-    return Finisher(settings: settings, output: nil, formatIsFixed: false, workingDirectory: directory, encoder: ImageIOEncoder())
+    return Finisher(settings: settings, output: nil, formatIsFixed: false, workingDirectory: directory, encoder: encoder)
+}
+
+/// ImageIO that runs `hook` once, when the first image file is begun.
+private final class HookedEncoder: ImageEncoder, @unchecked Sendable {
+    private let base = ImageIOEncoder()
+    private let lock = NSLock()
+    private var hook: (@Sendable () -> Void)?
+
+    init(_ hook: @escaping @Sendable () -> Void) {
+        self.hook = hook
+    }
+
+    private func once() {
+        lock.withLock {
+            defer { hook = nil }
+            return hook
+        }?()
+    }
+
+    func jpeg(_ page: RasterPage, quality: Int) throws(EncodeError) -> Data {
+        once()
+        return try base.jpeg(page, quality: quality)
+    }
+
+    func write(_ pages: [RasterPage], to url: URL, format: Settings.Format, options: ImageFileOptions) throws(EncodeError) {
+        once()
+        try base.write(pages, to: url, format: format, options: options)
+    }
+
+    func write(pageCount: Int, to url: URL, format: Settings.Format, options: ImageFileOptions,
+               page: (Int) throws(EncodeError) -> RasterPage) throws(EncodeError) {
+        once()
+        try base.write(pageCount: pageCount, to: url, format: format, options: options, page: page)
+    }
 }
 
 /// Waits until the session has printed `text`.
@@ -322,6 +356,45 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         #expect(out.snapshot.contains("warning: the directory \(result.root.appending(path: "no-such-dir").path) does not exist"))
         #expect(stdout.snapshot == result.root.appending(path: "letter.png").path + "\n")
         try? FileManager.default.removeItem(at: result.root)
+    }
+
+    /// Ctrl+C while the pages are saved cancels the save: no file under a
+    /// final or a temporary name, the session folder kept, exit 130 with
+    /// the --reprocess command. SIGTERM and SIGHUP let the save end.
+    @Test(arguments: [SessionMachine.Input.interrupt, .terminate])
+    func aSignalDuringTheSave(_ signal: SessionMachine.Input) async throws {
+        let sim = try simulator(sheets: 2)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "chute empty")
+            session.send(.line("letter.png"))
+        }
+        defer { try? FileManager.default.removeItem(at: result.root) }
+        let session = result.session
+        let encoder = HookedEncoder { session.send(signal) }
+        let out = Capture()
+        let stdout = Capture()
+        do {
+            try await ScanSnapCommand.conclude(session: session, outcome: result.outcome, finisher: finisher(result.root, encoder: encoder),
+                                               console: Console(level: .normal, sink: out, isTerminal: false), stdout: stdout)
+            #expect(signal == .terminate, "the save ran to its end")
+        } catch let error as ExitError {
+            #expect(signal == .interrupt)
+            let folder = try #require(session.folder)
+            #expect(error.status == .cancelled)
+            #expect(error.message == "cancelled, nothing saved. The raw pages are in \(folder.url.path); "
+                + "to save them: scansnap --reprocess \(ScanSnapCommand.shellQuoted(folder.url.path))")
+            #expect(FileManager.default.fileExists(atPath: folder.url.path))
+            #expect(stdout.snapshot.isEmpty)
+        }
+        let left = ((try? FileManager.default.contentsOfDirectory(atPath: result.root.path)) ?? []).filter { $0.contains("letter") }
+        if signal == .interrupt {
+            #expect(left.isEmpty)
+        } else {
+            #expect(!left.isEmpty && !left.contains { $0.hasPrefix(".") })
+        }
     }
 
     @Test func aRawPageThatCannotBeWrittenStopsTheScan() async throws {

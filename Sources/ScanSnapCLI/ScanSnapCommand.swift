@@ -330,9 +330,14 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                 finisher.naming?.useRecorded(in: record.url)
             }
             let pages = try await Self.processedPages(record, queue: nil, finisher: finisher, console: console)
+            // Ctrl+C cancels the save; SIGTERM and SIGHUP let it end.
+            let cancel = SaveCancel(armed: true)
+            let signals = SaveSignals(cancel)
+            signals.install()
+            defer { signals.remove() }
             do {
                 try await Self.save(pages, folder: record.url, typed: nil, scanDate: record.scanDate, finisher: finisher,
-                                    console: console, stdout: StandardOutput.shared)
+                                    console: console, stdout: StandardOutput.shared, cancelled: cancel.check)
             } catch {
                 throw Self.failure(error, folder: record.url)
             }
@@ -384,14 +389,22 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             } catch {
                 throw ExitError(.error, "\(error.message); the raw pages are in \(folder.url.path)")
             }
+            // From here until the files are in place, Ctrl+C cancels the
+            // save; SIGTERM and SIGHUP let it end.
+            let cancel = session.saveCancel
+            cancel.arm()
+            defer { cancel.disarm() }
             let pages = try await processedPages(record, queue: session.processing, finisher: finisher, console: console)
+            if cancel.isCancelled {
+                throw failure(Saver.SaveError(message: "cancelled", kind: .cancelled), folder: folder.url)
+            }
             var typed = name
             while true {
                 do throws(Saver.SaveError) {
                     try await save(pages, folder: folder.url, typed: typed, scanDate: session.scanDate ?? record.scanDate,
-                                   finisher: finisher, console: console, stdout: stdout)
+                                   finisher: finisher, console: console, stdout: stdout, cancelled: cancel.check)
                     return
-                } catch where error.kind != .source && session.canAsk {
+                } catch where error.kind != .source && error.kind != .cancelled && session.canAsk {
                     // Another name may work: ask again, with the pages safe in
                     // the session folder.
                     console.warning(error.message)
@@ -399,6 +412,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                     case let .line(text):
                         let trimmed = text.trimmingCharacters(in: .whitespaces)
                         typed = trimmed.isEmpty ? name : trimmed
+                        cancel.reset()
                     case .interrupt:
                         throw ExitError(.cancelled, "cancelled, nothing saved. The \(files.count) raw pages are in \(folder.url.path); "
                             + "to save them: scansnap --reprocess \(shellQuoted(folder.url.path))")
@@ -424,10 +438,13 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         }
     }
 
-    /// A save that cannot be retried here: exit 1, with the way back.
+    /// A save that cannot be retried here: exit 1, with the way back. A
+    /// cancelled save exits 130.
     static func failure(_ error: Saver.SaveError, folder: URL) -> ExitError {
-        ExitError(.error, "\(error.message). The raw pages are in \(folder.path); "
-            + "to save them: scansnap --reprocess \(shellQuoted(folder.path))")
+        let back = "The raw pages are in \(folder.path); to save them: scansnap --reprocess \(shellQuoted(folder.path))"
+        guard error.kind == .cancelled else { return ExitError(.error, "\(error.message). " + back) }
+        let left = error.leftovers.isEmpty ? "" : " (could not remove \(error.leftovers.map(\.path).joined(separator: ", ")))"
+        return ExitError(.cancelled, "cancelled, nothing saved\(left). " + back)
     }
 
     /// The pages to save, in reading order, and where their text comes
@@ -466,8 +483,9 @@ public struct ScanSnapCommand: AsyncParsableCommand {
     /// text, removes the processed pages, and removes the session folder
     /// when `output.keep_raw` is "never". The files are saved before the
     /// text is waited for, and a failure to add it leaves them without.
-    static func save(_ pages: Pages, folder: URL, typed: String?, scanDate: Date?,
-                     finisher: Finisher, console: Console, stdout: some TextSink) async throws(Saver.SaveError) {
+    static func save(_ pages: Pages, folder: URL, typed: String?, scanDate: Date?, finisher: Finisher, console: Console,
+                     stdout: some TextSink,
+                     cancelled: @escaping @Sendable () -> Bool = { false }) async throws(Saver.SaveError) {
         let session = folder.lastPathComponent
         // Enter before the proposal was ready: it is worked out now and used.
         if let naming = finisher.naming {
@@ -477,7 +495,8 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                 naming.record(proposal, in: folder)
             }
         }
-        let saved = try finisher.save(pages.files, scanDate: scanDate ?? Date(), typed: typed, session: session)
+        let saved = try finisher.save(pages.files, scanDate: scanDate ?? Date(), typed: typed, session: session,
+                                      cancelled: cancelled)
         for file in saved.files { stdout.write(file.path + "\n") }
         SessionRecord.appendSaved(saved.files, to: folder)
         let files = saved.files.count == 1 ? "" : " in \(saved.files.count) files"
@@ -487,22 +506,34 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             // Ctrl+C while the text is pending keeps the saved files as they
             // are, without the text layer, and says how to add it.
             let lock = NSLock()
-            let interrupt = TextInterrupt(files: saved.files, lock: lock, console: console)
+            let sidecar = finisher.settings.ocr.sidecar == .off ? nil : finisher.settings.ocr.sidecar.rawValue
+            let interrupt = TextInterrupt(files: saved.files, lock: lock, console: console, sidecar: sidecar)
             interrupt.install()
             defer { interrupt.remove() }
+            // Ctrl+C as the last file was placed: the text is not waited for.
+            if cancelled() { interrupt.stop() }
             let texts = await queue.texts(for: pages.entries)
             let found = texts.compactMap { $0 }.filter { !$0.isEmpty }.count
             var added = false
             do throws(Saver.SaveError) {
-                let sidecars = try finisher.addText(texts, pages: pages.files, to: saved, session: session, lock: lock)
+                let result = try finisher.addText(texts, pages: pages.files, to: saved, session: session, lock: lock)
                 added = true
                 if saved.plan.format == .pdf {
                     console.detail("text layer on \(found) of \(pages.count) page\(pages.count == 1 ? "" : "s")"
                         + String(format: ", %.1f s after the save", Date().timeIntervalSince(started)))
                 }
-                for sidecar in sidecars { console.status("text in \(sidecar.path)") }
+                for sidecar in result.sidecars { console.status("text in \(sidecar.path)") }
+                for failed in result.failedSidecars {
+                    let stem = failed.url.deletingPathExtension()
+                    let file = saved.files.first { $0.deletingPathExtension() == stem } ?? saved.files[0]
+                    console.warning("\(failed.error.message)"
+                        + (saved.plan.format == .pdf ? "; \(file.lastPathComponent) has its text layer" : "")
+                        + ". To write \(failed.url.lastPathComponent): "
+                        + "scansnap --reprocess \(shellQuoted(file.path)) --set output.overwrite=true")
+                }
             } catch {
-                console.warning("\(error.message); the files have no text layer")
+                let add = saved.files.map { "scansnap --reprocess \(shellQuoted($0.path)) --set output.overwrite=true" }
+                console.warning("\(error.message); the files have no text layer. To add it: " + add.joined(separator: "; "))
             }
             if added, found > 0, finisher.settings.ocr.refine == .math,
                saved.plan.format == .pdf || finisher.settings.ocr.sidecar != .off {
@@ -568,14 +599,17 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         let console: Console
         /// The files have Vision's text layer, and `ocr.refine` is at work.
         let refining: Bool
+        /// The extension of the text sidecars, when there are any.
+        let sidecar: String?
         private var sources: [any DispatchSourceSignal] = []
         private var previous: [Int32: sig_t?] = [:]
 
-        init(files: [URL], lock: NSLock, console: Console, refining: Bool = false) {
+        init(files: [URL], lock: NSLock, console: Console, refining: Bool = false, sidecar: String? = nil) {
             self.files = files
             self.lock = lock
             self.console = console
             self.refining = refining
+            self.sidecar = sidecar
         }
 
         func install() {
@@ -610,10 +644,16 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                 + add.joined(separator: "; ")
         }
 
-        private func stop() {
+        /// Removes the temporary files of the text pass and exits 130; the
+        /// lock keeps the pass from moving files meanwhile.
+        func stop() {
             lock.lock()
             for file in files {
                 try? FileManager.default.removeItem(at: Saver.temporary(for: file))
+                if let sidecar {
+                    try? FileManager.default.removeItem(
+                        at: Saver.temporary(for: file.deletingPathExtension().appendingPathExtension(sidecar)))
+                }
             }
             console.warning(message)
             Foundation.exit(ExitStatus.cancelled.rawValue)
