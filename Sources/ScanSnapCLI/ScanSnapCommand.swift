@@ -125,6 +125,9 @@ public struct ScanSnapCommand: AsyncParsableCommand {
     @Flag(help: "List the profiles and their descriptions, and exit.")
     var listProfiles = false
 
+    @Flag(help: "List the size names with their sizes and where each comes from, and exit.")
+    var listSizes = false
+
     @Flag(name: [.short, .long], help: "Print only warnings and errors.")
     var quiet = false
 
@@ -137,8 +140,10 @@ public struct ScanSnapCommand: AsyncParsableCommand {
     public init() {}
 
     public func validate() throws {
-        if showConfig && listProfiles {
-            throw ValidationError("--show-config and --list-profiles cannot be combined.")
+        let listings = [("--show-config", showConfig), ("--list-profiles", listProfiles), ("--list-sizes", listSizes)]
+            .filter(\.1).map(\.0)
+        if listings.count > 1 {
+            throw ValidationError("\(listings.dropLast().joined(separator: ", ")) and \(listings.last!) cannot be combined.")
         }
         if once && reprocess != nil {
             throw ValidationError("--once and --reprocess cannot be combined.")
@@ -642,6 +647,10 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         // An error in sizes.toml stops every run, as one in names.toml does,
         // and the profiles are read with its names.
         let store = try store.loadingSizes()
+        if listSizes {
+            stdout.write(Self.sizeListing(store.sizes))
+            return nil
+        }
         if listProfiles {
             let listings = store.list()
             let width = listings.map(\.name.count).max() ?? 0
@@ -658,6 +667,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             stdout.write(Self.rulesSummary(rules, settings: resolved.settings,
                                            directory: SaveTarget.outputDirectory(resolved.settings,
                                                                                  workingDirectory: store.workingDirectory)))
+            stdout.write(Self.sizesSummary(store.sizes))
             return nil
         }
         return resolved
@@ -680,6 +690,33 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         return "# \(NameRules.fileName): \(count), \(rules.applicable(to: directory).count) of them can apply to \(directory.path)\n"
     }
 
+    /// The line `--show-config` ends with: how many sizes sizes.toml gives.
+    static func sizesSummary(_ sizes: PaperSizes) -> String {
+        let n = sizes.file.count
+        return "# \(PaperSizes.fileName): " + (n == 0 ? "no sizes" : "\(n) size\(n == 1 ? "" : "s")") + "\n"
+    }
+
+    /// `--list-sizes`: one line per name, with the size in inches and in
+    /// millimeters and where it comes from.
+    static func sizeListing(_ sizes: PaperSizes) -> String {
+        func number(_ value: Double, digits: Int) -> String {
+            var text = String(format: "%.\(digits)f", value)
+            while text.hasSuffix("0") { text.removeLast() }
+            if text.hasSuffix(".") { text.removeLast() }
+            return text
+        }
+        let rows = sizes.entries.map { entry in
+            [entry.name,
+             "\(number(entry.size.width.inches, digits: 3)) x \(number(entry.size.height.inches, digits: 3)) in",
+             "\(number(entry.size.width.millimeters, digits: 2)) x \(number(entry.size.height.millimeters, digits: 2)) mm",
+             entry.origin.description]
+        }
+        let widths = (0..<3).map { column in rows.map { $0[column].count }.max() ?? 0 }
+        return rows.map { row in
+            (0..<3).map { row[$0].padding(toLength: widths[$0], withPad: " ", startingAt: 0) }.joined(separator: "  ")
+                + "  " + row[3] + "\n"
+        }.joined()
+    }
 }
 
 /// Somewhere to write text, so tests can capture what goes to stdout.

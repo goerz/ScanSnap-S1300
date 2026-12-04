@@ -114,6 +114,8 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
 
     @Test func conflictingModes() {
         #expect(throws: (any Error).self) { try ScanSnapCommand.parse(["--show-config", "--list-profiles"]) }
+        #expect(throws: (any Error).self) { try ScanSnapCommand.parse(["--list-sizes", "--list-profiles"]) }
+        #expect(throws: (any Error).self) { try ScanSnapCommand.parse(["--show-config", "--list-sizes"]) }
         #expect(throws: (any Error).self) { try ScanSnapCommand.parse(["--once", "--reprocess", "x"]) }
     }
 }
@@ -135,7 +137,7 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
         let store = try emptyStore()
         #expect(await CLI.run(["--show-config"], configDirectory: store.configDirectory) == 0)
         try "Check = \"6in x 2.75in\"\n".write(to: store.sizesURL, atomically: true, encoding: .utf8)
-        for arguments in [["--show-config"], ["--list-profiles"], ["--paper", "a4", "--show-config"]] {
+        for arguments in [["--show-config"], ["--list-profiles"], ["--list-sizes"], ["--paper", "a4", "--show-config"]] {
             #expect(await CLI.run(arguments, configDirectory: store.configDirectory) == 2, "\(arguments)")
         }
     }
@@ -184,5 +186,36 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
         #expect(e.description.contains("unknown size name \"tabloid\""))
         #expect(e.description.contains("\"letter\""))
         #expect(e.description.contains("from sizes.toml: \"check\", \"photo-4x6\""))
+    }
+
+    @Test func listSizes() throws {
+        let out = Capture()
+        _ = try ScanSnapCommand.parse(["--list-sizes"]).execute(store: Self.store(Self.file), stdout: out)
+        let lines = out.text.split(separator: "\n").map(String.init)
+        #expect(lines.count == PaperSize.names.count + 2)
+        #expect(lines.first == "letter         8.5 x 11 in        215.9 x 279.4 mm  built in")
+        #expect(lines.contains("a4             7.874 x 11.417 in  200 x 290 mm      sizes.toml, in place of the built-in size"))
+        #expect(lines.contains("credit-card    2.125 x 3.37 in    53.98 x 85.6 mm   built in"))
+        #expect(lines.suffix(2) == [
+            "check          6 x 2.75 in        152.4 x 69.85 mm  sizes.toml",
+            "photo-4x6      4 x 6 in           101.6 x 152.4 mm  sizes.toml",
+        ])
+        let plain = Capture()
+        _ = try ScanSnapCommand.parse(["--list-sizes"]).execute(store: emptyStore(), stdout: plain)
+        #expect(plain.text.split(separator: "\n").count == PaperSize.names.count)
+        #expect(!plain.text.contains("sizes.toml"))
+    }
+
+    @Test func showConfigEndsWithTheCount() throws {
+        let out = Capture()
+        _ = try ScanSnapCommand.parse(["--show-config"]).execute(store: Self.store(Self.file), stdout: out)
+        #expect(out.text.hasSuffix("\n# sizes.toml: 3 sizes\n"))
+        #expect(out.text.contains("from sizes.toml: \"check\", \"photo-4x6\""))
+        let one = Capture()
+        _ = try ScanSnapCommand.parse(["--show-config"]).execute(store: Self.store("check = \"6in x 2.75in\"\n"), stdout: one)
+        #expect(one.text.hasSuffix("\n# sizes.toml: 1 size\n"))
+        let none = Capture()
+        _ = try ScanSnapCommand.parse(["--show-config"]).execute(store: emptyStore(), stdout: none)
+        #expect(none.text.hasSuffix("\n# sizes.toml: no sizes\n"))
     }
 }

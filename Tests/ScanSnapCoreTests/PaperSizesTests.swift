@@ -138,4 +138,18 @@ import Testing
         #expect(line.contains("from sizes.toml: \"check\", \"photo-4x6\""))
     }
 
+    /// Docs/examples/sizes.toml: every line valid, and its header names the
+    /// built-in sizes and `--list-sizes`.
+    @Test func theExampleFile() throws {
+        let url = ExampleProfiles.repository.appending(path: "Docs/examples/sizes.toml")
+        let sizes = try PaperSizes.load(url)
+        #expect(sizes.file.count == 16)
+        #expect(sizes.fileOnlyNames.count == 16, "the example replaces a built-in size")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let header = text.components(separatedBy: "\n").prefix { $0.hasPrefix("#") }.joined(separator: "\n")
+        for name in PaperSize.names {
+            #expect(header.contains(name), "the header does not name \(name)")
+        }
+        #expect(header.contains("--list-sizes"))
+    }
 }

@@ -1,0 +1,38 @@
+# Page sizes with names, in addition to the ones scansnap has built in.
+#
+# Each line is NAME = "WIDTH x HEIGHT", with the units mm, cm, in, or pt.
+# A name is made of lowercase letters, digits, and hyphens. It can be used
+# wherever a size is expected: page.size and page.snap in a profile, and
+# --paper on the command line. A name that is also built in replaces the
+# built-in size.
+#
+# Built in, and so not listed here: letter, legal, half-letter, a4, a5, a6,
+# b5, b6, postcard (100 x 148 mm), business-card (55 x 90 mm, the Japanese
+# card), index-3x5, index-4x6, index-5x8, and credit-card.
+# "scansnap --list-sizes" shows every name with its measurements.
+
+# Checks (United States)
+check = "6in x 2.75in"              # personal check
+business-check = "8.25in x 3in"     # business check from a three-to-a-page book
+voucher-check = "8.5in x 3.5in"     # check cut from a letter-sized voucher sheet
+
+# Cards
+us-business-card = "3.5in x 2in"
+eu-business-card = "85mm x 55mm"
+a7 = "74mm x 105mm"                 # ISO A7, also the ID-2 card of older identity cards
+
+# Photo prints
+photo-9x13 = "89mm x 127mm"         # 3.5 x 5 in
+photo-4x6 = "4in x 6in"             # 10 x 15 cm
+photo-5x7 = "5in x 7in"             # 13 x 18 cm
+photo-8x10 = "8in x 10in"
+
+# Paper
+executive = "7.25in x 10.5in"
+quarter-letter = "4.25in x 5.5in"   # note cards and invitations
+dl = "99mm x 210mm"                 # a third of A4: flyers and slips
+
+# Envelopes
+envelope-10 = "4.125in x 9.5in"     # US business envelope
+envelope-dl = "110mm x 220mm"       # holds A4 folded in thirds
+envelope-c6 = "114mm x 162mm"       # holds A4 folded in four
