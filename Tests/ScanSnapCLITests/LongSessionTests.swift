@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 //
-// Long and large sessions, measured: seconds per page for each stage, the
-// wait from the last sheet to the saved file, and the memory the process
-// holds. They take minutes and gigabytes of disk, so they run only with
+// Long and large sessions, measured and held to limits: seconds per page
+// for each stage, the wait from the last sheet to the saved file, and the
+// memory the process holds, which must not grow with the pages. They take
+// about five minutes and 5 GB of disk, so they run only with
 // SCANSNAP_LONG=1 (`SCANSNAP_LONG=1 swift test -c release --filter
-// LongSessions`). The sessions are synthetic and go to the temporary
+// LongSessions`, plus the plugin path that `make test` passes), never in
+// `make check`. The sessions are synthetic and go to the temporary
 // directory, or to SCANSNAP_LONG_DIR.
 
 import CoreGraphics
@@ -211,7 +213,9 @@ final class MemorySampler: @unchecked Sendable {
     func stop() { lock.withLock { running = false } }
 }
 
-/// One measured session.
+/// One measured session, and the limits it must keep. The limits are
+/// about twice what an M4 Max measured, for slower machines and for other
+/// work running alongside.
 struct LongCase: CustomTestStringConvertible, Sendable {
     let name: String
     let sheets: Int
@@ -220,13 +224,23 @@ struct LongCase: CustomTestStringConvertible, Sendable {
     let settings: [String]
     /// Sheets whose stages are timed one at a time.
     let timedSheets: Int
+    /// Seconds per page of each stage.
+    let secondsPerPage: [String: Double]
+    /// Seconds from the last sheet to the saved file with its text.
+    let wait: Double
+    /// The process's peak footprint, in bytes.
+    let footprint: Int
 
     var testDescription: String { name }
 
     static let color600 = LongCase(name: "10 sheets, 600 dpi, color", sheets: 10, resolution: 600, color: true,
-                                   settings: ["image.mode=\"color\""], timedSheets: 4)
+                                   settings: ["image.mode=\"color\""], timedSheets: 4,
+                                   secondsPerPage: ["geometry": 2.5, "tone": 2, "recognition": 0.5, "saving": 0.25],
+                                   wait: 20, footprint: 4608 << 20)
     static let text300 = LongCase(name: "50 sheets, 300 dpi, automatic mode", sheets: 50, resolution: 300, color: false,
-                                  settings: [], timedSheets: 10)
+                                  settings: [], timedSheets: 10,
+                                  secondsPerPage: ["geometry": 1, "tone": 1.5, "recognition": 0.5, "saving": 0.1],
+                                  wait: 15, footprint: 2048 << 20)
 }
 
 @Suite(.enabled(if: longEnabled), .serialized) struct LongSessions {
@@ -334,17 +348,25 @@ struct LongCase: CustomTestStringConvertible, Sendable {
         let folder = root.appending(path: "2026-12-04-100000")
         try SyntheticSession.write(to: folder, sheets: c.sheets, resolution: c.resolution, color: c.color)
         let settings = try settings(c)
-        let perPage = try stages(c, folder: folder, settings: settings)
         let sampler = MemorySampler()
         defer { sampler.stop() }
+        let perPage = try stages(c, folder: folder, settings: settings)
         let run = try await session(c, folder: folder, settings: settings, sampler: sampler)
         let output = try #require(FileManager.default.attributesOfItem(atPath: folder.appending(path: "document.pdf").path)[.size] as? Int)
-        print("LONG \(c.name): " + ["read", "geometry", "tone", "recognition", "saving"].map {
-            String(format: "%@ %.3f", $0, perPage[$0] ?? 0)
-        }.joined(separator: ", ") + " s/page; " + String(format: "wait after the last sheet %.1f s; ", run.wait)
-            + "peak footprint \(Self.mb(run.early.footprint)) after \(3) sheets, \(Self.mb(run.late.footprint)) to the end; "
+        let names = ["read", "geometry", "tone", "recognition", "saving"]
+        print("LONG \(c.name): " + names.map { String(format: "%@ %.3f", $0, perPage[$0] ?? 0) }.joined(separator: ", ")
+            + " s/page; " + String(format: "wait after the last sheet %.1f s; ", run.wait)
+            + "peak footprint \(Self.mb(run.early.footprint)) after 3 sheets, \(Self.mb(run.late.footprint)) to the end; "
             + "peak resident \(Self.mb(run.early.resident)), \(Self.mb(run.late.resident)); "
             + "\(run.pages) pages, \(Self.mb(output))")
         #expect(run.pages == 2 * c.sheets)
+        for (stage, limit) in c.secondsPerPage {
+            #expect(perPage[stage, default: .infinity] <= limit, "\(stage)")
+        }
+        #expect(run.wait <= c.wait)
+        #expect(max(run.early.footprint, run.late.footprint) <= c.footprint)
+        // No stage keeps the pages: the sheets after the first three take
+        // no more memory than those did, give or take the allocator.
+        #expect(run.late.footprint <= run.early.footprint + (256 << 20))
     }
 }
