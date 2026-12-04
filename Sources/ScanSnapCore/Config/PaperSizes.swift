@@ -151,7 +151,16 @@ public struct PaperSizes: Equatable, Sendable {
                 }
                 throw fail("invalid size \"\(text)\"; give \"WIDTH x HEIGHT\" with mm, cm, in, or pt, such as \"100mm x 148mm\"")
             }
-            if let why = limitProblem(size, eitherWay: false) { throw fail(why) }
+            if let why = limitProblem(size, eitherWay: false) {
+                // A sheet matches a size in either orientation, so the
+                // size can be written the way it fits.
+                if limitProblem(size, eitherWay: true) == nil {
+                    let parts = text.split(separator: "x").map { $0.trimmingCharacters(in: .whitespaces) }
+                    let turned = parts.count == 2 ? "\(parts[1]) x \(parts[0])" : "\(size.height) x \(size.width)"
+                    throw fail("\(why); write it as \"\(turned)\", since a sheet matches a size in either orientation")
+                }
+                throw fail(why)
+            }
             sizes[name] = PaperSize(name: name, width: size.width, height: size.height)
         }
         return PaperSizes(file: sizes)

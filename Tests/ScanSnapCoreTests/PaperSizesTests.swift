@@ -55,7 +55,7 @@ import Testing
         ("auto = \"6in x 2.75in\"", "auto", "\"auto\" cannot be a size name"),
         ("big = \"letter\"", "big", "\"letter\" is a name, not a size"),
         ("big = \"check\"", "big", "\"check\" is a name, not a size"),
-        ("wide = \"11in x 8.5in\"", "wide", "wider than the scanner's"),
+        ("wide = \"11in x 8.5in\"", "wide", "wider than the scanner's"), ("turned = \"11in x 8.5in\"", "turned", "; write it as \"8.5in x 11in\", since a sheet matches a size in either orientation"),
         ("long = \"8.5in x 20in\"", "long", "longer than the scanner's"),
         ("six = 6", "six", "expected a string \"WIDTH x HEIGHT\", got integer 6"),
         ("odd = \"6 by 3 in\"", "odd", "invalid size \"6 by 3 in\""),

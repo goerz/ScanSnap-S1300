@@ -690,10 +690,13 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         return "# \(NameRules.fileName): \(count), \(rules.applicable(to: directory).count) of them can apply to \(directory.path)\n"
     }
 
-    /// The line `--show-config` ends with: how many sizes sizes.toml gives.
+    /// The line `--show-config` ends with: how many sizes sizes.toml gives,
+    /// and how many of them stand in place of a built-in size.
     static func sizesSummary(_ sizes: PaperSizes) -> String {
         let n = sizes.file.count
-        return "# \(PaperSizes.fileName): " + (n == 0 ? "no sizes" : "\(n) size\(n == 1 ? "" : "s")") + "\n"
+        let replaced = sizes.file.count - sizes.fileOnlyNames.count
+        return "# \(PaperSizes.fileName): " + (n == 0 ? "no sizes" : "\(n) size\(n == 1 ? "" : "s")")
+            + (replaced > 0 ? ", \(replaced) in place of a built-in size" : "") + "\n"
     }
 
     /// `--list-sizes`: one line per name, with the size in inches and in

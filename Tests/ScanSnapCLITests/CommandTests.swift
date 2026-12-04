@@ -209,7 +209,7 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
     @Test func showConfigEndsWithTheCount() throws {
         let out = Capture()
         _ = try ScanSnapCommand.parse(["--show-config"]).execute(store: Self.store(Self.file), stdout: out)
-        #expect(out.text.hasSuffix("\n# sizes.toml: 3 sizes\n"))
+        #expect(out.text.hasSuffix("\n# sizes.toml: 3 sizes, 1 in place of a built-in size\n"))
         #expect(out.text.contains("from sizes.toml: \"check\", \"photo-4x6\""))
         let one = Capture()
         _ = try ScanSnapCommand.parse(["--show-config"]).execute(store: Self.store("check = \"6in x 2.75in\"\n"), stdout: one)
