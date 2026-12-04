@@ -32,9 +32,11 @@ public struct ImageIOEncoder: ImageEncoder {
 
     /// ImageIO keeps every image added to a file until the file is
     /// finalized, and reads the pixels only then. The pages of a TIFF of
-    /// several pages therefore wait in temporary files (`SpooledPixels`),
-    /// so that the memory holds one page at a time however long the
-    /// document is; a single page is given to ImageIO as it is.
+    /// several pages therefore wait in temporary files (`SpooledPixels`) in
+    /// `options.scratchDirectory`, so that the memory holds one page at a
+    /// time however long the document is; a single page is given to ImageIO
+    /// as it is.
+    ///
     /// ImageIO writes the file under a name of its own next to `url` and
     /// leaves that file behind when the writing stops before the end (a
     /// page that fails, a cancelled save): it is removed here.
@@ -85,7 +87,8 @@ public struct ImageIOEncoder: ImageEncoder {
             }
             let cgImage = pageCount == 1
                 ? try image(page, tagged: true)
-                : try image(page, tagged: true, provider: SpooledPixels.provider(page))
+                : try image(page, tagged: true, provider: SpooledPixels.provider(
+                    page, in: options.scratchDirectory ?? FileManager.default.temporaryDirectory))
             if let session = options.session {
                 // The session name as XMP dc:source, in every page.
                 let metadata = CGImageMetadataCreateMutable()
@@ -190,12 +193,14 @@ final class SpooledPixels {
 
     deinit { close(descriptor) }
 
-    /// A data provider that reads the page's pixels back from the file.
-    static func provider(_ page: RasterPage) throws(EncodeError) -> CGDataProvider {
-        let path = FileManager.default.temporaryDirectory.appending(path: "scansnap-page-\(UUID().uuidString)").path
+    /// A data provider that reads the page's pixels back from a file in
+    /// `directory`. A failure there is a `scratch` error.
+    static func provider(_ page: RasterPage, in directory: URL) throws(EncodeError) -> CGDataProvider {
+        let path = directory.appending(path: ".scansnap-page-\(UUID().uuidString)").path
         let descriptor = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else {
-            throw EncodeError("cannot create a temporary file for a page: \(String(cString: strerror(errno)))")
+            throw EncodeError("cannot create a temporary file for a page in \(directory.path): \(String(cString: strerror(errno)))",
+                              scratch: true)
         }
         unlink(path)
         let spool = SpooledPixels(descriptor: descriptor, length: page.pixels.count)
@@ -209,7 +214,8 @@ final class SpooledPixels {
             return nil
         }
         if let failure {
-            throw EncodeError("cannot write a page to a temporary file: \(String(cString: strerror(failure)))")
+            throw EncodeError("cannot write a page to a temporary file in \(directory.path): \(String(cString: strerror(failure)))",
+                              scratch: true)
         }
         var callbacks = CGDataProviderSequentialCallbacks(
             version: 0,

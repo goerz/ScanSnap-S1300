@@ -371,3 +371,75 @@ private final class Locked<Value>: @unchecked Sendable {
         set { lock.withLock { stored = newValue } }
     }
 }
+
+/// The pages of a TIFF of several pages wait in temporary files on the
+/// session's volume: in the folder of the pages saved, never in the system
+/// temporary directory or at the destination.
+@Suite(.serialized) struct TheTemporaryFilesOfATIFF {
+    private func page(_ value: UInt8) -> RasterPage {
+        RasterPage(kind: .gray, width: 40, height: 30, resolution: 150, pixels: [UInt8](repeating: value, count: 1200))
+    }
+
+    @Test func areInTheFolderTheyAreGiven() throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let scratch = s.base.appending(path: "scratch")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+        let options = ImageFileOptions(jpegQuality: 80, tiffCompression: .lzw, scratchDirectory: scratch)
+        let old = Date(timeIntervalSince1970: 1_000_000_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: scratch.path)
+        let file = s.output.appending(path: "doc.tif")
+        try ImageIOEncoder().write(pageCount: 2, to: file, format: .tiff, options: options) { self.page(UInt8(100 + $0)) }
+        // A file came and went in the folder, and none stayed.
+        let modified = try #require(try FileManager.default.attributesOfItem(atPath: scratch.path)[.modificationDate] as? Date)
+        #expect(modified > old)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
+        #expect(s.outputNames == ["doc.tif"])
+
+        // The same folder read-only: the write fails, though the destination
+        // and the system temporary directory are writable.
+        #expect(chmod(scratch.path, 0o555) == 0)
+        defer { chmod(scratch.path, 0o755) }
+        let other = s.output.appending(path: "other.tif")
+        do {
+            try ImageIOEncoder().write(pageCount: 2, to: other, format: .tiff, options: options) { self.page(UInt8(100 + $0)) }
+            Issue.record("the pages cannot wait in a read-only folder")
+        } catch {
+            #expect(error.scratch)
+            #expect(error.message == "cannot create a temporary file for a page in \(scratch.path): Permission denied")
+        }
+    }
+
+    /// The saver gives the encoder the folder of the pages.
+    @Test func areInTheSessionFolderAndAFailureThereFailsTheSave() throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let pages = try s.pages
+        #expect(chmod(s.folder.path, 0o555) == 0)
+        let error = #expect(throws: Saver.SaveError.self) {
+            try s.finisher(try s.settings(), name: "doc.tif").save(pages.files, scanDate: Date(), typed: nil)
+        }
+        #expect(error?.kind == .source)
+        #expect(error?.message == "cannot create a temporary file for a page in \(s.folder.path): Permission denied")
+        #expect(s.outputNames.isEmpty, "\(s.outputNames)")
+        let exit = ScanSnapCommand.failure(try #require(error), folder: s.folder)
+        #expect(exit.status == .error)
+        #expect(exit.message.hasSuffix("to save them: scansnap --reprocess \(s.folder.path)"))
+    }
+
+    /// The whole command: `--reprocess` of a session whose folder cannot
+    /// hold the temporary files exits 1 with the way back, and saves
+    /// nothing.
+    @Test func cannotBeWrittenTheReprocessFails() async throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let before = s.contents(s.folder)
+        #expect(chmod(s.folder.path, 0o555) == 0)
+        let status = await CLI.run(["--reprocess", s.folder.path, "-d", s.output.path, "-n", "doc", "--format", "tiff",
+                                    "--raw", "--no-ocr", "--quiet"],
+                                   configDirectory: s.config, sessionRoot: s.root)
+        #expect(status == ExitStatus.error.rawValue)
+        #expect(s.outputNames.isEmpty)
+        #expect(s.contents(s.folder) == before)
+    }
+}

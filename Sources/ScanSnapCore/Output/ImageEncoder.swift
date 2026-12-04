@@ -61,16 +61,30 @@ public struct ImageFileOptions: Sendable, Equatable {
     public var tiffCompression: Settings.TIFFCompression
     /// The session name to record in the file's XMP metadata.
     public var session: String?
+    /// Where the encoder keeps temporary files while it writes (the pages
+    /// of a TIFF of several pages): the folder of the pages saved, so that
+    /// they take space on the session's volume, never on the destination's.
+    /// Nil means the system's temporary directory.
+    public var scratchDirectory: URL?
 
-    public init(jpegQuality: Int, tiffCompression: Settings.TIFFCompression, session: String? = nil) {
+    public init(jpegQuality: Int, tiffCompression: Settings.TIFFCompression, session: String? = nil,
+                scratchDirectory: URL? = nil) {
         self.jpegQuality = jpegQuality
         self.tiffCompression = tiffCompression
         self.session = session
+        self.scratchDirectory = scratchDirectory
     }
 }
 
 public struct EncodeError: Error, CustomStringConvertible, Sendable {
     public let message: String
-    public init(_ message: String) { self.message = message }
+    /// The failure was with the temporary files in
+    /// `ImageFileOptions.scratchDirectory`, not at the destination.
+    public var scratch = false
+
+    public init(_ message: String, scratch: Bool = false) {
+        self.message = message
+        self.scratch = scratch
+    }
     public var description: String { message }
 }

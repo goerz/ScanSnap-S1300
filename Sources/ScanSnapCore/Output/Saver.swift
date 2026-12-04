@@ -97,7 +97,8 @@ public struct Saver: Sendable {
 
     public struct SaveError: Error, CustomStringConvertible, Sendable {
         public enum Kind: Sendable, Equatable {
-            /// The raw pages could not be read or encoded.
+            /// The raw pages could not be read or encoded, or the session
+            /// folder could not hold the encoder's temporary files.
             case source
             /// The destination failed: a missing or unwritable directory,
             /// a full or vanished volume. Another name may work.
@@ -315,14 +316,16 @@ public struct Saver: Sendable {
     }
 
     /// Writes an image file of `pages`, loaded one at a time as the encoder
-    /// asks for them, so that a long TIFF never holds them all.
+    /// asks for them, so that a long TIFF never holds them all. The encoder
+    /// keeps its temporary files in the folder of the pages.
     private func writeImages(_ pages: [(url: URL, resolution: Int)], to url: URL, format: Settings.Format,
                              session: String?) throws(SaveError) {
         var loadFailure: SaveError?
         do {
             try encoder.write(pageCount: pages.count, to: url, format: format,
                               options: ImageFileOptions(jpegQuality: settings.output.jpegQuality,
-                                                        tiffCompression: settings.output.tiffCompression, session: session)) {
+                                                        tiffCompression: settings.output.tiffCompression, session: session,
+                                                        scratchDirectory: pages.first?.url.deletingLastPathComponent())) {
                 (index: Int) throws(EncodeError) -> RasterPage in
                 do throws(SaveError) {
                     try checkCancelled()
@@ -336,6 +339,8 @@ public struct Saver: Sendable {
             }
         } catch {
             if let loadFailure { throw loadFailure }
+            // Another name would not help.
+            if error.scratch { throw SaveError(message: error.message) }
             // The pages encoded for the PDF path already; here a failure is
             // almost always the destination.
             throw SaveError(message: "\(url.deletingLastPathComponent().path): \(error.message)", kind: .destination)
