@@ -184,17 +184,21 @@ import Testing
         let removedAfter = SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now, keeping: kept.url)
         if removedAfter.count != 1 {
             // A flake seen about once in five full runs: say who holds the
-            // folder and what is in it.
-            var why = "in use: \(inUse); left: \((try? FileManager.default.contentsOfDirectory(atPath: heldPath)) ?? [])"
-            do { try FileManager.default.removeItem(atPath: heldPath) } catch { why += "; remove: \(error)" }
+            // folder, whether it stays held, and what is in it.
             let lsof = Process()
             lsof.executableURL = URL(filePath: "/usr/sbin/lsof")
-            lsof.arguments = ["+c", "0", heldPath]
+            lsof.arguments = ["-n", "-P", "+c", "0", heldPath]
             let pipe = Pipe()
             lsof.standardOutput = pipe
             try? lsof.run()
             lsof.waitUntilExit()
-            why += "; lsof: " + String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let holders = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let stillHeld = SessionFolder.isInUse(held.url)
+            Thread.sleep(forTimeInterval: 0.5)
+            let heldLater = SessionFolder.isInUse(held.url)
+            var why = "in use: \(inUse), right after: \(stillHeld), 0.5 s later: \(heldLater); pid \(getpid()); "
+                + "left: \((try? FileManager.default.contentsOfDirectory(atPath: heldPath)) ?? []); lsof: \(holders)"
+            do { try FileManager.default.removeItem(atPath: heldPath) } catch { why += "; remove: \(error)" }
             Issue.record("the released folder was not removed: \(why)")
         }
     }
