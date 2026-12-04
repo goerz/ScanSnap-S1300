@@ -172,4 +172,39 @@ func residualBend(_ page: RasterPage, side: Side, stretchMM: Double = 8.5) -> [S
                       + "root mean square of the strips' angles %.4f° without the turn, %.4f° with it",
                       strips.count, slope, error, correlation, rms(strips.map(\.before)), rms(strips.map(\.after))))
     }
+
+    /// The whole preparation of each sheet, with and without the dewarp:
+    /// its details and its cost.
+    @Test func throughThePipeline() throws {
+        let resolved = try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: [])
+        var page = resolved.settings.page
+        page.rotate = .degrees(0)
+        page.rotateBack = .degrees(0)
+        var times: [Bool: Double] = [:], sides = 0
+        for record in try sessions() {
+            for sheet in Set(record.pages.map(\.sheet)).sorted() {
+                func raw(_ side: Side) throws -> RasterPage? {
+                    try record.pages.first { $0.sheet == sheet && $0.side == side }.map { try RasterPage.readPPM($0.file, resolution: $0.resolution) }
+                }
+                let (front, back) = (try raw(.front), try raw(.back))
+                for dewarp in [false, true] {
+                    page.dewarp = dewarp
+                    let processor = PageProcessor(page: page, calibration: calibration, orientation: nil, image: resolved.settings.image)
+                    let started = Date()
+                    let prepared = processor.prepareSheet(front: front, back: back)
+                    times[dewarp, default: 0] += Date().timeIntervalSince(started)
+                    guard dewarp else { continue }
+                    for side in [prepared.front, prepared.back].compactMap({ $0 }) {
+                        sides += 1
+                        let lines = side.details.filter { $0.hasPrefix("dewarp:") }
+                        #expect(lines.count == 1)
+                        report("\(record.url.lastPathComponent) sheet \(sheet) \(side.side): \(lines.joined())")
+                    }
+                }
+            }
+        }
+        guard sides > 0 else { return }
+        report(String(format: "prepared %d sides in %.2f s without the dewarp, %.2f s with it: %.0f ms more per side",
+                      sides, times[false] ?? 0, times[true] ?? 0, 1000 * ((times[true] ?? 0) - (times[false] ?? 0)) / Double(sides)))
+    }
 }
