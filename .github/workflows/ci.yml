@@ -41,6 +41,9 @@ jobs:
       # The Xcode whose Swift matches the Command Line Tools 27.2 used
       # locally, so `make lint` sees the same warnings.
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      # Vision's accurate text recognition fails in the runner's virtual
+      # machine; the tests of it run locally.
+      SCANSNAP_SKIP_VISION: "1"
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain

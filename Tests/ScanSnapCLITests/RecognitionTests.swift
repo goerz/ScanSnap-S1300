@@ -35,7 +35,12 @@ private func rendered(_ lines: [String], width: Int = 2550, height: Int = 1200) 
     return (RasterPage(kind: .gray, width: width, height: height, resolution: 300, pixels: pixels), bounds)
 }
 
-@Suite struct VisionRecognition {
+/// Vision's accurate text recognition fails on GitHub's macOS runners
+/// (CRImageReaderError 9, likely the model not loading in a virtual
+/// machine); the CI workflow sets SCANSNAP_SKIP_VISION=1.
+@Suite(.disabled(if: ProcessInfo.processInfo.environment["SCANSNAP_SKIP_VISION"] == "1",
+                 "Vision text recognition is not available here"))
+struct VisionRecognition {
     @Test func wordsComeBackWithTheirBoxes() throws {
         let (page, drawn) = rendered(["QUARTZ SPHINX 2026", "Jackdaws love my big sphinx"])
         let text = try VisionTextRecognizer().recognize(page, languages: ["en-US"])
@@ -228,7 +233,7 @@ private func imageStreams(_ data: Data) -> [Data] {
         let plan = OutputPlan(directory: dir, stem: "doc", format: .pdf, pageCount: 3, split: 0, counterDigits: 3)
         let saved = try saver.save(files, plan: plan, metadata: nil)
         let before = try Data(contentsOf: saved[0])
-        let text = try VisionTextRecognizer().recognize(gray, languages: nil)
+        let text = try StandInRecognizer().recognize(gray, languages: nil)
         _ = try saver.addText([text, text, text], pages: files, plan: plan, metadata: nil)
         let after = try Data(contentsOf: saved[0])
         #expect(String(decoding: after, as: UTF8.self).contains("/Font << /F0"))

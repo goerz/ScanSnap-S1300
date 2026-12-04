@@ -14,6 +14,7 @@ A Swift command-line tool, `scansnap`, that drives the Fujitsu ScanSnap S1300 ov
   - `SCANSNAP_RESOLUTIONS=1`: the recorded scans resampled to each resolution (needs `SCANSNAP_FIXTURES`).
   - `SCANSNAP_LONG=1`: long synthetic sessions (`SCANSNAP_LONG_DIR` keeps them).
   - `SCANSNAP_FIRMWARE`: the firmware file for the checks on the real file; it defaults to the installed copy.
+- `SCANSNAP_SKIP_VISION=1` does the opposite: it skips the tests of Vision text recognition, which fails on GitHub's macOS runners. Only the CI workflow sets it.
 
 ## Rules
 
