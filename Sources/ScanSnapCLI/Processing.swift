@@ -63,8 +63,9 @@ final class ProcessingQueue: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [Entry] = []
     private let recognition: Recognition?
-    /// Recognition runs on its own queue, behind the page processing.
-    private let textOperations: OperationQueue
+    /// Recognition runs on its own queue, behind the page processing (tests
+    /// suspend it).
+    let textOperations: OperationQueue
     private var texts: [String: PageText] = [:]
     /// For naming: the sheets submitted and those whose pages are all
     /// processed, the recognition of each page, and whom to tell when a
@@ -255,12 +256,16 @@ final class ProcessingQueue: @unchecked Sendable {
         }
 
         var output = file
+        // The file that holds the page as processed: the raw one when
+        // processing changed nothing.
+        var written = result.unchanged
         if !result.unchanged {
             let directory = folder.appending(path: Self.folderName)
             output = directory.appending(path: file.lastPathComponent)
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try Self.writePPM(result.page, to: output)
+                written = true
             } catch {
                 console.warning("\(name): cannot write the processed page (\(error.localizedDescription)); saved as scanned")
                 output = file
@@ -355,18 +360,40 @@ final class ProcessingQueue: @unchecked Sendable {
                     console.detail("\(name): cannot keep the gray page for math (\(error.localizedDescription))")
                 }
             }
-            recognize(result.page, key: key, name: name, recognition: recognition)
+            recognize(written ? .file(output, resolution: resolution) : .page(result.page), key: key, name: name,
+                      recognition: recognition)
         }
         return Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank,
                      faint: result.faintMarks.flatMap { $0 > ColorMode.lostLimit ? $0 : nil }, record: record,
                      notes: result.notes.map { "\(name): \($0)" })
     }
 
-    private func recognize(_ page: RasterPage, key: String, name: String, recognition: Recognition) {
+    /// Where recognition finds a page when its turn comes.
+    enum PageSource: Sendable {
+        /// The file the page was written to, read only then: pages waiting
+        /// for recognition take no memory, however far it falls behind.
+        case file(URL, resolution: Int)
+        /// The page itself, when it could not be written.
+        case page(RasterPage)
+
+        func load() throws -> RasterPage {
+            switch self {
+            case let .file(url, resolution): try RasterPage.readPPM(url, resolution: resolution)
+            case let .page(page): page
+            }
+        }
+    }
+
+    private func recognize(_ source: PageSource, key: String, name: String, recognition: Recognition) {
         let operation = BlockOperation { [self] in
-            defer { changed() }
+            defer {
+                // A finished operation keeps its block, and with it what
+                // the block holds: it is let go once done.
+                lock.withLock { textOperationsByKey[key] = nil }
+                changed()
+            }
             do {
-                let text = try recognition.recognizer.recognize(page, languages: recognition.languages)
+                let text = try recognition.recognizer.recognize(try source.load(), languages: recognition.languages)
                 lock.withLock { texts[key] = text }
                 let directory = folder.appending(path: Self.textFolderName)
                 try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
