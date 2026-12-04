@@ -89,9 +89,11 @@ public enum LaTeXToUnicode {
     // MARK: Parsing
 
     /// The tokens: commands (`\alpha`, `\,`), braces, script marks, and
-    /// single characters; white space separates and is dropped.
+    /// single characters. White space separates and is dropped, except the
+    /// spaces between words: `~`, `\ `, and white space next to a word of
+    /// two letters or more (not a command), which become the token " ".
     static func tokens(_ source: String) -> [String] {
-        let text = source.replacingOccurrences(of: "$", with: " ").replacingOccurrences(of: "~", with: " ")
+        let text = source.replacingOccurrences(of: "$", with: " ").replacingOccurrences(of: "~", with: "\\ ")
             .replacingOccurrences(of: "``", with: "“").replacingOccurrences(of: "''", with: "”")
         var out: [String] = []
         let chars = Array(text)
@@ -114,13 +116,33 @@ public enum LaTeXToUnicode {
                     i = j
                 }
             } else if c.isWhitespace {
-                i += 1
+                var j = i
+                while j < chars.count, chars[j].isWhitespace { j += 1 }
+                if Self.isWord(chars, endingBefore: i) || Self.isWord(chars, startingAt: j) { out.append(" ") }
+                i = j
             } else {
                 out.append(String(c))
                 i += 1
             }
         }
         return out
+    }
+
+    /// Letters before `end` (a period or comma after them aside) that form
+    /// a word of two letters or more, not the name of a command.
+    static func isWord(_ chars: [Character], endingBefore end: Int) -> Bool {
+        var k = end - 1
+        while k >= 0, ".,;:".contains(chars[k]) { k -= 1 }
+        var count = 0
+        while k >= 0, chars[k].isLetter { count += 1; k -= 1 }
+        return count >= 2 && !(k >= 0 && chars[k] == "\\")
+    }
+
+    /// Letters from `start` that form a word of two letters or more.
+    static func isWord(_ chars: [Character], startingAt start: Int) -> Bool {
+        var k = start, count = 0
+        while k < chars.count, chars[k].isLetter { count += 1; k += 1 }
+        return count >= 2
     }
 
     private struct Parser {
@@ -161,6 +183,7 @@ public enum LaTeXToUnicode {
             let token = tokens[index]
             index += 1
             if token == "{" { return sequence(level, closing: true) }
+            if token == " " || token == "\\ " { return [Atom(" ", level)] }
             if token == "_" || token == "^" {
                 index -= 1
                 return []
@@ -231,6 +254,11 @@ public enum LaTeXToUnicode {
                 i += 1
                 if atom.text == functionApplication {
                     if spacing, i < n, atoms[i].level.isEmpty, atoms[i].text.first?.isLetter == true { out.append(" ") }
+                    continue
+                }
+                if atom.text == " " {
+                    out.append(" ")
+                    openScript = false
                     continue
                 }
                 // "m_Rb R²": a marked script ends before a letter or digit.

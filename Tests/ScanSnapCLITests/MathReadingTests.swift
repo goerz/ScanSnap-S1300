@@ -144,7 +144,7 @@ extension MathFixture {
             let mono = try #require(GrayImageFile.read(MathFixture.folder.appending(path: "pages/mono/p\(page).png")))
             let gray = try #require(GrayImageFile.read(MathFixture.folder.appending(path: "pages/gray/p\(page).png")))
             let vision = try VisionTextRecognizer().recognize(mono, languages: nil)
-            let (refined, found) = await MathRefiner.refine(vision, gray: gray, page: page, reader: FoundationModelsMathReader(),
+            let (refined, found) = await MathRefiner.refine(vision, gray: gray, page: page, reader: CachingMathReader(FoundationModelsMathReader()),
                                                             isWord: words.contains)
             regions += found.count
             for row in rows where row.page == page {

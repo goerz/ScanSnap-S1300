@@ -62,7 +62,8 @@ public enum MathRefiner {
 
     /// Checks a formula run's reading. Returns the text to write, or nil
     /// and the reason.
-    static func accept(_ answer: String, run: MathRuns.Run, vision: [String]) -> (String?, String) {
+    static func accept(_ answer: String, run: MathRuns.Run, vision: [String], isWord: (String) -> Bool = { _ in false })
+        -> (String?, String) {
         let parsed = LaTeXToUnicode.parse(MathRequests.cleaned(answer))
         if !parsed.unknown.isEmpty { return (nil, "unknown commands: " + parsed.unknown.map { "\\" + $0 }.joined(separator: " ")) }
         let text = LaTeXToUnicode.unicode(parsed.atoms)
@@ -72,9 +73,36 @@ public enum MathRefiner {
         guard MathText.fits(predicted: predicted, found: run.pieces.count) else {
             return (nil, "does not fit the ink: \(predicted) pieces predicted, \(run.pieces.count) found")
         }
-        let latin = !vision.isEmpty && vision.allSatisfy(MathRuns.isPlainLatin)
-        if latin, !MathText.isMathematical(parsed) { return (nil, "nothing mathematical, so Vision's plain text stays") }
-        return (text, "accepted")
+        if vision.isEmpty {
+            // Ink Vision skipped: logos, bullets, rules, and pictures read
+            // as lone symbols, letters, or digits, and small print.
+            guard MathText.hasLetterEvidence(parsed) else { return (nil, "no letter of a formula where Vision read nothing") }
+            if MathText.hasWord(parsed) { return (nil, "words where Vision read nothing") }
+        } else {
+            if MathText.sameLettersAndDigits(vision.joined(), parsed) {
+                return (nil, "the same letters and digits as Vision's, so Vision's text stays")
+            }
+            // Vision's text in another script or with mathematical symbols
+            // is replaced even by plain Latin; ordinary print only by
+            // something mathematical.
+            if MathText.isOrdinaryPrint(vision.joined()), !MathText.isMathematical(parsed) {
+                return (nil, "nothing mathematical, so Vision's plain text stays")
+            }
+            // A long word Vision read stays in the reading: a bullet before
+            // a heading is not a formula.
+            let letters = String(LaTeXToUnicode.unicode(parsed.atoms, spacing: false).lowercased().filter(\.isLetter))
+            for token in vision where MathRuns.isOrdinary(token, isWord: isWord) {
+                let word = token.lowercased().filter(\.isLetter)
+                if word.count >= 4, !letters.contains(word) { return (nil, "Vision's word \"\(token)\" is not in the reading") }
+            }
+        }
+        return (references(text), "accepted")
+    }
+
+    /// The model reads the II of a reference as Π: after §, and between
+    /// § and capitals ("§ΠA").
+    static func references(_ text: String) -> String {
+        text.replacingOccurrences(of: "§(\\s?)Π", with: "§$1II", options: .regularExpression)
     }
 
     /// A mixed run's reading merged into Vision's words (spec §3): the
@@ -88,8 +116,7 @@ public enum MathRefiner {
     /// more than a fifth of its ordinary words. Returns the run's words, or
     /// nil and why.
     static func mixed(_ answer: String, run: MathRuns.Run, words: [TextWord], isWord: (String) -> Bool) -> ([TextWord]?, String) {
-        let source = answer.replacingOccurrences(of: "\\ ", with: " ")
-        let parsed = LaTeXToUnicode.parse(source)
+        let parsed = LaTeXToUnicode.parse(answer)
         if !parsed.unknown.isEmpty { return (nil, "unknown commands: " + parsed.unknown.map { "\\" + $0 }.joined(separator: " ")) }
         let atoms = parsed.atoms.filter { $0.text != LaTeXToUnicode.functionApplication && !$0.text.allSatisfy(\.isWhitespace) }
         guard !atoms.isEmpty else { return (nil, "empty") }
@@ -121,7 +148,9 @@ public enum MathRefiner {
         var touched = Set<Int>()
         var inserted: [(after: Int?, atoms: [Int])] = []
         var hunkVision: [Int] = [], hunkModel: [Int] = []
-        var previousWord: Int?
+        var previousWord: Int?, previousAtom: Int?
+        // Words whose only change is a script added after them.
+        var scripted = Set<Int>()
         func closeHunk(next: Int?) {
             defer { hunkVision = []; hunkModel = [] }
             guard !hunkVision.isEmpty || !hunkModel.isEmpty else { return }
@@ -131,6 +160,13 @@ public enum MathRefiner {
                 atomsOf[first] += hunkModel
             } else if let p = previousWord, p == next {
                 atomsOf[p] += hunkModel
+                touched.insert(p)
+            } else if let p = previousWord, let before = previousAtom,
+                      atoms[hunkModel[0]].level.count > atoms[before].level.count {
+                // A subscript or superscript Vision missed belongs to the
+                // word before it.
+                atomsOf[p] += hunkModel
+                if !touched.contains(p) { scripted.insert(p) }
                 touched.insert(p)
             } else {
                 inserted.append((previousWord, hunkModel))
@@ -143,6 +179,7 @@ public enum MathRefiner {
                 atomsOf[vision[i].word].append(j)
                 matchedChars[vision[i].word] += 1
                 previousWord = vision[i].word
+                previousAtom = j
                 i += 1
                 j += 1
             } else if j < m, i == n || table[i][j + 1] >= table[i + 1][j] {
@@ -157,28 +194,31 @@ public enum MathRefiner {
 
         let ordinary = words.map { MathRuns.isOrdinary($0.text, isWord: isWord) }
         let ordinaryCount = ordinary.filter { $0 }.count
-        let differing = touched.filter { ordinary[$0] }.count
+        let differing = touched.filter { ordinary[$0] && !scripted.contains($0) }.count
         if ordinaryCount > 0, Double(differing) > 0.2 * Double(ordinaryCount) {
             return (nil, "differs from Vision in \(differing) of \(ordinaryCount) ordinary words")
         }
-        // On a line with formulas, a plus sign and an ellipsis count as
-        // mathematical too.
+        func parsedPart(_ indices: [Int]) -> LaTeXToUnicode.Parsed {
+            LaTeXToUnicode.Parsed(atoms: indices.sorted().map { atoms[$0] }, unknown: [])
+        }
         func render(_ indices: [Int]) -> (text: String, mathematical: Bool) {
-            let chosen = indices.sorted().map { atoms[$0] }
-            let text = LaTeXToUnicode.unicode(chosen, spacing: false)
-            return (text, MathText.isMathematical(LaTeXToUnicode.Parsed(atoms: chosen, unknown: [])) || text.contains { "+…".contains($0) })
+            let part = parsedPart(indices)
+            return (LaTeXToUnicode.unicode(part.atoms, spacing: false), MathText.isMathematical(part))
         }
         var out: [TextWord] = []
         var changed = 0
         for (wi, word) in words.enumerated() {
-            guard touched.contains(wi), !ordinary[wi] else {
+            // An ordinary word stays, unless all that changes is a script
+            // after it ("a" in a_⟂).
+            guard touched.contains(wi), !ordinary[wi] || scripted.contains(wi) else {
                 out.append(word)
                 continue
             }
             let (replacement, mathematical) = render(atomsOf[wi])
-            if replacement.isEmpty, matchedChars[wi] == 0 {
-                changed += 1  // all its characters were read differently
-            } else if mathematical, !replacement.isEmpty {
+            let same = MathText.sameLettersAndDigits(word.text, parsedPart(atomsOf[wi]))
+            if replacement.isEmpty, matchedChars[wi] == 0, !MathText.isOrdinaryPrint(word.text) {
+                changed += 1  // all its characters were read differently, and they were no ordinary print
+            } else if mathematical, !same, !replacement.isEmpty {
                 out.append(TextWord(text: replacement, box: word.box))
                 changed += 1
             } else {
@@ -186,8 +226,9 @@ public enum MathRefiner {
             }
         }
         for (after, indices) in inserted {
-            let (addition, mathematical) = render(indices)
-            guard mathematical, !addition.isEmpty else { continue }
+            let (addition, _) = render(indices)
+            // Where Vision read nothing, as in a formula run.
+            guard MathText.hasLetterEvidence(parsedPart(indices)), !addition.isEmpty else { continue }
             let before = after.map { MathRuns.box(words[$0].box) }
             let nextIndex = after.map { $0 + 1 } ?? 0
             let next = nextIndex < words.count ? MathRuns.box(words[nextIndex].box) : nil
@@ -245,7 +286,7 @@ public enum MathRefiner {
                 }
             case let .text(answer):
                 region.answer = answer
-                let (written, reason) = accept(answer, run: run, vision: vision)
+                let (written, reason) = accept(answer, run: run, vision: vision, isWord: isWord)
                 region.written = written
                 region.reason = reason
                 if let written { replacements.append((run, written)) } else { failed.append(run) }

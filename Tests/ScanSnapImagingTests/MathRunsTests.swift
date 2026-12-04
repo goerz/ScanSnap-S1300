@@ -84,7 +84,8 @@ private func line(_ words: [(String, Int, Int, Int, Int)]) -> TextLine {
         for (answer, reason) in [
             (#"\foo{x}"#, "unknown commands: \\foo"),
             (#"\alpha\beta\gamma\delta\epsilon\zeta\eta\theta\iota"#, "does not fit the ink: 9 pieces predicted, 4 found"),
-            ("No", "nothing mathematical, so Vision's plain text stays"),
+            ("No", "the same letters and digits as Vision's, so Vision's text stays"),
+            (#"N \times a"#, "nothing mathematical, so Vision's plain text stays"),
         ] {
             let (refined, regions) = await MathRefiner.refine(text, gray: p, page: 1, reader: StandIn(answer: answer), isWord: isWord)
             #expect(regions[0].reason == reason)
@@ -146,5 +147,88 @@ private func line(_ words: [(String, Int, Int, Int, Int)]) -> TextLine {
         #expect(merge("the phase of x1 in the width", ["the", "phase", "of", "x1", "in", "the", "width"]).1
             == "no mathematical difference, so Vision's words stay")
         #expect(merge(#"the phase of $\foo$"#, ["the", "phase", "of", "x"]).1 == "unknown commands: \\foo")
+    }
+
+    // The acceptance rules, each on the case that broke ordinary pages.
+
+    private func parsed(_ s: String) -> LaTeXToUnicode.Parsed { LaTeXToUnicode.parse(s) }
+
+    @Test func ordinaryPrintIsNotMathematics() {
+        for answer in [#"1234567 - A12"#, #"\bullet"#, #"\cdot"#, "|", #"\circ"#, #"5^\circ"#.replacingOccurrences(of: "^", with: ""),
+                       #"\times"#, "--", #"\ldots"#, "x'", #"\textrm{JOS\'{E}}"#, "Caf\\acute{e}"] {
+            #expect(!MathText.isMathematical(parsed(answer)), "\(answer)")
+        }
+        for answer in [#"\Omega"#, "x_1", "R^2", #"\hat{x}"#, #"\leq"#, #"\int"#, #"\pm"#, #"\bar{P}"#] {
+            #expect(MathText.isMathematical(parsed(answer)), "\(answer)")
+        }
+    }
+
+    @Test func sameLettersAndDigitsKeepVisionsText() {
+        // A phone number and an address line, read with a minus sign and
+        // without the spaces.
+        #expect(MathText.sameLettersAndDigits("123 4567-A12", parsed(#"1234567 - A12"#)))
+        #expect(MathText.sameLettersAndDigits("Main St. 12", parsed(#"\mathrm{MainSt.}\,12"#)))
+        #expect(MathText.sameLettersAndDigits("No", parsed("No")))
+        // Scripts count: Vision's "Ri" is not R_i.
+        #expect(!MathText.sameLettersAndDigits("Ri", parsed("R_i")))
+        #expect(!MathText.sameLettersAndDigits("No", parsed(#"\Omega_0"#)))
+    }
+
+    @Test func inkWithoutTextNeedsALetterOfAFormula() {
+        for answer in [#"\bullet"#, "x", "7", #"\perp"#, #"\int"#, #"\otimes"#, "|", #"\downarrow"#] {
+            #expect(!MathText.hasLetterEvidence(parsed(answer)), "\(answer)")
+        }
+        for answer in [#"\psi"#, "x_1", #"\hat{H}"#, "a^2", #"\langle\psi|"#] {
+            #expect(MathText.hasLetterEvidence(parsed(answer)), "\(answer)")
+        }
+    }
+
+    @Test func wordSpacesStay() {
+        #expect(LaTeXToUnicode.convert(#"\text{Fig.}~1"#) == "Fig. 1")
+        #expect(LaTeXToUnicode.convert(#"\mathrm{Fig. 1}"#) == "Fig. 1")
+        #expect(LaTeXToUnicode.convert(#"deviation of $\Omega$ from"#) == "deviation of Ω from")
+        #expect(LaTeXToUnicode.convert(#"a\ b"#) == "a b")
+        #expect(LaTeXToUnicode.convert("a b c") == "abc")
+        #expect(LaTeXToUnicode.convert(#"\sin \theta"#) == "sin θ")
+    }
+
+    @Test func aReferenceKeepsItsRomanNumerals() {
+        #expect(MathRefiner.references("[5, §ΠA]") == "[5, §IIA]")
+        #expect(MathRefiner.references("§ Π") == "§ II")
+        #expect(MathRefiner.references("Π_A") == "Π_A")
+    }
+
+    @Test func bulletsAndMarksAreOrdinaryPrint() {
+        #expect(MathText.isOrdinaryPrint("• Item (#12345) ® 5° – x"))
+        #expect(!MathText.isOrdinaryPrint("Фw") && !MathText.isOrdinaryPrint("∞(f)") && !MathText.isOrdinaryPrint("（7"))
+        // A bullet read as a Greek letter or a sum leaves the rest as it was.
+        #expect(MathText.sameLettersAndDigits("• (555) 123-4567", parsed(#"\phi (555) 123 - 4567"#)))
+        #expect(!MathText.sameLettersAndDigits("(555) 123-4567", parsed(#"\phi (555) 123 - 4567"#)))
+    }
+
+    @Test func footnoteMarksAreNoScripts() {
+        #expect(!MathText.isMathematical(parsed(#"\mathrm{Brand}^{\circ}"#)))
+        #expect(!MathText.isMathematical(parsed(#"\mathrm{Note}^{**}"#)))
+        #expect(!MathText.hasLetterEvidence(parsed(#"A^{\ast}"#)))
+        #expect(MathText.hasLetterEvidence(parsed(#"S_{\perp}"#)) && MathText.hasLetterEvidence(parsed(#"P_{\pm}"#)))
+    }
+
+    @Test func wordsInInkWithoutTextAreSmallPrint() {
+        #expect(MathText.hasWord(parsed(#"\mathrm{Terms} \; \mathrm{apply}^{2}"#)))
+        #expect(!MathText.hasWord(parsed(#"\sin \theta_0"#)) && !MathText.hasWord(parsed(#"V_{\mathrm{ring}}"#)))
+        #expect(!MathText.hasWord(parsed("ab_1")))
+    }
+
+    @Test func aFormulaReadingKeepsVisionsLongWords() {
+        let run = MathRuns.Run(box: MathRuns.Box(x0: 0, y0: 0, x1: 100, y1: 30), pieces: Array(0..<9), words: [],
+                               kind: .formula, lineHeight: 30)
+        let (written, reason) = MathRefiner.accept(#"\sum aa \; \mathrm{phase}"#, run: run, vision: ["•", "width", "phase"],
+                                                   isWord: isWord)
+        #expect(written == nil && reason == "Vision's word \"width\" is not in the reading")
+    }
+
+    @Test func aMixedLineKeepsItsBullet() {
+        let (words, _) = merge(#"the phase of $\Phi_W$ in the width"#, ["•", "the", "phase", "of", "Фw", "in", "the", "width"])
+        #expect(words?.first == "•")
     }
 }
