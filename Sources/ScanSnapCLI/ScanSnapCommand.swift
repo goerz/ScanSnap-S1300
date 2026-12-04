@@ -221,6 +221,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         let cwd = URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
         var finisher = Finisher(settings: settings, output: output, formatIsFixed: format != nil,
                                 workingDirectory: cwd, encoder: ImageIOEncoder())
+        finisher.opener = { FileOpener.open($0) }
         let calibration: GeometryCalibration
         do {
             calibration = try GeometryCalibration.load(GeometryCalibration.url(configDirectory: store.configDirectory))
@@ -445,6 +446,11 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             } catch {
                 console.warning("\(error.message); the files have no text layer")
             }
+        }
+        // Opened once the text layer is in, so that the viewer does not
+        // show a file about to be replaced.
+        if finisher.settings.output.open, let opener = finisher.opener {
+            for file in opener(saved.files) { console.warning("cannot open \(file.path)") }
         }
         ProcessingQueue.removeProcessed(in: folder)
         if finisher.settings.output.keepRaw == .never {

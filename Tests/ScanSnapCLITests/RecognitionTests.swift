@@ -165,6 +165,33 @@ private func frame(blank: Bool) -> RasterPage {
         #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "processed").path))
         #expect(FileManager.default.fileExists(atPath: folder.appending(path: "text").path))
     }
+
+    @Test func outputOpenOpensTheFilesOnceTheTextIsIn() async throws {
+        for open in [false, true] {
+            let settings = try settings(["output.open": .bool(open)])
+            let (folder, queue, entries, _) = try await process(settings)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let output = folder.appending(path: "out")
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            var finisher = Finisher(settings: settings, output: output.appending(path: "doc.pdf").path, formatIsFixed: false,
+                                    workingDirectory: output, encoder: ImageIOEncoder())
+            finisher.recognition = ProcessingQueue.Recognition(recognizer: StandInRecognizer(), settings: settings.ocr)
+            let opened = Capture()
+            finisher.opener = { urls in
+                // The text layer is in when the file is opened.
+                let raw = (try? Data(contentsOf: urls[0])).map { String(decoding: $0, as: UTF8.self) } ?? ""
+                opened.write(urls.map(\.lastPathComponent).joined() + (raw.contains("/Font << /F0") ? " with text" : ""))
+                return urls
+            }
+            let status = Capture()
+            let pages = ScanSnapCommand.Pages(files: entries.map { ($0.file, $0.resolution) }, queue: queue, entries: entries)
+            try await ScanSnapCommand.save(pages, folder: folder, typed: nil, scanDate: nil, finisher: finisher,
+                                           console: Console(level: .normal, sink: status), stdout: Capture())
+            #expect(opened.snapshot == (open ? "doc.pdf with text" : ""))
+            // A file that could not be opened is reported.
+            #expect(status.snapshot.contains("warning: cannot open") == open)
+        }
+    }
 }
 
 /// The image streams of a PDF, in file order.

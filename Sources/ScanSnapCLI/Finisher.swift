@@ -22,6 +22,9 @@ struct Finisher: Sendable {
     /// The proposed name from the document and the destination; without
     /// it, the `[name]` templates with the always known fields.
     var naming: Naming?
+    /// Opens saved files for `output.open`, returning those it could not
+    /// open; nil opens nothing (tests).
+    var opener: (@Sendable ([URL]) -> [URL])?
 
     func fields(pages: Int, scanDate: Date) -> NameFields {
         NameFields(scanDate: scanDate, pages: pages, profile: settings.profileName)

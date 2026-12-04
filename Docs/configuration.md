@@ -447,7 +447,7 @@ keep_raw = "2w"
 
 Default: `false`. `true` or `false`.
 
-Opens the saved file in its default application, such as Preview, after the save. The option `--open` sets this key.
+Opens the saved files in their default application, such as Preview, as a double click in Finder would. A PDF is opened once its text layer is in, so the viewer never shows the file before it is replaced. The option `--open` sets this key.
 
 ```toml
 open = true
