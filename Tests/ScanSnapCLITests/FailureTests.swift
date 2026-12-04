@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 
+import CoreGraphics
 import Foundation
 import Testing
 @testable import ScanSnapCLI
@@ -8,7 +9,7 @@ import Testing
 
 /// Failures around a session's raw pages: whatever goes wrong, the raw pages
 /// stay, nothing is saved under the final name, and the exit status is not 0.
-@Suite struct FailuresOfReprocessing {
+@Suite(.serialized) struct FailuresOfReprocessing {
     /// A session folder with two duplex sheets of plain white pages, the
     /// folder root, a configuration directory, and an output directory, all
     /// in one temporary folder.
@@ -35,9 +36,31 @@ import Testing
         return (folder.url, root, config, output, base)
     }
 
-    private func reprocess(_ s: (folder: URL, root: URL, config: URL, output: URL, base: URL)) async -> Int32 {
-        await CLI.run(["--reprocess", s.folder.path, "-d", s.output.path, "-n", "doc", "--raw", "--no-ocr", "--quiet"],
+    private func reprocess(_ s: (folder: URL, root: URL, config: URL, output: URL, base: URL),
+                           _ more: [String] = []) async -> Int32 {
+        await CLI.run(["--reprocess", s.folder.path, "-d", s.output.path, "-n", "doc", "--raw", "--no-ocr", "--quiet"] + more,
                       configDirectory: s.config, sessionRoot: s.root)
+    }
+
+    /// What `body` writes to stderr, and its result.
+    private func stderr(_ body: () async -> Int32) async -> (status: Int32, text: String) {
+        var ends: [Int32] = [0, 0]
+        guard pipe(&ends) == 0 else { return (await body(), "") }
+        let saved = dup(STDERR_FILENO)
+        dup2(ends[1], STDERR_FILENO)
+        close(ends[1])
+        let status = await body()
+        dup2(saved, STDERR_FILENO)
+        close(saved)
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = read(ends[0], &buffer, buffer.count)
+            if n <= 0 { break }
+            data.append(contentsOf: buffer[0..<n])
+        }
+        close(ends[0])
+        return (status, String(decoding: data, as: UTF8.self))
     }
 
     private func contents(_ url: URL) -> [String: Data] {
@@ -63,9 +86,18 @@ import Testing
         default: try (Data(contentsOf: page) + Data([0])).write(to: page)
         }
         let before = contents(s.folder)
-        #expect(await reprocess(s) == ExitStatus.error.rawValue)
+        let refused = await stderr { await reprocess(s) }
+        #expect(refused.status == ExitStatus.error.rawValue)
+        #expect(refused.text.contains("sheet-002-front.ppm"))
+        #expect(refused.text.contains("nothing saved. To save the other pages: scansnap --reprocess \(s.folder.path) --skip-damaged"))
         #expect(try FileManager.default.contentsOfDirectory(atPath: s.output.path).isEmpty)
         #expect(contents(s.folder) == before, "the session folder is left as it was")
+
+        let skipped = await stderr { await reprocess(s, ["--skip-damaged"]) }
+        #expect(skipped.status == 0)
+        #expect(skipped.text.contains("warning: skipped sheet 2 front: sheet-002-front.ppm "))
+        let saved = s.output.appending(path: "doc.pdf")
+        #expect(CGPDFDocument(saved as CFURL)?.numberOfPages == 3)
         // The error names the page.
         do {
             _ = try SessionRecord.read(s.folder)
@@ -73,6 +105,13 @@ import Testing
         } catch {
             #expect(error.message.hasPrefix(page.path + (damage == "missing" ? " is missing" : " has ")))
         }
+    }
+}
+
+@Suite struct OptionsOfReprocessing {
+    @Test func skipDamagedNeedsReprocess() async throws {
+        let config = try emptyStore().configDirectory
+        #expect(await CLI.run(["--skip-damaged", "--show-config"], configDirectory: config) == 2)
     }
 }
 

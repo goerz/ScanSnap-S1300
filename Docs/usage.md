@@ -71,6 +71,7 @@ Settings come from the built-in defaults, then the profile, then the command lin
 | `-s`, `--set SECTION.KEY=VALUE` | Set any key for this run; the value is TOML. Repeatable | any |
 | `--once` | Scan what is in the chute now, without the button, save, and exit. For scripts; needs no terminal | |
 | `--reprocess SESSION` | Process and save a session again (below) | |
+| `--skip-damaged` | With `--reprocess`: save the readable pages when a raw page is missing or damaged | |
 | `--no-wait` | Exit with status 3 if the scanner is not connected, instead of waiting | |
 | `--show-config` | Print the resolved settings as a TOML profile, with where each value came from, and exit | |
 | `--list-profiles` | List the profiles with their descriptions, and exit | |
@@ -107,6 +108,8 @@ scansnap --reprocess letter.pdf --mono --set output.overwrite=true          # re
 ```
 
 Given a file, the tool finds its session from the file's metadata (which survives renaming and moving) and writes the new file next to the old one under the same name, with a counter unless `output.overwrite` is set. The output is always rebuilt from the raw pages, so nothing is compressed twice and every setting can change. The name proposed during the session is recorded and proposed again for the same destination folder. If the session folder is gone, the tool says so and exits with status 1. For PDFs from elsewhere, see [existing-pdfs.md](existing-pdfs.md).
+
+A session whose record lists a raw page that is missing, cut short, or too long is refused: nothing is saved, the folder stays as it is, the message names the page, and the exit status is 1. A document that silently lacks a page is worse than none. With `--skip-damaged` the readable pages are saved, each skipped page is named in a warning with its sheet and side, and the exit status is 0. While `--reprocess` runs, it holds the session folder, so the cleanup of another run cannot remove it.
 
 ## Output and exit status
 

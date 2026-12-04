@@ -118,6 +118,9 @@ public struct ScanSnapCommand: AsyncParsableCommand {
     @Option(help: ArgumentHelp("Process and save a session folder again.", valueName: "dir"))
     var reprocess: String?
 
+    @Flag(help: "With --reprocess: save the readable pages when a raw page is missing or damaged.")
+    var skipDamaged = false
+
     @Flag(help: "Exit with status 3 if the scanner is not connected, instead of waiting.")
     var noWait = false
 
@@ -149,6 +152,9 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         }
         if once && reprocess != nil {
             throw ValidationError("--once and --reprocess cannot be combined.")
+        }
+        if skipDamaged && reprocess == nil {
+            throw ValidationError("--skip-damaged needs --reprocess.")
         }
         if quiet && verbose {
             throw ValidationError("-q and -v cannot be combined.")
@@ -302,9 +308,16 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             Self.removeExpiredSessions(settings: settings, root: root, keeping: url, console: console)
             let record: SessionRecord
             do {
-                record = try SessionRecord.read(url)
+                record = try SessionRecord.read(url, skippingDamaged: skipDamaged)
+            } catch where error.damagedPage {
+                throw ExitError(.error, "\(error.message); nothing saved. To save the other pages: "
+                    + "scansnap --reprocess \(Self.shellQuoted(url.path)) --skip-damaged")
             } catch {
                 throw ExitError(.error, error.message)
+            }
+            for damage in record.damaged {
+                console.warning("skipped sheet \(damage.page.sheet) \(damage.page.side.rawValue): "
+                    + "\(damage.page.file.lastPathComponent) \(damage.reason)")
             }
             guard !record.pages.isEmpty else {
                 throw ExitError(.error, "\(url.path) holds no pages, nothing saved")

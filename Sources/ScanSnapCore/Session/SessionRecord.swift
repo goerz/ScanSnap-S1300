@@ -18,18 +18,30 @@ public struct SessionRecord: Sendable {
 
     public struct ReadError: Error, CustomStringConvertible, Sendable {
         public let message: String
+        /// A raw page is missing, cut short, or too long; the rest of the
+        /// record could be read.
+        public var damagedPage = false
         public var description: String { message }
+    }
+
+    /// A page the record lists that cannot be read as recorded.
+    public struct Damage: Sendable {
+        public let page: Page
+        public let reason: String
     }
 
     public let url: URL
     public let pages: [Page]
+    /// The pages left out, with `skippingDamaged`.
+    public var damaged: [Damage] = []
     /// When the first batch started (the first sheet went in), or when the
     /// session began for folders that do not record it.
     public let scanDate: Date?
 
     /// Reads `session.toml` in `url` and checks that every page it lists is
-    /// there with the size it records.
-    public static func read(_ url: URL) throws(ReadError) -> SessionRecord {
+    /// there with the size it records. A page that is not is an error, or
+    /// with `skippingDamaged` is left out and listed in `damaged`.
+    public static func read(_ url: URL, skippingDamaged: Bool = false) throws(ReadError) -> SessionRecord {
         let tomlURL = url.appending(path: "session.toml")
         guard let text = try? String(contentsOf: tomlURL, encoding: .utf8) else {
             throw ReadError(message: "\(url.path) is not a session folder (no readable session.toml)")
@@ -47,6 +59,7 @@ public struct SessionRecord: Sendable {
             throw ReadError(message: "\(tomlURL.path): session.page is not a list of pages")
         }
         var pages: [Page] = []
+        var damaged: [Damage] = []
         for (i, record) in records.enumerated() {
             let where_ = "\(tomlURL.path), page \(i + 1)"
             guard case let .table(r) = record else { throw ReadError(message: "\(where_) is not a table") }
@@ -63,11 +76,15 @@ public struct SessionRecord: Sendable {
             let page = Page(file: url.appending(path: file), batch: try int("batch"), sheet: try int("sheet"), side: side,
                             width: try int("width"), height: try int("height"), resolution: try int("resolution"))
             let expected = PPMHeader.length(width: page.width, height: page.height) + page.width * page.height * 3
-            guard let size = (try? FileManager.default.attributesOfItem(atPath: page.file.path))?[.size] as? Int else {
-                throw ReadError(message: "\(page.file.path) is missing")
+            let damage: String? = if let size = (try? FileManager.default.attributesOfItem(atPath: page.file.path))?[.size] as? Int {
+                size == expected ? nil : "has \(size) bytes, expected \(expected) for \(page.width) x \(page.height)"
+            } else {
+                "is missing"
             }
-            guard size == expected else {
-                throw ReadError(message: "\(page.file.path) has \(size) bytes, expected \(expected) for \(page.width) x \(page.height)")
+            if let damage {
+                guard skippingDamaged else { throw ReadError(message: "\(page.file.path) \(damage)", damagedPage: true) }
+                damaged.append(Damage(page: page, reason: damage))
+                continue
             }
             pages.append(page)
         }
@@ -79,7 +96,7 @@ public struct SessionRecord: Sendable {
         if scanDate == nil, case let .string(created)? = session["created"] {
             scanDate = ISO8601DateFormatter().date(from: created)
         }
-        return SessionRecord(url: url, pages: pages, scanDate: scanDate)
+        return SessionRecord(url: url, pages: pages, damaged: damaged, scanDate: scanDate)
     }
 }
 
