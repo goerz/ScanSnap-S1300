@@ -277,7 +277,12 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             guard !record.pages.isEmpty else {
                 throw ExitError(.error, "\(url.path) holds no pages, nothing saved")
             }
-            finisher.naming?.useRecorded(in: record.url)
+            // The name proposed before is proposed again, unless the
+            // command line asks for another form of name.
+            let nameKeys = ["name.template", "name.fallback", "name.follow", "name.extract"]
+            if !nameKeys.contains(where: { if case .commandLine = resolved.entries[$0]?.source { true } else { false } }) {
+                finisher.naming?.useRecorded(in: record.url)
+            }
             let pages = try await Self.processedPages(record, queue: nil, finisher: finisher, console: console)
             do {
                 try await Self.save(pages, folder: record.url, typed: nil, scanDate: record.scanDate, finisher: finisher,
