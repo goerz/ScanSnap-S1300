@@ -1,0 +1,118 @@
+# Using scansnap
+
+```
+scansnap [OPTIONS] [OUTPUT]
+```
+
+One run is one session, and one session makes one document: a PDF, or a set of image files. Status and prompts go to stderr. The paths of the files written go to stdout, one per line, and nothing else does, so `open "$(scansnap)"` scans and opens the result.
+
+## A session, step by step
+
+```
+$ scansnap
+scansnap: waiting for the scanner (open the chute to power it on)
+scansnap: ScanSnap S1300 connected, firmware loaded
+scansnap: ready. Load paper and press Scan. Enter saves, Ctrl+C cancels.
+scansnap: scanning, sheet 3 (6 pages)
+scansnap: chute empty, 6 pages so far. Load more and press Scan, or save.
+scansnap: proposed name: 2026-10-20_Request_for_Information.pdf
+Save as (Enter for the proposed name):
+scansnap: single-sided: dropped 3 blank backs
+scansnap: saved 3 pages
+/Users/alex/Documents/Inbox/2026-10-20_Request_for_Information.pdf
+```
+
+1. **Start.** Quit ScanSnap Manager first if it is installed and running: it holds the scanner and nothing else can reach it. Run `scansnap`. If the scanner is off, the tool waits for it.
+2. **Power on.** Open the paper chute; it is the scanner's power switch. The Scan button flashes blue while the scanner has no firmware, and turns solid blue the moment the tool has loaded it. A solid light after opening the chute is the sign that the tool is connected.
+3. **Scan.** Load the paper face down, top edge first, and press the Scan button. The light flashes while the paper feeds. Pages are written to the session folder as they arrive and processed in the background: cropped, straightened, turned upright, cleaned, and read for their text.
+4. **Add pages.** When the chute is empty, load more paper and press Scan again. Every batch is added to the same document.
+5. **See the proposed name.** A few seconds after the first sheet, the proposed file name appears above the prompt, worked out from the document's text and the names already in the destination folder (see [naming.md](naming.md)). It is printed again whenever it changes. When the document's date could not be found, the line says so, for example `(date: today, none found in the document)`.
+6. **Save.** Press Enter to save under the proposed name, or type a name first. A bare name goes into `output.directory`; a name with `/` or starting with `~` is a path; a missing extension comes from `output.format`, and another extension selects that format (`letter.jpg` saves JPEG). Pressing Enter before the proposal is ready waits for it and uses it. Ctrl+D saves like Enter.
+7. **After the save.** The file is written first, and the text layer is added as soon as the text recognition is done, usually within seconds. The session folder stays for `output.keep_raw` (30 days by default).
+
+### Keys and signals
+
+| Input | While waiting | While paper is feeding |
+|---|---|---|
+| Scan button | Scan the chute and add the pages | Ignored |
+| Enter, Ctrl+D | Save under the proposed name | Save once the chute runs empty |
+| A name, then Enter | Save under that name | Same, once the chute runs empty |
+| Ctrl+C | Cancel: save nothing, keep the raw pages | Stop the feed after the sheet being read; keep it, and wait again. A second Ctrl+C cancels the session after that sheet |
+| Closing the chute | Save (unless `scan.finish_on_close = false`) | Discard the sheet being read, then save |
+| SIGTERM, SIGHUP | Save | Save once the chute runs empty |
+
+Nothing is lost by cancelling: the raw pages are already in the session folder, and the cancel message prints the command that saves them later. Closing the terminal window sends SIGHUP and therefore saves.
+
+If the save fails for a reason another name could fix (the folder of a typed path does not exist, say), the tool says so and asks again. There, Enter retries, Ctrl+C cancels, and Ctrl+D gives up and prints the `--reprocess` command.
+
+Ctrl+C while the text layer is being added after the save keeps the saved file without its text layer and prints the command that adds it.
+
+## Options
+
+Settings come from the built-in defaults, then the profile, then the command line; see [configuration.md](configuration.md) for every key. On the command line, `--raw` applies first, then each `--set` in the order given, then the other options, whatever order they were typed in.
+
+| Option | What it does | Key |
+|---|---|---|
+| `OUTPUT` | Save under this path, relative to the current folder, instead of the proposed name. Its extension selects the format | |
+| `-p`, `--profile NAME` | Use `~/.config/scansnap/profiles/NAME.toml`, or a file when `NAME` contains `/` or ends in `.toml`. The last one given counts | |
+| `--duplex`, `--simplex` | Scan both sides, or the front only | `scan.sides` |
+| `-r`, `--resolution DPI` | 150, 200, 300, or 600 | `scan.resolution` |
+| `--color`, `--gray`, `--mono`, `--auto-color` | Store every page in color, gray, or black and white, or decide per page | `image.mode` |
+| `--paper SIZE` | `auto`, a size name, or `"WIDTH x HEIGHT"` | `page.size` |
+| `--rotate VALUE` | `auto`, 0, 90, 180, or 270 | `page.rotate` |
+| `--auto-blank`, `--keep-blank`, `--drop-blank` | Which blank pages to leave out | `page.blank` |
+| `--raw` | Turn off all page and image processing except the color mode | `[page]`, `[image]` |
+| `--ocr`, `--no-ocr` | Recognize the text, or not | `ocr.enabled` |
+| `--lang TAG[,TAG]` | Recognition languages, such as `en-US,de-DE` | `ocr.languages` |
+| `-f`, `--format FORMAT` | `pdf`, `jpeg`, `tiff`, or `png` | `output.format` |
+| `-d`, `--directory DIR` | Where files are saved | `output.directory` |
+| `-n`, `--name TEMPLATE` | The name template, such as `"{date}_{sender}"` | `name.template` |
+| `--open` | Open the result after saving | `output.open` |
+| `-s`, `--set SECTION.KEY=VALUE` | Set any key for this run; the value is TOML. Repeatable | any |
+| `--once` | Scan what is in the chute now, without the button, save, and exit. For scripts; needs no terminal | |
+| `--reprocess SESSION` | Process and save a session again (below) | |
+| `--no-wait` | Exit with status 3 if the scanner is not connected, instead of waiting | |
+| `--show-config` | Print the resolved settings as a TOML profile, with where each value came from, and exit | |
+| `--list-profiles` | List the profiles with their descriptions, and exit | |
+| `-q`, `--quiet` | Print only warnings and errors | |
+| `-v`, `--verbose` | Print processing details, including where the proposed name's form came from | |
+| `--version`, `-h`, `--help` | | |
+
+Examples:
+
+```sh
+scansnap                              # scan with the default profile, save under the proposed name
+scansnap -p photos                    # use profiles/photos.toml
+scansnap --mono -d ~/Documents/Inbox  # black and white, into another folder
+scansnap contract.pdf                 # save under this name in the current folder
+scansnap --once --simplex             # scan the chute's contents front-only and exit
+scansnap -s image.gamma=1.2 -s 'page.snap=["letter"]'
+```
+
+## Sessions and `--reprocess`
+
+Each session gets a folder `~/Library/Caches/scansnap/sessions/YYYY-MM-DD-HHMMSS/` holding the raw pages as the scanner delivered them, before any processing, with `session.toml` (the settings and the pages) and, after processing, `processing.toml` (what was measured and done per page), the recognized text, and the proposed name. Folders older than `output.keep_raw` are removed when `scansnap` starts; a cancelled or failed session keeps its folder regardless.
+
+`--reprocess SESSION` runs the processing and the save again on such a folder, with the profile and options given now. `SESSION` is a session folder, a session's name, or a file the tool wrote:
+
+```sh
+scansnap --reprocess ~/Library/Caches/scansnap/sessions/2026-12-03-101522   # after a cancel or a crash
+scansnap --reprocess 2026-10-20_Request_for_Information.pdf --keep-blank    # keep the dropped pages
+scansnap --reprocess letter.pdf --mono --set output.overwrite=true          # replace it in black and white
+```
+
+Given a file, the tool finds its session from the file's metadata (which survives renaming and moving) and writes the new file next to the old one under the same name, with a counter unless `output.overwrite` is set. The output is always rebuilt from the raw pages, so nothing is compressed twice and every setting can change. The name proposed during the session is recorded and proposed again for the same destination folder. If the session folder is gone, the tool says so and exits with status 1.
+
+## Output and exit status
+
+Messages go to stderr, prefixed `scansnap:`. `-q` keeps only warnings and errors; `-v` adds details of the USB protocol, the processing of each page, the text recognition, and the name proposal. Warnings, such as a dropped page that held faint marks or a probable double feed, are always shown.
+
+stdout gets the path of each file written and nothing else.
+
+| Status | Meaning |
+|---|---|
+| 0 | Saved |
+| 1 | Error, including a session that ended with no pages ("no pages scanned, nothing saved") and a save that failed without a terminal to ask for another name |
+| 2 | A usage or profile error, such as an unknown key or a missing output folder; nothing was scanned |
+| 3 | No scanner connected, with `--no-wait` |
+| 130 | Cancelled with Ctrl+C |

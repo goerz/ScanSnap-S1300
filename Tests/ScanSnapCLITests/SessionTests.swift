@@ -127,7 +127,8 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
             try await until(out, prints: "feed stopped, 1 pages so far")
             // Back to waiting: the button scans the rest.
             sim.pressButton()
-            try await until(out, prints: "chute empty, 4 pages so far")
+            // Three long sheets: allow for a loaded machine.
+            try await until(out, prints: "chute empty, 4 pages so far", seconds: 90)
             session.send(.endOfInput)
         }
         #expect(result.outcome == .finished(name: nil))

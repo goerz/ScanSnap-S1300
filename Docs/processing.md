@@ -1,0 +1,65 @@
+# What happens to a page
+
+Every side of every sheet goes from the scanner's raw frame to a page in the saved file through the steps below, in this order. The raw frame is kept in the session folder, so all of this can be done again later with other settings (`scansnap --reprocess`). Processing runs in the background while the scanner feeds, two sheets at a time, so saving after Enter takes almost no time.
+
+## 1. The raw frame
+
+The scanner reads both sides in one pass with two sensors, one above and one below the paper, at the chosen `scan.resolution`. What it delivers for a side is a frame the full width of the feed (about 8.7 in), from a little before the sheet's leading edge to a little after its trailing edge, with the gray plastic backing around the sheet. The tool takes the frame as the scanner sends it, sorts the sensor's interleaved pixels into order, and applies the scanner's own calibration of black and white levels. This frame is what the session folder keeps, one file per side (`sheet-003-front.ppm`).
+
+## 2. Streaks
+
+A speck of dust on the glass in front of a sensor shows as a thin vertical line through every sheet. The frame begins with a few rows of the backing read before the sheet arrives; a column that is darker or lighter there than its neighbors is such a speck, and the line is filled in from its neighbors along the whole page. Real vertical lines on the paper are not touched, because they do not reach into the backing rows. `image.streaks` turns this off.
+
+## 3. The edge bands
+
+Each sensor leaves a band of slightly different brightness where the sheet enters or leaves it: a dark band along the top of each front, a light one along the bottom of each back. They are measured against the paper next to them and evened out, so that a white page is white to its edges.
+
+## 4. Finding the sheet
+
+With `page.size = "auto"`, the sheet is whatever differs from the gray backing, in brightness or in color, so white, tinted, and dark paper are all found, and so is a photograph printed to the edge. The outline is fitted to the sheet's side edges and, from the scanner's own end-of-sheet report, its length. The two sides of a sheet share one outline: when one side shows no edges (a dark picture to the very edge, say), it takes them from the other side.
+
+A sheet as wide as one of the `page.snap` sizes but longer than every snap size of that width by more than `scan.multifeed_tolerance` gets a warning that two sheets may have gone through together (`scan.multifeed`).
+
+## 5. Straightening, cropping, and the size
+
+A sheet that went in at a slant is straightened (`page.deskew`): by its side edges, refined by its lines of text where it has enough of them. It is then cut out along its outline (`page.crop`), with nothing of the sheet cut away.
+
+When the measured size is within `page.snap_tolerance` of one of the `page.snap` sizes, the page is set to exactly that size, fed either way round: a letter comes out at exactly 8.5 × 11 in. The small difference in length is the feed's own error, so the page is rescaled along the feed rather than cropped. Other sheets, such as checks and receipts, keep their measured size, so one document can hold pages of several sizes. A fixed `page.size` instead crops or pads every page to that size around the sheet.
+
+The geometry of this scanner unit (how its two sensors lean, how its feed stretches the page) can be measured from printed charts and stored in `~/.config/scansnap/calibration/geometry.toml`; see the README.
+
+## 6. Turning upright
+
+With `page.rotate = "auto"`, the tool reads the text on a small preview of the page and turns it so the text stands upright, whichever way the sheet was fed. A side without readable text (a blank back, a photograph) takes the turn of its sheet's other side, so that both sides share their top edge. A fixed angle in `page.rotate` (and `page.rotate_back` for the backs) turns every page by that much instead.
+
+Steps 5 and 6 are carried out in one resampling of the frame, so the page is interpolated once, not once per step.
+
+## 7. The paper
+
+With `image.background = "auto"`, a page on neutral paper (white or grayish) has its paper flattened to pure white, including the paper's grain and most of what shows through from the other side, while pale colors stay. Tinted paper and pages without a plain paper background, such as a check with a pattern or a photograph, keep their tones. The decision is per page.
+
+## 8. Blank pages
+
+Each page's ink is measured: marks of a dozen pixels or more, clearly darker than the paper, inside a margin of 0.3 in. On a back, marks that are the front's print showing through are left out. A page with less ink than `page.blank_threshold` counts as blank. Whether blank pages are left out is decided for the whole document when it is saved (`page.blank`): with the default, a stack whose backs are all blank is saved single-sided. A dropped page that held faint marks, such as a pencil note, is named in a warning.
+
+## 9. Color, gray, or black and white
+
+With `image.mode = "auto"`, each page is stored in the smallest form that keeps what is on it: color when it has colored content away from its edges, gray when it has shades between ink and paper (photographs, shaded boxes), and black and white otherwise. A page also stays gray when black and white would lose faint marks of its own, such as pencil notes; a fold's crease and marks showing through from the other side do not count.
+
+Black and white is decided by comparing each pixel with its surroundings (`image.binarize = "adaptive"`), which keeps faint print on uneven paper; `image.brightness` makes the result darker or lighter. Gray and color pages get `image.gamma`.
+
+## 10. Cleanup
+
+On black-and-white pages, isolated specks smaller than `image.despeckle` pixels are removed. On every page, the shadow along the sheet's edges is painted over within `image.edge_fill`, as long as it touches the border and does not reach further into the page, so print close to the edge stays.
+
+## 11. Text
+
+Each kept page is read with Apple's Vision framework (`ocr.enabled`, `ocr.languages`, `ocr.pages`), in the background while the next sheets are processed. The recognized text and the position of every word are stored in the session folder. The text gives the name proposal its content (see [naming.md](naming.md)), and the saved PDF its text layer.
+
+## 12. The file
+
+The pages are written in page order: in a PDF, black-and-white pages compressed with CCITT Group 4 (about 50 KB per letter page at 300 dpi) and gray and color pages as JPEG (`output.pdf.quality`), each page at its own size and resolution. JPEG, PNG, and TIFF files are written with the settings of their sections. The file is written under a temporary name and moved into place, so an interrupted save never leaves a partial file under the final name.
+
+The PDF is saved before its text is ready. When the text recognition is done, the text layer is added and the file replaced in one step: an invisible layer of the recognized words, each word placed over its image on the page, so that search, selection, and copying work in Preview and other readers. `ocr.sidecar` also writes the text next to the file. If recognition fails, the file stays as saved, without a text layer, and a warning says so.
+
+With `-v`, every step reports what it measured and did for each page, and the session folder's `processing.toml` keeps the same record.

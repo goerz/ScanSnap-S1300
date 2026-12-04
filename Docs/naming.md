@@ -1,0 +1,104 @@
+# How a file name is proposed
+
+When a session ends, `scansnap` proposes a name for the document and prints it above the prompt; Enter accepts it, and a typed name replaces it. The proposal comes from two sources: the names already in the destination folder (`output.directory`), which decide the form, and the document's text, which gives the content. A name given as `OUTPUT` on the command line, or typed at the prompt, is used as it is.
+
+The form is chosen in this order, and the first that applies wins:
+
+1. **A family of names** in the folder, if the document belongs to one.
+2. **The folder's general form**, if most of its names share one.
+3. **The template**, `name.template`.
+4. **The fallback**, `name.fallback`, when the document gives nothing to name it by.
+
+With `-v`, a line beginning `name:` says which of these applied and why.
+
+All examples on this page are invented.
+
+## Families
+
+Many folders hold series of documents named the same way, where only a date or a number changes from one to the next:
+
+```
+Utilities/
+├── 2026-09-02_Water_Bill.pdf
+├── 2026-10-01_Water_Bill.pdf
+├── 2026-11-03_Water_Bill.pdf
+├── Acme_Power_Statement_2026-10.pdf
+└── Acme_Power_Statement_2026-11.pdf
+```
+
+These are two families: `DATE_Water_Bill` and `Acme_Power_Statement_YEAR-MONTH`. A family is two or more names that share their fixed text (which must contain a letter) and differ only in parts of these kinds:
+
+- a date, in any of the common forms (`2026-11-03`, `20261103`, `03.11.2026`, `11-03-2026`, `2026-11`, `2026_Q3`, `Nov_2026`, ...);
+- a year (`2025`), a quarter (`Q3`), or a month name (`March`, `Mar`, `märz`), standing on its own;
+- a number of three or more digits, such as an account or invoice number (`Invoice_10234`).
+
+When a document belongs to a family, its name is made exactly like the family's: the fixed text is copied as it stands, the date is written in the family's own format, a number keeps the family's zero padding, and a month name keeps its language, length, and capitals. A water bill dated December 2 in the folder above becomes `2026-12-02_Water_Bill.pdf`, whatever `name.template` and `name.separator` say.
+
+### Parts that follow a rule
+
+Some parts follow from the date or the folder instead of the document's text. In a tax tree with one folder per year,
+
+```
+Taxes/
+├── 2025/
+│   └── Bank/
+│       ├── 1099-INT_2025_Example_Bank.pdf
+│       └── Example_Bank_Statement_2025-12.pdf
+└── 2026/
+    └── Bank/
+        ├── 1099-INT_2026_Example_Bank.pdf
+        └── Example_Bank_Statement_2026-12.pdf
+```
+
+the year in `1099-INT_YEAR_Example_Bank` is always the year of the folder the file is in, even though the form arrives in the following January. The tool finds such rules from the names themselves: a part's value can be the folder's year, the document date's year (or the year before or after it), the document date's month, or a fixed table from the document's month (a statement dated in January names the December before, say). A rule needs at least two names that agree with it and none against it; otherwise the part is read from the document. With `-v`, the `name:` line names each rule, such as `year from the folder's year, as in all 3 names`.
+
+### Folders by year
+
+When the destination folder lies in a tree with one folder per year, month, or day (named `2026`, `2026-11`, or `2026-11-03`), the tool also reads the same relative folder in up to five neighboring years, newest first: for `Taxes/2026/Bank`, it reads `Taxes/2025/Bank`, `Taxes/2024/Bank`, and so on. A family that so far has only one member this year, or none, is then found from earlier years. The neighbor folders are only read, never written.
+
+## The folder's general form
+
+When the document belongs to no family, the folder's names may still agree on a general form: where the date stands (first, last, or not at all) and in which format, what joins the date to the rest, what joins the words, and how they are capitalized. Each of these is settled on its own when at least 70% of at least five names that show it agree. For example, in a folder of names like
+
+```
+2026-10-14_Dentist_Appointment.pdf
+2026-10-20_Request_for_Information.pdf
+2026-11-02_Car_Registration_Renewal.pdf
+...
+```
+
+a new document gets the date first as `2026-12-03`, joined by `_`, words joined by `_` and capitalized: `2026-12-03_Lease_Renewal_Offer.pdf`. The words come from the document's title. Names in the fallback's form (scans named by date and time) do not count. The folder's form is used only when it settles where the date stands; otherwise the template applies.
+
+## The template and the fallback
+
+Without a family or a general form, or with `name.follow = false`, the name comes from `name.template`, by default `{date}_{title}`; [configuration.md](configuration.md) lists the fields. Every field of the template must have a value: if the title is missing, the whole template fails rather than giving a name with a gap.
+
+The fallback, `name.fallback`, takes over when nothing else gives a name: the pages have no readable text, the language model is not available, or it gave no usable answer. It uses only fields that are always known, by default the scan date and time: `2026-12-03-10-15-22.pdf`.
+
+## What the language model decides, and what the code decides
+
+The document's text is read by Apple's on-device language model (`name.extract`; Apple Intelligence must be on, and nothing leaves the Mac). It sees the text of the first page, or of up to three pages when the first is a cover sheet with little text, together with:
+
+- the dates found in the text, as a numbered list;
+- the families of the destination folder, ranked by how many of their words occur in the text, at most ten;
+- for each varying part of those families, the candidates found in the text (numbers of the right length, years, quarters, month names);
+- the newest names of the folder, as examples of your wording (`name.examples`), and your own guidance (`name.instructions`).
+
+The model answers by choosing from these lists: which family the document belongs to, or none; which of the listed dates is the document's own date; which candidate fills each part. It writes only the title, the sender, and the kind of document in its own words. It cannot invent a date, a number, or a family, because the answer is restricted to the lists.
+
+The code then decides everything else, and checks the answer:
+
+- The form of the name, from the family, the folder, or the template, as above.
+- A family's fixed text and formats, and the parts that follow a rule.
+- A family is set aside when the text contains none of its own words while it does contain another family's, or when one of its parts has no value in the text. The name then falls through to the folder's form or the template, and `-v` says why.
+- A sender whose words do not all occur in the text is dropped, and so is a number in the title or kind that does not.
+- Each field is cut to `name.max_words` words, turned into ASCII with `name.ascii`, and stripped of characters that file names should not have.
+- A counter is added if the name is taken, unless `output.overwrite` is set.
+
+When the model picks no date, or the text has none, `{date}` is the scan date, and the proposal says so: `proposed name: 2026-12-03_Lease_Renewal_Offer.pdf (date: today, none found in the document)`.
+
+The model starts on the proposal as soon as enough text is recognized, usually a few seconds after the first sheet, while the rest of the stack is still feeding. A later page can change it, and the proposal is printed again when it does. Pressing Enter before it is ready waits for it. The proposal is saved in the session folder, so `--reprocess` into the same folder proposes the same name.
+
+### When the content filter refuses
+
+The language model's content filter declines some documents when asked for a structured answer, often letters about insurance, health, or legal matters. The tool then asks once more for a plain-text answer in a fixed line format, which it parses and checks the same way. `-v` reports this as `plain answer ... (structured refused by the content filter)`. If both are refused, or no answer comes within 20 seconds, the fallback names the file.
