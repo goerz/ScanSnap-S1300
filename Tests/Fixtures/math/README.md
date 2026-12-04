@@ -8,6 +8,7 @@ Reference data for `ocr.refine = "math"`, from one scanned document: a five-page
 | `pages/mono/p1.png` ... `p5.png` | The same pages in black and white |
 | `cells/gray/`, `cells/mono/` | The symbol cell of every row (`p2_07.png` is page 2, row 7), cut at 300 dpi with a 12 px margin, holding only that cell's ink |
 | `lines/gray/` | The prose cell of every row, cut the same way |
+| `boxes.json` | Where each row's cells lie on its page: `cell` and `line` as `[x, y, w, h]`, the bounding box of the cell's ink in page pixels (300 dpi, origin at the top left). A cut image adds 12 px on every side, so its ink starts at (12, 12) |
 | `expected.json` | One entry per row: `id`, `page`, `latex` (the cell's LaTeX source, with the document's own macros), `unicode` (what the text layer should hold for the cell), `meaning_latex` and `meaning` (the same for the prose cell) |
 
 The `unicode` values follow the notation of [Docs/configuration.md](../../../Docs/configuration.md) for `ocr.refine`: Greek letters as `unicode-math` gives them, accents as combining characters, scripts of digits and signs as Unicode sub- and superscripts and others with `_` and `^`.

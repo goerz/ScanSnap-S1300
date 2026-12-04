@@ -4,6 +4,7 @@
 import Foundation
 import Testing
 @testable import ScanSnapCore
+import ScanSnapImaging
 import ScanSnapMac
 
 /// The math fixture (Tests/Fixtures/math): the symbol cells and prose lines
@@ -89,5 +90,73 @@ enum MathFixture {
         }
         print("math: \(right) of 149 symbol cells right, \(unknown) with unknown commands")
         #expect(right >= 130)
+    }
+}
+
+extension MathFixture {
+    struct Boxes: Decodable {
+        struct Entry: Decodable {
+            var id: String
+            var page: Int
+            var cell: [Int]
+            var line: [Int]
+        }
+        var boxes: [Entry]
+    }
+
+    static func boxes() throws -> [String: Boxes.Entry] {
+        let decoded = try JSONDecoder().decode(Boxes.self, from: Data(contentsOf: folder.appending(path: "boxes.json")))
+        return Dictionary(uniqueKeysWithValues: decoded.boxes.map { ($0.id, $0) })
+    }
+
+    /// The text-layer words whose center falls in `box` (x, y, w, h), grown
+    /// by `grow` pixels, in reading order.
+    static func reading(_ text: PageText, in box: [Int], grow: Double = 6) -> String {
+        let x0 = Double(box[0]) - grow, y0 = Double(box[1]) - grow
+        let x1 = Double(box[0] + box[2]) + grow, y1 = Double(box[1] + box[3]) + grow
+        var words: [TextWord] = []
+        for line in text.lines {
+            for word in line.words {
+                let c = word.box.center
+                if c.x >= x0, c.x <= x1, c.y >= y0, c.y <= y1 { words.append(word) }
+            }
+        }
+        return words.sorted { $0.box.topLeft.x < $1.box.topLeft.x }.map(\.text).joined(separator: " ")
+    }
+}
+
+@Suite(.enabled(if: MathFixture.modelTests), .serialized) struct MathRefinementAccuracy {
+    /// M10 step 3: the symbol cells in the refined text layer of the
+    /// scanned pages, Vision reading the black-and-white pages as the
+    /// session does and the model the gray crops.
+    @Test func symbolCellsAreRightInTheTextLayer() async throws {
+        try #require(FoundationModelsMathReader.unavailability == nil)
+        let rows = try MathFixture.rows()
+        let boxes = try MathFixture.boxes()
+        let words = WordList()
+        var right = 0, visionRight = 0, regions = 0
+        var report: [String] = []
+        for page in 1...4 {
+            let mono = try #require(GrayImageFile.read(MathFixture.folder.appending(path: "pages/mono/p\(page).png")))
+            let gray = try #require(GrayImageFile.read(MathFixture.folder.appending(path: "pages/gray/p\(page).png")))
+            let vision = try VisionTextRecognizer().recognize(mono, languages: nil)
+            let (refined, found) = await MathRefiner.refine(vision, gray: gray, page: page, reader: FoundationModelsMathReader(),
+                                                            isWord: words.contains)
+            regions += found.count
+            for row in rows where row.page == page {
+                let box = try #require(boxes[row.id]).cell
+                let got = MathFixture.reading(refined, in: box)
+                if MathFixture.same(got, row.unicode) { right += 1 } else {
+                    let region = found.first { r in
+                        r.box.x0 <= box[0] + box[2] && r.box.x1 >= box[0] && r.box.y0 <= box[1] + box[3] && r.box.y1 >= box[1]
+                    }
+                    report.append("\(row.id): want \(row.unicode) | got \(got) | \(region.map { "\($0.reason); answer \($0.answer ?? "-")" } ?? "no region")")
+                }
+                if MathFixture.same(MathFixture.reading(vision, in: box), row.unicode) { visionRight += 1 }
+            }
+        }
+        print("math refine: \(right) of 149 cells right (Vision alone \(visionRight)), \(regions) regions read")
+        for line in report { print("math miss " + line) }
+        #expect(right >= 120)
     }
 }
