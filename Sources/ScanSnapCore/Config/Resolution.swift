@@ -116,6 +116,7 @@ public struct ResolvedSettings: Sendable {
         } else {
             lines.append("# profile \"\(profile.name)\": built-in defaults only")
         }
+        lines.append("# Every key is explained in \(Schema.referencePage).")
         for section in Schema.sections {
             let keys = Schema.keys(inSection: section)
             if !section.isEmpty {
@@ -131,6 +132,7 @@ public struct ResolvedSettings: Sendable {
                 case _ where Schema.notBuilt.contains(k.path): "Allowed: \(k.kind.allowed). Not implemented yet"
                 default: "Allowed: \(k.kind.allowed)"
                 }
+                if let summary = Schema.summaries[k.path] { lines.append("# " + summary) }
                 lines.append("\(text)\(pad)  # \(entries[k.path]!.source). \(allowed)")
             }
         }

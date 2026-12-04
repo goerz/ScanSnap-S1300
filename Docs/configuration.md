@@ -1,0 +1,715 @@
+# Configuration reference
+
+Every setting of `scansnap` is a key in a profile: a TOML file with sections such as `[scan]` and `[output]`. This page explains each key: what it does to the pages and files you get, when you would change it, and which keys work together. `scansnap --show-config` prints the same keys with their current values, where each value came from, and the values it allows.
+
+## Where settings come from
+
+The configuration lives in `~/.config/scansnap/`:
+
+```
+~/.config/scansnap/
+├── default.toml            the profile used without --profile
+├── profiles/
+│   ├── photos.toml         used with --profile photos
+│   └── receipts.toml
+├── calibration/
+│   └── geometry.toml       measured corrections of this scanner (see the README)
+└── firmware/
+    └── 1300_0C26.nal       the scanner's firmware (see the README)
+```
+
+None of these files has to exist: without them, every key has its built-in default.
+
+A run uses one profile. Without `--profile` it is `default.toml`; `--profile photos` reads `profiles/photos.toml`, and `--profile path/to/file.toml` reads that file. When `--profile` is given more than once, the last one counts. Profiles do not inherit from each other or from `default.toml`: a profile states only what differs from the built-in defaults.
+
+The value of a key is decided in this order, each step overriding the one before:
+
+1. The built-in default.
+2. The profile.
+3. The command line: first `--raw`, then each `--set SECTION.KEY=VALUE` in the order given, then the other options (`--mono`, `-r 600`, `--directory`, ...).
+
+An unknown key, a key in the wrong section, or a value that is not allowed is an error that names the file or option and the key, and nothing is scanned. Values are never replaced silently by a default.
+
+`--set` takes the value as TOML, so strings need quotes inside the shell's quotes: `--set 'output.directory="~/Documents/Inbox"'`, `--set image.gamma=1.2`, `--set 'page.snap=["letter", "a4"]'`.
+
+To start a profile, save the output of `--show-config` and delete what you do not change:
+
+```sh
+scansnap --show-config > ~/.config/scansnap/profiles/letters.toml
+```
+
+### Kinds of values
+
+Lengths are strings with a unit: `"10mm"`, `"1.5cm"`, `"0.25in"`, `"12pt"`. Zero needs none: `"0"`.
+
+Paper sizes are names or custom sizes. The names are those of ScanSnap Manager: `letter` (8.5 × 11 in), `legal` (8.5 × 14 in), `a4` (210 × 297 mm), `a5` (148 × 210 mm), `a6` (105 × 148 mm), `b5` (182 × 257 mm, JIS), `b6` (128 × 182 mm, JIS), `postcard` (100 × 148 mm), and `business-card` (55 × 90 mm). A custom size is `"WIDTH x HEIGHT"` with units, such as `"100mm x 148mm"` or `"6in x 2.75in"`. A size must fit the scanner: at most 8.5 in (216 mm) wide.
+
+### Keys that are not built yet
+
+A few keys describe features that are planned but not built: `page.dewarp`, `image.depth`, `image.text_contrast`, `image.bleed_through`, and `image.dust`. They accept only their default, so a profile can state them, but any other value is refused with "not implemented yet". `--show-config` marks them.
+
+## Top level
+
+### `description`
+
+Default: `""`. A string.
+
+A line about the profile, shown by `scansnap --list-profiles` next to its name. It does not affect scanning.
+
+```toml
+description = "Letters and bills: searchable PDF, named from the content"
+```
+
+## `[scan]`: what the scanner does
+
+### `scan.sides`
+
+Default: `"duplex"`. One of `"duplex"`, `"front"`, `"back"`.
+
+Which sides of each sheet are read. The S1300 reads both sides in one pass, so duplex costs no time. With `"duplex"`, blank backs are usually left out afterwards (see `page.blank`), so single-sided letters come out right without changing this key. Use `"front"` for a stack you know is single-sided and want saved without the blank-page decision, and `"back"` for the rare stack loaded face up. The options `--duplex` and `--simplex` set this key.
+
+```toml
+sides = "front"
+```
+
+### `scan.resolution`
+
+Default: `300`. One of `150`, `200`, `300`, `600`.
+
+Dots per inch. These are the scanner's four modes. 300 suits text, the text layer, and black-and-white storage; 600 is for photographs and small print, and takes four times the space and about twice the time per sheet. 150 is enough for a record of a receipt. 200 is read as 225 × 200 dpi by the scanner and resampled. The option `-r` sets this key.
+
+```toml
+resolution = 600
+```
+
+### `scan.duplex_order`
+
+Default: `"normal"`. One of `"normal"`, `"swapped"`.
+
+Which face of a sheet comes first in the document. `"normal"` gives reading order for a stack loaded the way the scanner's manual says: face down, top edge first. Use `"swapped"` if you habitually load the stack the other way up; the pages then still come out in reading order.
+
+```toml
+duplex_order = "swapped"
+```
+
+### `scan.multifeed`
+
+Default: `"length"`. One of `"off"`, `"length"`.
+
+Warns when two sheets may have gone through together. The scanner has no sensor for this, so the length of the sheet is the evidence: a sheet whose width matches one of the `page.snap` sizes but whose length is beyond every snap size of that width (two overlapping letters, say) gets a warning. Sheets of other widths, such as checks and receipts, are never flagged, so batches of mixed sizes work. The pages are kept either way; the warning tells you to look. `"off"` turns the check off.
+
+```toml
+multifeed = "off"
+```
+
+### `scan.multifeed_tolerance`
+
+Default: `"10mm"`. A length.
+
+How much longer than the longest snap size of its width a sheet may be before `scan.multifeed` warns. Raise it if long sheets of a standard width (a letter with a stub, say) cause warnings.
+
+```toml
+multifeed_tolerance = "20mm"
+```
+
+### `scan.finish_on_close`
+
+Default: `true`. `true` or `false`.
+
+With `true`, closing the paper chute (the scanner's power switch) finishes the session as Enter would. With `false`, closing the chute pauses: the tool waits for it to open again, loads the firmware anew, and the session goes on. Use `false` when you close the chute between batches out of habit.
+
+```toml
+finish_on_close = false
+```
+
+## `[page]`: the page's outline, orientation, and blank pages
+
+### `page.size`
+
+Default: `"auto"`. `"auto"`, a size name, or a custom size.
+
+With `"auto"`, each sheet is found against the scanner's gray backing and cropped to its own outline, so a letter and a check can share one document, each at its size. Tinted and dark paper are found as well as white, and nothing of the sheet is cut away, including print at its very edge. A fixed size crops or pads every page to exactly that size, centered on the sheet found. Use a fixed size when every page must come out the same, such as cards on a template. The option `--paper` sets this key.
+
+```toml
+size = "a4"
+```
+
+### `page.snap`
+
+Default: `["letter", "legal", "a4", "a5"]`. A list of size names or custom sizes.
+
+With `page.size = "auto"`, a sheet found within `page.snap_tolerance` of one of these sizes comes out at exactly that size, in whichever orientation it was fed. The page is rescaled along the feed direction rather than cropped, because the small excess length is the feed's own error. Both sides of a sheet get the same size. Add the sizes you scan often, such as `"6in x 2.75in"` for US personal checks; an empty list keeps every sheet at its measured size. The widths in this list also decide which sheets `scan.multifeed` checks.
+
+```toml
+snap = ["letter", "legal", "6in x 2.75in"]
+```
+
+### `page.snap_tolerance`
+
+Default: `"4mm"`. A length.
+
+How far a measured sheet may be from a `page.snap` size, in width and in length, and still snap to it. Raise it if letters come out a few millimeters off size; lower it if odd sizes are snapped wrongly.
+
+```toml
+snap_tolerance = "6mm"
+```
+
+### `page.crop`
+
+Default: `true`. `true` or `false`.
+
+With `false`, the page is not cropped: the full scan width, gray backing included, is kept. Useful mainly to look at what the scanner delivered.
+
+```toml
+crop = false
+```
+
+### `page.deskew`
+
+Default: `"auto"`. One of `"off"`, `"edges"`, `"text"`, `"auto"`.
+
+Straightens a page that went in at a slant. `"edges"` measures the angle from the sheet's side edges (or its top and bottom edges when no side shows). `"text"` measures it from the lines of text. `"auto"` uses the edges and refines with the text when there is enough of it. `"off"` keeps the slant.
+
+```toml
+deskew = "edges"
+```
+
+### `page.dewarp`
+
+Default: `false`. Not built yet: only `false` is accepted.
+
+Will correct a slant that changes along the sheet, from an uneven feed. Measured side edges bend by at most 0.2 mm on this scanner, so it has a low priority.
+
+### `page.rotate`
+
+Default: `"auto"`. One of `"auto"`, `0`, `90`, `180`, `270`.
+
+Turns the page upright. `"auto"` reads the orientation from the text, so a sheet fed upside down or sideways comes out right; it needs `ocr.enabled`. A side without readable text, such as a blank back or a photograph, takes the turn of the sheet's other side, so that both share their top edge. A sheet without text on either side stays as scanned. A number turns every page by that many degrees clockwise. The option `--rotate` sets this key.
+
+```toml
+rotate = 0
+```
+
+### `page.rotate_back`
+
+Default: the value of `page.rotate`. The same values as `page.rotate`.
+
+The rotation of the backs, where it differs from the fronts. Set it to `180` for originals bound on the short edge (flip-chart style), whose backs are upside down relative to their fronts.
+
+```toml
+rotate = 0
+rotate_back = 180
+```
+
+### `page.blank`
+
+Default: `"auto"`. One of `"auto"`, `"keep"`, `"drop"`.
+
+Which blank pages are left out. `"auto"` decides for the whole document when it is saved: if the back of every sheet is blank, the document is single-sided and the backs are dropped. If any back has content, the document is double-sided and every page stays, including the blank backs of single-sided sheets, so that the fronts stay on odd pages; only a blank last page is dropped. The outcome is reported, for example `single-sided: dropped 5 blank backs`. `"drop"` removes every blank page on its own; `"keep"` removes nothing. With `scan.sides = "front"` or `"back"` there is nothing to decide, and `"auto"` works like `"keep"`. A dropped page that held faint marks, such as pencil, is named in a warning. The options `--auto-blank`, `--keep-blank`, and `--drop-blank` set this key, and `--reprocess` with one of them changes the decision afterwards.
+
+```toml
+blank = "drop"
+```
+
+### `page.blank_threshold`
+
+Default: `0.0001`. A number from 0 to 1.
+
+The share of a page's area that must be ink for the page to count as not blank. The default is about four printed characters on a letter page. Ink means marks of a dozen pixels or more, clearly darker than the paper, inside a margin of 0.3 in, after print showing through from the other side is left out. Raise it if pages with only a stamp or a page number should count as blank.
+
+```toml
+blank_threshold = 0.0005
+```
+
+## `[image]`: tones and pixels
+
+### `image.mode`
+
+Default: `"auto"`. One of `"auto"`, `"color"`, `"gray"`, `"mono"`.
+
+How each page is stored. `"auto"` decides per page: color when the page has colored content away from its edges, gray when it has shades between ink and paper (photographs, shaded boxes, pencil), black and white (`mono`) otherwise. One PDF can mix all three. Black and white is the smallest by far, about 50 KB per letter page against several hundred for gray. A fixed mode applies to every page. The options `--color`, `--gray`, `--mono`, and `--auto-color` set this key.
+
+```toml
+mode = "gray"
+```
+
+### `image.depth`
+
+Default: `8`. Not built yet: only `8` is accepted.
+
+Will store gray pages with 4 or 2 bits per pixel, for smaller files. Color is always 8 bits per channel, and black and white always 1.
+
+### `image.background`
+
+Default: `"auto"`. One of `"auto"`, `"white"`, `"keep"`.
+
+Whether the paper is flattened to pure white. `"auto"` decides per page: neutral paper (white or grayish) becomes white, with its grain and most show-through, while tinted paper and pages without a plain paper background, such as a check with a pattern or a photograph, keep their tones. `"white"` flattens every page, `"keep"` none. Black-and-white pages are always flattened first.
+
+```toml
+background = "keep"
+```
+
+### `image.binarize`
+
+Default: `"adaptive"`. One of `"adaptive"`, `"fixed"`.
+
+How a black-and-white page decides what is black. `"adaptive"` compares each pixel with its surroundings, which keeps faint print and copes with uneven paper. `"fixed"` compares with one threshold, `image.threshold`, over the whole page; it can suit very clean printed pages.
+
+```toml
+binarize = "fixed"
+```
+
+### `image.threshold`
+
+Default: `165`. An integer from 0 to 255.
+
+The threshold for `image.binarize = "fixed"`, on the flattened page: pixels darker than this are black. Higher values make more of the page black. It has no effect with `"adaptive"`.
+
+```toml
+threshold = 150
+```
+
+### `image.brightness`
+
+Default: `0`. An integer from -5 to 5.
+
+Makes black and white darker (positive) or lighter (negative), as the slider in ScanSnap Manager does. Use a positive value when thin or faint print breaks up, a negative one when gray backgrounds turn into speckles.
+
+```toml
+brightness = 2
+```
+
+### `image.text_contrast`
+
+Default: `false`. Not built yet: only `false` is accepted.
+
+Will increase the contrast of text, as ScanSnap Manager's "Increase text contrast" does.
+
+### `image.bleed_through`
+
+Default: `false`. Not built yet: only `false` is accepted.
+
+Will suppress print showing through from the other side of thin paper, using the other side's image (duplex only).
+
+### `image.despeckle`
+
+Default: `6`. An integer from 0.
+
+On black-and-white pages, isolated specks smaller than this many pixels are removed. Raise it for dusty or grainy originals; set `0` to keep every dot, such as for a page of fine punctuation.
+
+```toml
+despeckle = 10
+```
+
+### `image.streaks`
+
+Default: `true`. `true` or `false`.
+
+Repairs thin vertical streaks caused by dust on the scanner's glass. The dust is found in the strip the scanner reads before the sheet arrives, so only real streaks are touched. Cleaning the glass is the lasting fix.
+
+```toml
+streaks = false
+```
+
+### `image.dust`
+
+Default: `false`. Not built yet: only `false` is accepted.
+
+Will find and paint over specks of dust, for photo prints.
+
+### `image.edge_fill`
+
+Default: `"1mm"`. A length.
+
+Paints over the dark shadow along the sheet's edges: within this margin, whatever touches the page border and does not reach further into the page becomes paper colored. Print close to the edge stays, and so does a picture that runs off the edge. `"0"` keeps the edges as scanned.
+
+```toml
+edge_fill = "2mm"
+```
+
+### `image.gamma`
+
+Default: `1.0`. A number from 0.1 to 10.
+
+Gamma correction for gray and color pages: above 1 lightens the midtones, below 1 darkens them; black and white stay. It does not affect black-and-white pages.
+
+```toml
+gamma = 1.2
+```
+
+## `[ocr]`: the text layer
+
+### `ocr.enabled`
+
+Default: `true`. `true` or `false`.
+
+Recognizes the text of each page with Apple's Vision framework, on the Mac. The PDF gets an invisible text layer, so you can search, select, and copy its text. Recognition also gives `page.rotate = "auto"` its orientation and the name proposal its content (`[name]`). The file is saved first and the text added when it is ready, so a failed recognition only costs the text layer. The options `--ocr` and `--no-ocr` set this key.
+
+```toml
+enabled = false
+```
+
+### `ocr.languages`
+
+Default: `"auto"`. `"auto"` or a list of BCP 47 language tags.
+
+The languages to recognize. `"auto"` lets Vision detect them. Naming the languages helps with short pages and mixed documents. The option `--lang en-US,de-DE` sets this key.
+
+```toml
+languages = ["en-US", "de-DE"]
+```
+
+### `ocr.pages`
+
+Default: `"all"`. `"all"`, `"first"`, or a page count from 1.
+
+How many pages, from the start of the document, get recognized text. Fewer pages save time on long documents; the first page is all that the name proposal needs in most cases, though a cover sheet makes it read up to three.
+
+```toml
+pages = 2
+```
+
+### `ocr.sidecar`
+
+Default: `"off"`. One of `"off"`, `"txt"`, `"md"`.
+
+Also writes the recognized text to a file next to the output, with the same name and the extension `.txt` (plain text) or `.md` (Markdown paragraphs, with a comment marking where each page starts).
+
+```toml
+sidecar = "md"
+```
+
+## `[output]`: the files
+
+### `output.format`
+
+Default: `"pdf"`. One of `"pdf"`, `"jpeg"`, `"tiff"`, `"png"`.
+
+The file format. A PDF holds all pages and the text layer. JPEG and PNG are one file per page, numbered (`name-001.jpg`), unless the document has a single page. TIFF holds all pages unless `output.split = 1`. An `OUTPUT` given on the command line selects the format by its extension, and `--format` sets this key.
+
+```toml
+format = "jpeg"
+```
+
+### `output.directory`
+
+Default: `"."`. A path.
+
+Where files are saved. `~` means your home folder, and `"."` is the folder `scansnap` was started in. The folder must exist; it is never created, so that a typo cannot make a stray folder, and it is checked before anything is scanned. The names already in this folder also shape the proposed name (`name.follow`). The option `--directory` sets this key.
+
+```toml
+directory = "~/Documents/Inbox"
+```
+
+### `output.split`
+
+Default: `0`. An integer from 0.
+
+For PDF and TIFF: start a new file every this many pages, numbered like `name-001.pdf`, `name-002.pdf`. `0` puts the whole document in one file. Use it to scan a stack of two-page forms in one go.
+
+```toml
+split = 2
+```
+
+### `output.overwrite`
+
+Default: `false`. `true` or `false`.
+
+With `false`, an existing file is never replaced: the new name gets a counter, `name.separator` and `name.counter_digits` digits starting at 2 (`letter.pdf`, then `letter_002.pdf`). The proposed name shown at the prompt already includes it. With `true`, a file of the same name is replaced.
+
+```toml
+overwrite = true
+```
+
+### `output.keep_raw`
+
+Default: `"30d"`. `"always"`, `"never"`, or a duration in `h`, `d`, or `w`.
+
+How long the raw pages of a session are kept in `~/Library/Caches/scansnap/sessions/`, so that `scansnap --reprocess` can rebuild a document with other settings. Older session folders are removed at the next start. With `"never"` the folder is removed after a successful save. A cancelled or failed session always keeps its folder.
+
+```toml
+keep_raw = "2w"
+```
+
+### `output.open`
+
+Default: `false`. `true` or `false`.
+
+Opens the saved file in its default application, such as Preview, after the save. The option `--open` sets this key.
+
+```toml
+open = true
+```
+
+### `output.pdf.color_compression`
+
+Default: `"jpeg"`. One of `"jpeg"`, `"flate"`.
+
+How gray and color pages are compressed in a PDF. JPEG is small and suits paper and photographs; Flate is lossless and several times larger.
+
+```toml
+[output.pdf]
+color_compression = "flate"
+```
+
+### `output.pdf.quality`
+
+Default: `80`. An integer from 1 to 100.
+
+JPEG quality of gray and color pages in a PDF, on the usual scale of JPEG tools. At 80 a color letter page at 300 dpi comes to about 1 MB or less; lower values give smaller files with visible blocks around text.
+
+```toml
+[output.pdf]
+quality = 70
+```
+
+### `output.pdf.mono_compression`
+
+Default: `"g4"`. One of `"g4"`, `"flate"`.
+
+How black-and-white pages are compressed in a PDF. CCITT Group 4 (`"g4"`) is the standard for faxed and scanned documents, about 50 KB per letter page at 300 dpi.
+
+```toml
+[output.pdf]
+mono_compression = "flate"
+```
+
+### `output.pdf.metadata`
+
+Default: `true`. `true` or `false`.
+
+Writes the document's title, creation date, and keywords (sender and kind) from the name proposal into the PDF's properties, where Finder and Spotlight show them.
+
+```toml
+[output.pdf]
+metadata = false
+```
+
+### `output.jpeg.quality`
+
+Default: `90`. An integer from 1 to 100.
+
+The quality of JPEG files (`output.format = "jpeg"`).
+
+```toml
+[output.jpeg]
+quality = 95
+```
+
+### `output.tiff.compression`
+
+Default: `"lzw"`. One of `"lzw"`, `"zip"`, `"jpeg"`, `"none"`.
+
+How gray and color pages are compressed in a TIFF file. Black-and-white pages always use CCITT Group 4, whatever this says.
+
+```toml
+[output.tiff]
+compression = "zip"
+```
+
+## `[name]`: the proposed file name
+
+How a name is put together is explained in [naming.md](naming.md). In short: the destination folder's names decide the form where they share one, the document's text gives the content, and the keys below give the form otherwise. A name typed at the prompt, or an `OUTPUT` on the command line, replaces the proposal.
+
+A template is text with fields in braces:
+
+| Field | Value |
+|---|---|
+| `{date}` | The document's own date (such as the date of a letter), or the scan date when the document shows none |
+| `{scan_date}`, `{scan_time}` | When the first sheet of the session was fed |
+| `{title}` | A short title of the document, from its text |
+| `{sender}` | Who the document is from, from its text |
+| `{kind}` | The kind of document: letter, invoice, statement, ... |
+| `{pages}` | The page count |
+| `{profile}` | The profile's name, or `default` |
+| `{n}` | A counter: the next free number from 1 (`photo_001`, `photo_002`) |
+
+### `name.template`
+
+Default: `"{date}_{title}"`. A template with any of the fields.
+
+The form of the name where the destination folder has no form of its own, or with `name.follow = false`. A field that cannot be filled (no title found, for example) makes the whole template fail, and `name.fallback` names the file instead. An unknown field is an error at start. The extension comes from `output.format`. The option `--name` sets this key.
+
+```toml
+template = "{date}_{sender}_{title}"
+```
+
+### `name.follow`
+
+Default: `true`. `true` or `false`.
+
+Gives the new name the form of the names already in `output.directory`. Documents that belong to a family of names there, such as `2026-11-03_Water_Bill` and `2026-10-02_Water_Bill`, are named exactly like it; otherwise the folder's general habits (where the date stands and in which format, how words are joined and capitalized) apply where most names agree. When the folder lies in a tree with one folder per year (`Taxes/2026/...`), the same folders of neighboring years are read too. With `false`, only the profile's keys decide the form. See [naming.md](naming.md).
+
+```toml
+follow = false
+```
+
+### `name.fallback`
+
+Default: `"{scan_date}-{scan_time}"`. A template with any field but `{title}`, `{sender}`, and `{kind}`.
+
+The name when the document gives nothing to name it by: no text, no language model, or no usable answer. It can only use fields that are always known; its `{date}` is the scan date. The default gives names like ScanSnap Manager's, `2026-12-03-10-15-22`. Names in this form are not taken as the folder's habit by `name.follow`.
+
+```toml
+fallback = "scan_{scan_date}_{n}"
+```
+
+### `name.extract`
+
+Default: `true`. `true` or `false`.
+
+Reads the title, sender, kind, and date of the document from its text with Apple's on-device language model (Apple Intelligence must be on), and picks the family of names the document belongs to. Nothing leaves the Mac. The model only chooses and fills fields; the code assembles the name, cuts each field to `name.max_words`, and drops a sender or number that is not in the text. It needs `ocr.enabled`. With `false`, names come from the templates with the always-known fields, and `{date}` is the scan date.
+
+```toml
+extract = false
+```
+
+### `name.examples`
+
+Default: `20`. An integer from 0.
+
+How many of the newest names in the destination folder the language model sees, so that its titles are worded like yours. `0` shows none.
+
+```toml
+examples = 40
+```
+
+### `name.instructions`
+
+Default: `""`. A string.
+
+Your own guidance for the language model, added to its instructions, such as `"Use German titles for German documents"` or `"Name the account holder as the sender for bank statements"`. It cannot change the form of the name, only the wording of the fields.
+
+```toml
+instructions = "Write titles in English, even for documents in other languages."
+```
+
+### `name.date_format`
+
+Default: `"%Y-%m-%d"`. A strftime format.
+
+The format of `{date}` and `{scan_date}` in templates: `%Y` year, `%m` month, `%d` day, `%b` abbreviated month name. A folder's own date format (with `name.follow`) wins over this one.
+
+```toml
+date_format = "%Y%m%d"
+```
+
+### `name.time_format`
+
+Default: `"%H-%M-%S"`. A strftime format.
+
+The format of `{scan_time}`. Colons are removed from names (Finder shows them as slashes), hence the dashes.
+
+```toml
+time_format = "%H%M"
+```
+
+### `name.separator`
+
+Default: `"_"`. A string without `/`.
+
+Joins the words inside `{title}`, `{sender}`, and `{kind}`, and comes before a counter added on a collision. A folder's own habit (with `name.follow`) wins over this one. `""` joins the words as CamelCase.
+
+```toml
+separator = " "
+```
+
+### `name.max_words`
+
+Default: `6`. An integer from 1.
+
+The most words of each field taken from the document, so that names stay short.
+
+```toml
+max_words = 4
+```
+
+### `name.ascii`
+
+Default: `true`. `true` or `false`.
+
+Turns names into plain ASCII (`Müller` becomes `Mueller`, `é` becomes `e`) and removes characters that cause trouble in file names (`/ \ : * ? " < > | %`). With `false`, letters with accents and other scripts stay; the troublesome characters are removed either way. A family's fixed text, copied from existing names, is kept as it is.
+
+```toml
+ascii = false
+```
+
+### `name.counter_digits`
+
+Default: `3`. An integer from 1 to 9.
+
+The digits of a counter, both `{n}` in a template and the counter added when a name exists (`letter_002`).
+
+```toml
+counter_digits = 2
+```
+
+## A complete example
+
+`~/.config/scansnap/default.toml`, for letters and bills filed into an inbox folder:
+
+```toml
+description = "Letters and bills: searchable PDF, named from the content"
+
+[ocr]
+languages = ["en-US", "de-DE"]
+
+[output]
+directory = "~/Documents/Inbox"
+keep_raw = "2w"
+
+[name]
+template = "{date}_{sender}_{title}"
+instructions = "Use German titles for German documents."
+```
+
+`~/.config/scansnap/profiles/photos.toml`, for photo prints, used with `scansnap -p photos`:
+
+```toml
+description = "Photo prints: 600 dpi color JPEG, paper tone kept"
+
+[scan]
+sides = "front"
+resolution = 600
+
+[page]
+snap = []
+rotate = 0
+
+[image]
+mode = "color"
+background = "keep"
+
+[ocr]
+enabled = false
+
+[output]
+format = "jpeg"
+directory = "~/Pictures/Scans"
+
+[output.jpeg]
+quality = 95
+
+[name]
+fallback = "photo_{scan_date}_{n}"
+```
+
+`~/.config/scansnap/profiles/receipts.toml`, for receipts and checks kept as small records:
+
+```toml
+description = "Receipts: 200 dpi, black and white where possible, every blank page dropped"
+
+[scan]
+resolution = 200
+
+[page]
+snap = ["letter", "6in x 2.75in"]
+blank = "drop"
+
+[output]
+directory = "~/Documents/Receipts"
+
+[name]
+template = "{date}_{sender}_{kind}"
+max_words = 3
+```
