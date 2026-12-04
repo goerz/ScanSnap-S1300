@@ -168,7 +168,7 @@ crop = false
 
 Default: `"auto"`. One of `"off"`, `"edges"`, `"text"`, `"auto"`.
 
-Straightens a page that went in at a slant. `"edges"` measures the angle from the sheet's side edges (or its top and bottom edges when no side shows). `"text"` measures it from the lines of text, and uses the edges where the page has no clear lines of text. `"auto"` uses the edges, and the lines of text where the sheet shows no edge at all (a sheet wider than the scan, or one whose edges vanish against the backing). `"off"` keeps the slant. The edges are the better measure of how the sheet went in, since print can sit slightly askew on its paper; `"text"` is for documents where the print matters more than the paper, such as a copy made at a slant.
+Straightens a page that went in at a slant. `"edges"` measures the angle from the sheet's side edges (or its top and bottom edges when no side shows). `"text"` measures it from the lines of text, and uses the edges where the page has no clear lines of text or no ink at all (a blank back). `"auto"` uses the edges, and the lines of text where the sheet shows no edge at all (a sheet wider than the scan, or one whose edges vanish against the backing). `"off"` keeps the slant. The edges are the better measure of how the sheet went in, since print can sit slightly askew on its paper; `"text"` is for documents where the print matters more than the paper, such as a copy made at a slant.
 
 ```toml
 deskew = "edges"

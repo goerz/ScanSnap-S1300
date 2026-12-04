@@ -12,7 +12,7 @@ import Testing
 /// shadow line around it. The sheet carries a dark mark at its top-left
 /// corner, so that orientation can be checked.
 private func frame(theta: Double, shear: Double = 0, feedScale: Double = 1, crossScale: Double = 1, side: Side = .front,
-                   width: Int = 900, height: Int = 1250, leadIn: Double = 60) -> RasterPage {
+                   width: Int = 900, height: Int = 1250, leadIn: Double = 60, print: Bool = true) -> RasterPage {
     let sheetW = 850.0, sheetH = 1100.0
     let phi = -shear * .pi / 180
     let map = Matrix2(a: crossScale, b: 0, c: 0, d: feedScale) * Matrix2(a: 1, b: -tan(phi), c: 0, d: 1) * Matrix2.rotation(degrees: theta)
@@ -29,6 +29,7 @@ private func frame(theta: Double, shear: Double = 0, feedScale: Double = 1, cros
         if outside > 2 { return 180 }
         if outside > 0 { return 110 } // shadow
         // A mark near the top-left corner and a band of "text" lines.
+        if !print { return 230 }
         if q.x > 60 && q.x < 160 && q.y > 60 && q.y < 100 { return 40 }
         if q.y > 300 && q.y < 800 && q.x > 100 && q.x < 750 && q.y.truncatingRemainder(dividingBy: 30) < 6 { return 50 }
         return 230
@@ -524,6 +525,16 @@ private func interior(_ page: RasterPage, x0: Int = 150, y0: Int = 250, x1: Int 
         // With "edges", it stays as it is.
         let edges = PageProcessor(page: try pageSettings { $0.deskew = .edges }, calibration: GeometryCalibration(), orientation: nil)
         #expect(edges.prepare(raw, side: .front).geometry.angle == 0)
+    }
+
+    @Test func aSideWithoutInkTakesTheEdgesUnderText() throws {
+        let processor = PageProcessor(page: try pageSettings { $0.deskew = .text }, calibration: GeometryCalibration(), orientation: nil)
+        let sheet = processor.prepareSheet(front: frame(theta: 0.6), back: frame(theta: -0.6, side: .back, print: false))
+        let front = try #require(sheet.front), back = try #require(sheet.back)
+        #expect(front.geometry.angleSource == "text lines")
+        #expect(back.geometry.angleSource == "side edges" && abs(back.geometry.angle + 0.6) < 0.1)
+        #expect(back.details.contains("no ink on this side, so its edges straighten it, not the text lines"))
+        #expect(!back.notes.contains { $0.hasPrefix("no clear text lines") })
     }
 
     @Test func textModePrefersTheTextLines() throws {

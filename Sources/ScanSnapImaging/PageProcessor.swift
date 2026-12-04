@@ -124,13 +124,16 @@ public struct PageProcessor: Sendable {
         let outline: SheetOutline?
         let band: EdgeBand.Result?
         let streaks: Streaks.Result?
-        let details: [String]
+        var details: [String]
         /// The clockwise turn, or nil when it is to be decided.
         public let rotation: Int?
         /// The turn came from `page.rotate` or `page.rotate_back`.
         let fixed: Bool
         /// The text lines' angle, where the deskew needs it.
         var textAngle: Double? = nil
+        /// A side without ink: its text peak was dropped, and the edges
+        /// straighten it.
+        var withoutInk = false
     }
 
     /// The outline of one side, when cropping or deskewing needs it.
@@ -233,10 +236,29 @@ public struct PageProcessor: Sendable {
         func taken(from other: Analysis?) -> Int? {
             other?.rotation.map { (360 - $0) % 360 }
         }
-        let preparedFront = a.map { prepare($0, front: nil, rotation: $0.rotation ?? taken(from: b), from: b == nil ? nil : "back") }
-        let preparedBack = b.map { prepare($0, front: preparedFront?.geometry.sheetSize, rotation: $0.rotation ?? taken(from: a),
-                                           from: a == nil ? nil : "front") }
-        return (preparedFront, preparedBack)
+        func both(_ a: Analysis?, _ b: Analysis?) -> (PreparedSide?, PreparedSide?) {
+            let preparedFront = a.map { prepare($0, front: nil, rotation: $0.rotation ?? taken(from: b), from: b == nil ? nil : "back") }
+            let preparedBack = b.map { prepare($0, front: preparedFront?.geometry.sheetSize, rotation: $0.rotation ?? taken(from: a),
+                                               from: a == nil ? nil : "front") }
+            return (preparedFront, preparedBack)
+        }
+        let first = both(a, b)
+        // Under "text", a side without ink has no text lines to go by: the
+        // peak it shows comes from the paper and its edges. It takes the
+        // sheet's edges instead.
+        func withoutInk(_ analysis: Analysis?, _ side: PreparedSide?, other: PreparedSide?) -> Analysis? {
+            guard page.deskew == .text, var analysis, analysis.textAngle != nil, let side,
+                  let outline = analysis.outline, SheetOutline.Edge.allCases.contains(where: { outline.angle($0) != nil }),
+                  BlankDetector.measure(side.tones, other: other?.tones, backing: side.backing).fraction < page.blankThreshold
+            else { return nil }
+            analysis.textAngle = nil
+            analysis.withoutInk = true
+            analysis.details.append("no ink on this side, so its edges straighten it, not the text lines")
+            return analysis
+        }
+        let newA = withoutInk(a, first.0, other: first.1), newB = withoutInk(b, first.1, other: first.0)
+        guard newA != nil || newB != nil else { return first }
+        return both(newA ?? a, newB ?? b)
     }
 
     /// The steps up to the continuous-tone page for one side on its own:
@@ -285,7 +307,8 @@ public struct PageProcessor: Sendable {
                             geometry: geometry, rotation: rotation ?? 0,
                             band: analysis.band, background: background, streaks: analysis.streaks,
                             backing: outline.map { $0.backing / max(1, $0.paper) }, multifeed: multifeed,
-                            notes: notes + geometry.notes, details: details, identity: identity)
+                            notes: notes + geometry.notes.filter { !(analysis.withoutInk && $0.hasPrefix("no clear text lines")) },
+                            details: details, identity: identity)
     }
 
     /// The rest: the blank test, the color mode, binarization, gamma, and
