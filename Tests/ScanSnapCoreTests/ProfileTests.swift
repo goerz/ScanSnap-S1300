@@ -402,6 +402,22 @@ template = "{date}_Receipt_{sender}"
         #expect(error("[page]\nsnap = [\"tabloid\"]") != nil)
     }
 
+    @Test func builtInSizesAreUpright() throws {
+        let inches: [(String, Double, Double)] = [
+            ("half-letter", 5.5, 8.5), ("index-3x5", 3, 5), ("index-4x6", 4, 6), ("index-5x8", 5, 8),
+        ]
+        for (name, width, height) in inches {
+            let size = try #require(PaperSize.named(name))
+            #expect(abs(size.width.inches - width) < 1e-9 && abs(size.height.inches - height) < 1e-9, "\(name)")
+        }
+        #expect(PaperSize.named("credit-card") == PaperSize(name: "credit-card", width: Length(millimeters: 53.98),
+                                                            height: Length(millimeters: 85.6)))
+        for (name, width, height) in PaperSize.named {
+            #expect(width <= height, "\(name) is not upright")
+        }
+        #expect(error("[page]\nsize = \"half-letter\"\nsnap = [\"index-3x5\", \"index-4x6\", \"index-5x8\", \"credit-card\"]") == nil)
+    }
+
     @Test func templates() throws {
         #expect(error("[name]\ntemplate = \"{date}_{titel}\"") != nil)
         #expect(error("[name]\ntemplate = \"{date\"") != nil)

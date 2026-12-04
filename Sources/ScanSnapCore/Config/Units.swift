@@ -74,11 +74,14 @@ public struct PaperSize: Equatable, Sendable, CustomStringConvertible {
         self.height = height
     }
 
-    /// The named sizes. B5 and B6 are the JIS sizes, and postcard and
-    /// business card the Japanese ones, as in ScanSnap Manager's list.
+    /// The built-in named sizes, upright, in millimeters. B5 and B6 are the
+    /// JIS sizes, and postcard and business card the Japanese ones, as in
+    /// ScanSnap Manager's list. The index cards are 3 x 5, 4 x 6, and
+    /// 5 x 8 in, and the credit card is ISO/IEC 7810 ID-1.
     public static let named: [(String, Double, Double)] = [
         ("letter", 215.9, 279.4),
         ("legal", 215.9, 355.6),
+        ("half-letter", 139.7, 215.9),
         ("a4", 210, 297),
         ("a5", 148, 210),
         ("a6", 105, 148),
@@ -86,6 +89,10 @@ public struct PaperSize: Equatable, Sendable, CustomStringConvertible {
         ("b6", 128, 182),
         ("postcard", 100, 148),
         ("business-card", 55, 90),
+        ("index-3x5", 76.2, 127),
+        ("index-4x6", 101.6, 152.4),
+        ("index-5x8", 127, 203.2),
+        ("credit-card", 53.98, 85.6),
     ]
 
     public static var names: [String] { named.map(\.0) }

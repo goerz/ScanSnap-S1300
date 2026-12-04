@@ -68,7 +68,7 @@ Rename the copy to give the profile another name, and edit it to suit, for insta
 
 Lengths are strings with a unit: `"10mm"`, `"1.5cm"`, `"0.25in"`, `"12pt"`. Zero needs none: `"0"`.
 
-Paper sizes are names or custom sizes. The names are those of ScanSnap Manager: `letter` (8.5 × 11 in), `legal` (8.5 × 14 in), `a4` (210 × 297 mm), `a5` (148 × 210 mm), `a6` (105 × 148 mm), `b5` (182 × 257 mm, JIS), `b6` (128 × 182 mm, JIS), `postcard` (100 × 148 mm), and `business-card` (55 × 90 mm). A custom size is `"WIDTH x HEIGHT"` with units, such as `"100mm x 148mm"` or `"6in x 2.75in"`. A size must fit the scanner: at most 8.5 in (216 mm) wide.
+Paper sizes are names or custom sizes. The built-in names are those of ScanSnap Manager, `letter` (8.5 × 11 in), `legal` (8.5 × 14 in), `a4` (210 × 297 mm), `a5` (148 × 210 mm), `a6` (105 × 148 mm), `b5` (182 × 257 mm, JIS), `b6` (128 × 182 mm, JIS), `postcard` (100 × 148 mm), and `business-card` (55 × 90 mm), and in addition `half-letter` (5.5 × 8.5 in), the index cards `index-3x5`, `index-4x6`, and `index-5x8` (3 × 5, 4 × 6, and 5 × 8 in), and `credit-card` (53.98 × 85.6 mm, the ID-1 size of ISO/IEC 7810). Each is upright, its width the shorter side. A custom size is `"WIDTH x HEIGHT"` with units, such as `"100mm x 148mm"` or `"6in x 2.75in"`. A size must fit the scanner: at most 8.5 in (216 mm) wide.
 
 ### Keys that are not built yet
 
