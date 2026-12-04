@@ -1,11 +1,13 @@
-description = "Small files to send: 200 dpi and strong compression, still searchable"
-
-[scan]
-resolution = 200
+description = "Small files to send: text pages sharp in black and white, color pages at 150 dpi with strong compression, still searchable"
 
 [image]
 # Gray pages in four shades. Text and forms stay clear, pictures turn coarse.
 depth = 2
+
+[output]
+# Color and gray pages are stored at 150 dpi. Black-and-white pages keep the
+# 300 dpi of the scan, so small print stays readable.
+color_resolution = 150
 
 [output.pdf]
 quality = 50
