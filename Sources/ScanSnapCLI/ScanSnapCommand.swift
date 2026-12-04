@@ -273,7 +273,10 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         } catch {
             throw ExitError(.usage, error.message)
         }
-        finisher.processor = PageProcessor(page: settings.page, calibration: calibration, orientation: VisionOrientation(),
+        let orientation = BoundedOrientation(base: VisionOrientation(),
+                                             bound: ServiceBound("orientation by text", seconds: ServiceBound.orientationSeconds),
+                                             console: console)
+        finisher.processor = PageProcessor(page: settings.page, calibration: calibration, orientation: orientation,
                                            multifeedTolerance: settings.scan.multifeed == .length ? settings.scan.multifeedTolerance : nil,
                                            image: settings.image)
         if settings.ocr.enabled {
@@ -287,7 +290,10 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                     finisher.mathUnavailable = reason
                 } else {
                     let words = WordList()
-                    finisher.mathRefinement = MathRefinement(reader: FoundationModelsMathReader(), isWord: { words.contains($0) })
+                    finisher.mathRefinement = MathRefinement(
+                        reader: BoundedMathReader(base: FoundationModelsMathReader(),
+                                                  bound: ServiceBound("the system language model", seconds: ServiceBound.mathSeconds)),
+                        isWord: { words.contains($0) })
                 }
             }
         }

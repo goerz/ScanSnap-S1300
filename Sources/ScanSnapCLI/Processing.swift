@@ -15,6 +15,8 @@ final class ProcessingQueue: @unchecked Sendable {
     struct Recognition: Sendable {
         let recognizer: any TextRecognizer
         let settings: Settings.OCR
+        /// The limit on each page's recognition.
+        var bound = ServiceBound("text recognition", seconds: ServiceBound.recognitionSeconds)
 
         /// The pages that get text are the first `ocr.pages` of the
         /// document; a kept page k comes from sheet k or earlier, so the
@@ -393,7 +395,19 @@ final class ProcessingQueue: @unchecked Sendable {
                 changed()
             }
             do {
-                let text = try recognition.recognizer.recognize(try source.load(), languages: recognition.languages)
+                let recognizer = recognition.recognizer, languages = recognition.languages
+                let text: PageText
+                let again = "to add it: scansnap --reprocess \(ScanSnapCommand.shellQuoted(folder.path))"
+                switch recognition.bound.blocking({ try recognizer.recognize(try source.load(), languages: languages) }) {
+                case let .done(result):
+                    text = try result.get()
+                case .timedOut:
+                    console.warning("\(name): \(recognition.bound.timedOutMessage), the page has no text layer; \(again)")
+                    return
+                case .skipped:
+                    console.warning("\(name): no text, since text recognition stopped answering on an earlier page; \(again)")
+                    return
+                }
                 lock.withLock { texts[key] = text }
                 let directory = folder.appending(path: Self.textFolderName)
                 try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

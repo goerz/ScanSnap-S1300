@@ -35,21 +35,17 @@ public struct FoundationModelsExtractor: NameExtractor {
     public func answer(_ request: NamingRequest, timeout: Double) async -> ExtractorResult {
         let start = Date()
         if let reason = Self.unavailability { return ExtractorResult(answer: nil, path: .none(reason), seconds: 0) }
-        do {
-            return try await withThrowingTaskGroup(of: ExtractorResult.self) { group in
-                group.addTask { try await ask(request, start: start) }
-                group.addTask {
-                    try await Task.sleep(for: .seconds(timeout))
-                    return ExtractorResult(answer: nil, path: .none(String(format: "no answer within %.0f s", timeout)),
-                                           seconds: timeout)
-                }
-                let first = try await group.next()!
-                group.cancelAll()
-                return first
+        // Bounded so that a model that never answers cannot hold the save:
+        // a task group would wait for the request however long it takes.
+        let answer = await Deadline.run(seconds: timeout) { () async -> ExtractorResult in
+            do {
+                return try await ask(request, start: start)
+            } catch {
+                return ExtractorResult(answer: nil, path: .none("\(error)"), seconds: Date().timeIntervalSince(start))
             }
-        } catch {
-            return ExtractorResult(answer: nil, path: .none("\(error)"), seconds: Date().timeIntervalSince(start))
         }
+        return answer ?? ExtractorResult(answer: nil, path: .none(String(format: "no answer within %.0f s", timeout)),
+                                         seconds: timeout)
     }
 
     private func ask(_ request: NamingRequest, start: Date) async throws -> ExtractorResult {

@@ -79,6 +79,10 @@ On a paper jam or a read error, the pages completed so far are kept, the sheet b
 - A page with very little on it, such as a single stamp, can count as blank. A dropped page that held faint marks is always named in a warning; lower `page.blank_threshold` or use `--keep-blank`.
 - A page that is upside down had too little text to tell its orientation; set `page.rotate` to a fixed angle for such documents.
 
+## Text recognition or the language model stops answering
+
+Vision and the system language model run in system services, which can stop answering, most likely on a busy Mac. Every wait on them has a limit, so a stuck service never holds a scan or a save: 60 s per page for text recognition, 30 s per page for turning a page upright by its text, 30 s per formula for `ocr.refine = "math"`, and 20 s for the question that proposes a name. A page whose recognition runs out of time gets no text, and a warning names it and says how to add the text later with `--reprocess`; the files are saved all the same, and the exit status stays 0. Since a service that stopped answering once is not likely to answer the next request, the pages after it in the same run are not sent to it and get the same warning. A formula the model does not read in time keeps Vision's text, and a name question that runs out of time falls back to the template.
+
 ## Reporting a problem
 
 `scansnap --version` names the commit the tool was built from, as in `scansnap 0.1.0 (abc1234)`, with `-dirty` when the checkout had changes; a build outside a checkout shows only `0.1.0`. The session folder of the scan in question (`~/Library/Caches/scansnap/sessions/`, or the path that `-v` and the error messages print) holds what is needed to look into it: the raw pages, `session.toml` with the settings and the version that scanned, `processing.toml` with what was measured and the version that processed, and `log.txt` with every message of every run on it. With `output.pdf.metadata` on, a saved PDF names the version in its Producer field too.

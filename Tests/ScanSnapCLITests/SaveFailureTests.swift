@@ -444,3 +444,57 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(s.contents(s.folder) == before)
     }
 }
+
+/// Recognition that never answers.
+private struct Stuck: TextRecognizer {
+    func recognize(_ page: RasterPage, languages: [String]?) throws -> PageText {
+        Thread.sleep(forTimeInterval: 30)
+        throw CancellationError()
+    }
+}
+
+/// Recognition that stops answering gives up on the page after its limit
+/// and does not ask again for the pages after it: they have no text, a
+/// warning names each and says how to add it, and the save goes on.
+@Suite struct RecognitionThatStopsAnswering {
+    @Test func leavesThePagesWithoutTextAndTheSaveGoesOn() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "scansnap-stuck-text-\(UUID().uuidString)")
+        let output = folder.appending(path: "out")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let settings = try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: []).settings
+        var page = settings.page
+        page.rotate = .degrees(0)
+        page.rotateBack = .degrees(0)
+        var recognition = ProcessingQueue.Recognition(recognizer: Stuck(), settings: settings.ocr)
+        recognition.bound = ServiceBound("text recognition", seconds: 0.3)
+        let messages = Capture()
+        let console = Console(level: .normal, sink: messages)
+        let queue = ProcessingQueue(processor: PageProcessor(page: page, calibration: .none, orientation: nil), folder: folder,
+                                    console: console, recognition: recognition)
+        for sheet in 1...3 {
+            let file = folder.appending(path: SessionFolder.fileName(sheet: sheet, side: .front))
+            try ProcessingQueue.writePPM(frame(), to: file)
+            queue.submit(sheet: sheet, pages: [(side: .front, file: file, resolution: 100)])
+        }
+        let start = Date()
+        let entries = await queue.finish(order: .normal, blank: .keep, sides: .front)
+        var finisher = Finisher(settings: settings, output: output.appending(path: "doc.pdf").path, formatIsFixed: false,
+                                workingDirectory: output, encoder: ImageIOEncoder())
+        finisher.recognition = recognition
+        let pages = ScanSnapCommand.Pages(files: entries.map { ($0.file, $0.resolution) }, queue: queue, entries: entries)
+        let stdout = Capture()
+        try await ScanSnapCommand.save(pages, folder: folder, typed: nil, scanDate: nil, finisher: finisher,
+                                       console: console, stdout: stdout)
+        // Unbounded, the first page alone would take 30 s; processing takes
+        // most of the time here in a debug build.
+        #expect(Date().timeIntervalSince(start) < 30)
+        #expect(stdout.text == output.appending(path: "doc.pdf").path + "\n")
+        let again = "to add it: scansnap --reprocess \(ScanSnapCommand.shellQuoted(folder.path))"
+        let timedOut = messages.text.components(separatedBy: "no answer from text recognition within 0 s, the page has no text layer; " + again).count - 1
+        let skipped = messages.text.components(separatedBy: "no text, since text recognition stopped answering on an earlier page; " + again).count - 1
+        #expect(timedOut >= 1 && timedOut + skipped == 3, "\(messages.text)")
+        let raw = String(decoding: try Data(contentsOf: output.appending(path: "doc.pdf")), as: UTF8.self)
+        #expect(raw.contains("/Count 3") && !raw.contains("/Font << /F0"))
+    }
+}
