@@ -65,7 +65,8 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         var value: String { ["autoBlank": "auto", "keepBlank": "keep", "dropBlank": "drop"][rawValue]! }
     }
 
-    @Option(name: [.short, .long], help: ArgumentHelp("Profile name, or a path to a TOML file. The last one counts.", valueName: "name"))
+    @Option(name: [.short, .long], help: ArgumentHelp("Profile name, or a path to a TOML file. The last one counts.", valueName: "name"),
+            completion: .custom { _, _, _ in Completions.profileNames() })
     var profile: [String] = []
 
     @Flag(exclusivity: .chooseLast)
@@ -77,7 +78,8 @@ public struct ScanSnapCommand: AsyncParsableCommand {
     @Flag(exclusivity: .chooseLast)
     var mode: ModeFlag?
 
-    @Option(help: ArgumentHelp("auto, a size name, or \"WIDTH x HEIGHT\" (page.size).", valueName: "size"))
+    @Option(help: ArgumentHelp("auto, a size name, or \"WIDTH x HEIGHT\" (page.size).", valueName: "size"),
+            completion: .custom { _, _, _ in Completions.sizeNames() })
     var paper: String?
 
     @Option(help: ArgumentHelp("auto, 0, 90, 180, or 270 (page.rotate).", valueName: "value"))

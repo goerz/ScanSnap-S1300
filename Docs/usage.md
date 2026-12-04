@@ -90,6 +90,10 @@ scansnap --once --simplex             # scan the chute's contents front-only and
 scansnap -s image.gamma=1.2 -s 'page.snap=["letter"]'
 ```
 
+### Shell completions
+
+`make completions` writes completion scripts for zsh, bash, and fish to `.build/completions/` and installs nothing. They complete the options, profile names after `--profile`, and size names (`auto`, the built-in ones, and those of `sizes.toml`) after `--paper`. The names are read from `~/.config/scansnap` each time you press Tab, so a new profile or size needs no new script. To use them, copy `_scansnap` into a folder on zsh's `fpath` (for example `~/.zfunc`, with `fpath=(~/.zfunc $fpath)` before `compinit` in `~/.zshrc`), `scansnap.bash` to `~/.local/share/bash-completion/completions/scansnap`, or `scansnap.fish` to `~/.config/fish/completions/`. A new shell picks them up.
+
 ## Sessions and `--reprocess`
 
 Each session gets a folder `~/Library/Caches/scansnap/sessions/YYYY-MM-DD-HHMMSS/` holding the raw pages as the scanner delivered them, before any processing, with `session.toml` (the settings and the pages) and, after processing, `processing.toml` (what was measured and done per page), the recognized text, and the proposed name. Folders older than `output.keep_raw` are removed when `scansnap` starts; a cancelled or failed session keeps its folder regardless.

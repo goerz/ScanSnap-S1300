@@ -16,7 +16,7 @@ make install         # installs ~/.local/bin/scansnap
 make test            # unit tests, no scanner needed
 ```
 
-`make help` lists every target. To install elsewhere, set `PREFIX` on the command line or in `local.mk` (copy `local.mk.example`).
+`make help` lists every target; `make completions` writes shell completions (see [usage.md](Docs/usage.md#shell-completions)). To install elsewhere, set `PREFIX` on the command line or in `local.mk` (copy `local.mk.example`).
 
 ## Firmware
 

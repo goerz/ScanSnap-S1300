@@ -43,7 +43,7 @@ TESTFLAGS ?= $(if $(wildcard $(TESTING_PLUGINS)),-Xswiftc -plugin-path -Xswiftc 
 RELEASE_BIN = $(shell $(SWIFT) build -c release --show-bin-path)/scansnap
 DEBUG_BIN = $(shell $(SWIFT) build --show-bin-path)/scansnap
 
-.PHONY: all build debug install uninstall firmware no-firmware test hardware-test lint reuse check clean distclean help
+.PHONY: all build debug completions install uninstall firmware no-firmware test hardware-test lint reuse check clean distclean help
 
 ##@ Build
 
@@ -54,6 +54,16 @@ all build: ## Release build of scansnap
 debug: ## Debug build of scansnap
 	$(SWIFT) build --product scansnap $(MANIFEST_CACHE) $(SWIFTFLAGS)
 	@echo "Built $(DEBUG_BIN)"
+
+# Shell completions; `make completions` writes them here and installs nothing.
+COMPLETIONS_DIR = .build/completions
+
+completions: build ## Shell completions for zsh, bash, and fish in .build/completions (not installed)
+	$(INSTALL) -d "$(COMPLETIONS_DIR)"
+	"$(RELEASE_BIN)" --generate-completion-script zsh > "$(COMPLETIONS_DIR)/_scansnap"
+	"$(RELEASE_BIN)" --generate-completion-script bash > "$(COMPLETIONS_DIR)/scansnap.bash"
+	"$(RELEASE_BIN)" --generate-completion-script fish > "$(COMPLETIONS_DIR)/scansnap.fish"
+	@echo "Wrote $(COMPLETIONS_DIR)/_scansnap, scansnap.bash, and scansnap.fish"
 
 ##@ Use
 
