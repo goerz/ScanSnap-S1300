@@ -46,6 +46,7 @@ extension Schema {
         "output.format": "The file format.",
         "output.directory": "Where files are saved; it must exist.",
         "output.split": "Start a new PDF or TIFF every this many pages; 0 for one file.",
+        "output.color_resolution": "Store gray and color pages at this lower resolution; black-and-white pages keep the scan's.",
         "output.overwrite": "Replace an existing file of the same name instead of adding a counter.",
         "output.keep_raw": "How long the raw pages of a session are kept for --reprocess.",
         "output.open": "Open the saved file in its default application.",

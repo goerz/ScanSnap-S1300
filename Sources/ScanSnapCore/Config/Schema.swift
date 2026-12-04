@@ -16,6 +16,8 @@ public enum SettingKind: Sendable {
     case paperSize
     case paperSizeList
     case rotation
+    /// "scan" (the scan resolution) or a resolution `scan.resolution` takes.
+    case storedResolution
     case ocrPages
     case languages
     case keepRaw
@@ -47,6 +49,7 @@ public enum SettingKind: Sendable {
             return "a list of sizes, each a name (" + sizes.quotedNames(fileSeparator: "; ")
                 + ") or \"WIDTH x HEIGHT\" such as \"6in x 2.75in\""
         case .rotation: return "\"auto\", 0, 90, 180, 270"
+        case .storedResolution: return "\"scan\", 150, 200, 300, 600"
         case .ocrPages: return "\"all\", \"first\", or a page count from 1"
         case .languages: return "\"auto\" or a list of BCP 47 tags such as [\"en-US\", \"de-DE\"]"
         case .keepRaw: return "\"always\", \"never\", or a duration such as \"12h\", \"30d\", \"2w\""
@@ -118,6 +121,13 @@ public enum SettingKind: Sendable {
             case .string, .integer: return bad()
             default: return wrongType()
             }
+        case .storedResolution:
+            switch value {
+            case .string("scan"): return .success(value)
+            case let .integer(i) where [150, 200, 300, 600].contains(i): return .success(value)
+            case .string, .integer: return bad()
+            default: return wrongType()
+            }
         case .ocrPages:
             switch value {
             case .string("all"), .string("first"): return .success(value)
@@ -168,6 +178,7 @@ public enum SettingKind: Sendable {
         case .number: "a number"
         case .paperSizeList: "an array"
         case .rotation: "\"auto\" or an integer"
+        case .storedResolution: "\"scan\" or an integer"
         case .ocrPages: "a string or an integer"
         case .languages: "\"auto\" or an array"
         default: "a string"
@@ -259,6 +270,7 @@ public enum Schema {
         key("output.format", .choice(["pdf", "jpeg", "tiff", "png"]), .string("pdf")),
         key("output.directory", .path, .string(".")),
         key("output.split", .integer(0...Int64.max), .integer(0)),
+        key("output.color_resolution", .storedResolution, .string("scan")),
         key("output.overwrite", .bool, .bool(false)),
         key("output.keep_raw", .keepRaw, .string("30d")),
         key("output.open", .bool, .bool(false)),

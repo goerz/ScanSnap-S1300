@@ -487,6 +487,18 @@ For PDF and TIFF: start a new file every this many pages, numbered like `name-00
 split = 2
 ```
 
+### `output.color_resolution`
+
+Default: `"scan"`. `"scan"` or one of `150`, `200`, `300`, `600`.
+
+Stores gray and color pages at this resolution when it is below the page's scan resolution (`scan.resolution`), in every output format; at or above it, and with `"scan"`, nothing changes. Black-and-white pages always keep the scan resolution. Each stored pixel is a weighted average of the scanned pixels around it, so the halftone screen of a printed photo is smoothed toward an even tone instead of turning into a moiré pattern. Text recognition reads the page before it is reduced, and in a PDF the page size and the text layer stay as they are. Gray pages with `image.depth` below 8 keep their 16 or 4 shades. Image files record the lower resolution, so their size in inches may differ from the scan's by part of a pixel.
+
+This is how ScanSnap Manager's automatic mode stores documents (text pages in black and white at 300 dpi, color and gray pages at 200 dpi), and at 200 dpi a color page takes about half the space it takes at 300 dpi.
+
+```toml
+color_resolution = 200
+```
+
 ### `output.overwrite`
 
 Default: `false`. `true` or `false`.

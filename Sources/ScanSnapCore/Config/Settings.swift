@@ -121,6 +121,9 @@ public struct Settings: Equatable, Sendable {
         /// As written: `~` and `.` are resolved when the session starts.
         public var directory: String
         public var split: Int
+        /// The resolution gray and color pages are stored at, when below the
+        /// scan's; nil for "scan".
+        public var colorResolution: Int?
         public var overwrite: Bool
         public var keepRaw: KeepRaw
         public var open: Bool
@@ -234,10 +237,12 @@ public struct Settings: Equatable, Sendable {
         case "never": .never
         case let s: .duration(TimeSpan(parsing: s)!)
         }
+        let colorResolution: Int? = if case let .integer(i) = v["output.color_resolution"]! { Int(i) } else { nil }
         output = Output(
             format: Format(rawValue: str("output.format"))!,
             directory: str("output.directory"),
             split: int("output.split"),
+            colorResolution: colorResolution,
             overwrite: bool("output.overwrite"),
             keepRaw: keepRaw,
             open: bool("output.open"),

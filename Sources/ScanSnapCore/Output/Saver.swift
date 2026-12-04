@@ -110,6 +110,18 @@ public struct Saver: Sendable {
         }
     }
 
+    /// The page as it is stored: with `output.color_resolution` below the
+    /// page's resolution, a gray or color page is reduced to it by
+    /// averaging, and a gray page with `image.depth` below 8 is rounded to
+    /// its levels again. Mono pages keep their resolution. Recognition has
+    /// read the page at its full resolution by now.
+    public func stored(_ page: RasterPage) -> RasterPage {
+        guard let resolution = settings.output.colorResolution, page.kind != .mono, resolution < page.resolution else {
+            return page
+        }
+        return page.reduced(to: resolution).quantized(bits: settings.image.depth)
+    }
+
     /// Saves `pages` (raw page files with their resolution) to `plan`.
     /// Returns the files written.
     /// `session` is recorded in every file, for `--reprocess`.
@@ -222,8 +234,10 @@ public struct Saver: Sendable {
         do {
             let writer = try PDFWriter(url: url)
             for (index, source) in pages.enumerated() {
+                // The page keeps its size in points, which the text layer
+                // is placed in, whatever resolution its image is stored at.
                 let page = try load(source)
-                try writer.addPage(try pdfImage(page), widthPoints: page.widthPoints, heightPoints: page.heightPoints,
+                try writer.addPage(try pdfImage(stored(page)), widthPoints: page.widthPoints, heightPoints: page.heightPoints,
                                    text: index < texts.count ? texts[index] : nil)
             }
             try writer.finish(metadata: metadata, session: session)
@@ -266,7 +280,7 @@ public struct Saver: Sendable {
     private func writeImages(_ pages: [(url: URL, resolution: Int)], to url: URL, format: Settings.Format,
                              session: String?) throws(SaveError) {
         var loaded: [RasterPage] = []
-        for source in pages { loaded.append(try load(source)) }
+        for source in pages { loaded.append(stored(try load(source))) }
         if format == .jpeg, loaded.contains(where: { $0.kind == .mono }) {
             // JPEG has no 1-bit form: mono pages are written as gray.
             loaded = loaded.map { $0.kind == .mono ? $0.expandedToGray() : $0 }
