@@ -143,7 +143,7 @@ public struct PageProcessor: Sendable {
     /// The outline of one side, when cropping, deskewing, or the dewarp
     /// needs it.
     public func outline(_ raw: RasterPage, side: Side) -> SheetOutline? {
-        page.crop || page.deskew != .off || page.dewarp ? SheetDetector.detect(raw, side: side, traceSides: page.dewarp) : nil
+        page.crop || page.deskew != .off || page.dewarp ? SheetDetector.detect(raw, side: side, traceSides: page.deskew != .off || page.dewarp) : nil
     }
 
     /// Streaks, the edge band, and the orientation of one side. `outline`

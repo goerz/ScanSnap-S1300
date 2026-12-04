@@ -271,6 +271,34 @@ public enum Dewarp {
                           notes: notes), nil)
     }
 
+    /// Why the sheet must have turned while it was fed, by more than the
+    /// dewarp would correct, or nil: both side edges of its own bend alike by
+    /// more than `maximumShift`, or its own top and bottom edges are more
+    /// than `maximumTurn` apart. Such a page comes out crooked over part of
+    /// its length, with the dewarp or without it. One sheet that slipped in
+    /// the rollers bent by 18.8 px, its ends 2.17° apart; the sheets fed
+    /// straight bend by up to 2.5 px, their ends up to 0.8° apart.
+    public static func turnedInFeed(_ outline: SheetOutline?, frameHeight: Int, resolution: Int) -> String? {
+        guard let outline else { return nil }
+        let scale = Double(resolution) / 300
+        if let trace = traceSides(outline, frameHeight: frameHeight, scale: scale).trace, trace.edges.count == 2 {
+            let lo = max(0, Int(trace.rows.lowerBound)), hi = min(frameHeight - 1, Int(trace.rows.upperBound))
+            let bend = lo < hi ? trace.departure[lo...hi].map(abs).max() ?? 0 : 0
+            if bend > maximumShift * scale {
+                return String(format: "its side edges bend by %.0f px", bend)
+            }
+        }
+        if let top = outline.edges[.top], let bottom = outline.edges[.bottom],
+           !outline.borrowed.contains(.top), !outline.borrowed.contains(.bottom),
+           [top, bottom].allSatisfy({ Double($0.inliers) >= minimumShare * Double($0.candidates) }) {
+            let apart = abs(atan(bottom.slope) - atan(top.slope)) * 180 / .pi
+            if apart > maximumTurn {
+                return String(format: "its top and bottom edges are %.1f° apart", apart)
+            }
+        }
+        return nil
+    }
+
     /// Plans the correction of one side. `outline` is the side's outline
     /// (with its traces), `ends` the top and bottom edges of a sheet as wide
     /// as the frame (when `outline` has no edges of its own), `feedScale` the

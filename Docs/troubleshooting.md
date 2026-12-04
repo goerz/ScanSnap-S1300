@@ -69,6 +69,10 @@ scansnap: cancelled: letter.pdf is saved without the text layer; to add it: scan
 
 A save is written under a temporary name and moved into place, so an interrupted save never leaves a damaged file under the final name. Session folders are kept for `output.keep_raw` (30 days by default); a cancelled or failed session always keeps its folder.
 
+## A sheet that turned while it was fed
+
+The warning `sheet 1 back turned while it was fed (its side edges bend by 19 px), so part of the page may come out crooked; scan it again` means the sheet slipped and turned partway through the feed, so no single angle straightens the whole page. Scan the sheet again, squarely against the guides. Such a sheet often also reads a few millimeters too long, so it may not snap to its standard size.
+
 ## A jam, or two sheets at once
 
 On a paper jam or a read error, the pages completed so far are kept, the sheet being read is discarded, and the tool asks for the stack to be reloaded from that sheet. Before that, it reads whatever the scanner still sends, turns the lamp off, and checks that the scanner answers. If it does not, the session ends with exit status 1 and prints the `--reprocess` command for the pages scanned so far. A scanner that stops answering holds the tool for at most 36 seconds; the message printed on Ctrl+C says so. A sheet much longer than any standard size of its width gets a warning that two sheets may have gone through together (`scan.multifeed`); its pages are kept, so check the result and rescan if needed.

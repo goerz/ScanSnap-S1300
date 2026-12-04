@@ -80,6 +80,8 @@ final class ProcessingQueue: @unchecked Sendable {
     /// is per batch, so the same columns come back on every sheet, and
     /// the warning is given at the first.
     private var lightColumnsWarned: Set<Side> = []
+    /// Sheets already warned about as turned during the feed.
+    private var turnedWarned: Set<Int> = []
 
     init(processor: PageProcessor, folder: URL, console: Console, recognition: Recognition? = nil,
          waitForFiles: @escaping @Sendable () -> Void = {}) {
@@ -260,6 +262,11 @@ final class ProcessingQueue: @unchecked Sendable {
         if let multifeed = result.multifeed {
             console.warning("\(name) may be two sheets fed together (\(multifeed)); the page is kept")
         }
+        if let turned = g.turnedInFeed {
+            let first = lock.withLock { turnedWarned.insert(sheet).inserted }
+            let note = "\(name) turned while it was fed (\(turned)), so part of the page may come out crooked; scan it again"
+            if first { console.warning(note) } else { console.detail(note) }
+        }
         // Light columns that show as a line on plain paper; the processor
         // gives fainter ones as a detail.
         if let streaks = result.streaks, streaks.lightIsVisible, let note = streaks.lightNote {
@@ -306,6 +313,7 @@ final class ProcessingQueue: @unchecked Sendable {
             record["measured_length_mm"] = .float((measured.length * 10).rounded() / 10)
         }
         if let multifeed = result.multifeed { record["multifeed"] = .string(multifeed) }
+        if let turned = result.geometry.turnedInFeed { record["turned_in_feed"] = .string(turned) }
         if let band = result.band {
             record["band"] = .string(band.method.rawValue)
             record["band_gain"] = .float((band.maxGain * 1000).rounded() / 1000)
@@ -463,7 +471,7 @@ final class ProcessingQueue: @unchecked Sendable {
         if let scale = processor.calibration.feedScale { lines.append("feed_scale = \(TOMLValue.float(scale).tomlLiteral)") }
         lines.append("cross_scale = \(TOMLValue.float(processor.calibration.crossScale).tomlLiteral)")
         let order = ["sheet", "side", "angle_deg", "angle_source", "shear_deg", "feed_scale", "measured_width_mm",
-                     "measured_length_mm", "snapped", "multifeed", "band", "band_gain", "band_coverage", "band_guarded",
+                     "measured_length_mm", "snapped", "multifeed", "turned_in_feed", "band", "band_gain", "band_coverage", "band_guarded",
                      "mode", "mode_reason", "color_share", "gray_share", "faint_marks", "faint_lost", "faint_lost_marks", "faint_cleared_through_sheet", "faint_cleared_creases", "specks", "border_marks", "streak_columns", "streak_backing_only", "streaks_wide", "background", "background_reason", "paper_rgb", "paper_coverage", "paper_noise", "white_point", "width", "height",
                      "rotation", "ink", "ink_marks", "show_through_marks", "holes", "faint", "blank", "left_out"]
         for entry in entries {

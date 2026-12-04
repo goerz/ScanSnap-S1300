@@ -163,6 +163,8 @@ public struct PageGeometry: Sendable {
     public var rows: Dewarp.RowMap? = nil
     /// What the dewarp found, when it was asked for.
     public var dewarp: Dewarp.Result? = nil
+    /// Why the sheet turned while it was fed (`Dewarp.turnedInFeed`), or nil.
+    public var turnedInFeed: String? = nil
 
     public func source(x: Double, y: Double) -> SIMD2<Double> {
         let p = origin + x * dx + y * dy
@@ -205,6 +207,8 @@ public enum GeometryPlanner {
         var geometry = affine(outline: outline, frameWidth: frameWidth, frameHeight: frameHeight, side: side,
                               settings: settings, resolution: resolution, calibration: calibration, front: front,
                               rotation: rotation, textAngle: textAngle, sideTrace: traced?.trace)
+        let turned = settings.deskew != .off ? Dewarp.turnedInFeed(outline, frameHeight: frameHeight, resolution: resolution) : nil
+        geometry.turnedInFeed = turned
         guard settings.dewarp else { return geometry }
         if geometry.angleSource == "none" && geometry.notes.contains(where: { $0.contains("too large to trust") }) {
             geometry.dewarp = Dewarp.Result(outcome: .refused, source: "", shift: 0, turn: 0,
@@ -228,6 +232,7 @@ public enum GeometryPlanner {
         }
         geometry.rows = rows
         geometry.dewarp = result
+        geometry.turnedInFeed = turned
         return geometry
     }
 

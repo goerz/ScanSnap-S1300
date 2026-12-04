@@ -86,7 +86,7 @@ private func settings(dewarp: Bool, crop: Bool = true) throws -> Settings.Page {
 }
 
 private func plan(_ raw: RasterPage, _ page: Settings.Page, calibration: GeometryCalibration = .none) throws -> PageGeometry {
-    let outline = try #require(SheetDetector.detect(raw, side: .front, traceSides: page.dewarp))
+    let outline = try #require(SheetDetector.detect(raw, side: .front, traceSides: page.deskew != .off || page.dewarp))
     return GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front, settings: page,
                                 resolution: raw.resolution, calibration: calibration)
 }
@@ -221,6 +221,21 @@ private func lines(_ page: RasterPage) -> (vertical: Double, horizontal: Double,
         #expect(result.detail.contains("more than a feed plausibly gives") && result.detail.hasSuffix("so the page is only deskewed"),
                 "\(result.detail)")
         #expect(Resampler.resample(raw, geometry).pixels == Resampler.resample(raw, try plan(raw, try settings(dewarp: false))).pixels)
+    }
+
+    /// A sheet that bent more than the dewarp corrects is reported, with the
+    /// dewarp off as well, so that it can be scanned again; a sheet that
+    /// turned within the dewarp's limits, a straight one, and one with a
+    /// notched edge are not.
+    @Test func aSheetThatTurnedInTheFeedIsReported() throws {
+        let bent = fedFrame(shift: { y in 4 * sin(2 * .pi * (y - 60) / 1100) })
+        for dewarp in [false, true] {
+            let turned = try plan(bent, try settings(dewarp: dewarp)).turnedInFeed
+            #expect(turned?.hasPrefix("its side edges bend by ") == true, "\(turned ?? "nil")")
+        }
+        for raw in [fedFrame(turning), fedFrame(), fedFrame(notch: { v in v > 400 && v < 750 ? 2.5 : 0 })] {
+            #expect(try plan(raw, try settings(dewarp: false)).turnedInFeed == nil)
+        }
     }
 
     /// The sheet runs off the frame's right side: its left edge is enough.
