@@ -42,6 +42,7 @@ extension Schema {
         "ocr.languages": "The languages to recognize, or auto.",
         "ocr.pages": "How many pages get text: all, the first, or a count.",
         "ocr.sidecar": "Also write the text next to the output, as plain text or Markdown.",
+        "ocr.refine": "Read formulas again with the on-device model and write them as Unicode.",
         "output.format": "The file format.",
         "output.directory": "Where files are saved; it must exist.",
         "output.split": "Start a new PDF or TIFF every this many pages; 0 for one file.",

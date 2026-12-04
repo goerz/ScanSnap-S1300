@@ -202,11 +202,15 @@ public enum MathRefiner {
     }
 
     /// The refined text of one page. `gray` is the continuous-tone page
-    /// the text was recognized on, at the same size. `progress` is called
-    /// before each reading with its number and the count.
+    /// the text was recognized on, at the same size. A region of `known`
+    /// (a record of an earlier refinement) with the same box and kind is
+    /// not read again: its answer is checked anew. `progress` is called
+    /// before each reading with its number and the count, `record` after
+    /// it with the region.
     public static func refine(_ text: PageText, gray: RasterPage, page number: Int, reader: any MathReader,
-                              isWord: (String) -> Bool,
-                              progress: (Int, Int) -> Void = { _, _ in }) async -> (text: PageText, regions: [Region]) {
+                              isWord: (String) -> Bool, known: [Region] = [],
+                              progress: (Int, Int) -> Void = { _, _ in },
+                              record: (Region) -> Void = { _ in }) async -> (text: PageText, regions: [Region]) {
         let runs = MathRuns(page: gray, text: text, isWord: isWord)
         let formulas = runs.runs.filter { $0.kind != .plain }
         var regions: [Region] = []
@@ -217,9 +221,16 @@ public enum MathRefiner {
             progress(index + 1, formulas.count)
             let vision = run.words.map { text.lines[$0.line].words[$0.word].text }
             let start = Date()
-            let (reading, retried) = await reader.reading(crop(runs, run), as: run.kind == .formula ? .formula : .line)
+            let reading: MathReading, retried: Bool, seconds: Double
+            if let earlier = known.first(where: { $0.box == run.box && $0.kind == run.kind }) {
+                reading = earlier.answer.map { .text($0) } ?? .failed(earlier.reason.replacingOccurrences(of: "no reading: ", with: ""))
+                (retried, seconds) = (earlier.retried, earlier.seconds)
+            } else {
+                (reading, retried) = await reader.reading(crop(runs, run), as: run.kind == .formula ? .formula : .line)
+                seconds = Date().timeIntervalSince(start)
+            }
             var region = Region(page: number, box: run.box, kind: run.kind, vision: vision.joined(separator: " "), answer: nil,
-                                written: nil, reason: "", retried: retried, seconds: Date().timeIntervalSince(start))
+                                written: nil, reason: "", retried: retried, seconds: seconds)
             switch reading {
             case let .text(answer) where run.kind == .mixed:
                 region.answer = answer
@@ -243,6 +254,7 @@ public enum MathRefiner {
                 failed.append(run)
             }
             regions.append(region)
+            record(region)
         }
         // Words in a script the page does not otherwise use are dropped
         // from runs that failed.

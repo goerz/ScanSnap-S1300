@@ -13,6 +13,8 @@ public final class Console: @unchecked Sendable {
     private let isTerminal: Bool
     private let lock = NSLock()
     private var prompt: String?
+    /// A progress line is showing (on a terminal only).
+    private var progressShown = false
 
     public init(level: Level, sink: any TextSink = StandardError.shared, isTerminal: Bool = isatty(2) != 0) {
         self.level = level
@@ -33,6 +35,24 @@ public final class Console: @unchecked Sendable {
     /// Always shown.
     public func warning(_ message: String) {
         line("scansnap: warning: \(message)")
+    }
+
+    /// A line that the next one replaces, for progress: on a terminal
+    /// only, and hidden by `-q`.
+    public func progress(_ message: String) {
+        guard level != .quiet, isTerminal else { return }
+        lock.withLock {
+            sink.write("\r\u{1b}[Kscansnap: \(message)")
+            progressShown = true
+        }
+    }
+
+    /// Takes the progress line away.
+    public func endProgress() {
+        lock.withLock {
+            if progressShown { sink.write("\r\u{1b}[K") }
+            progressShown = false
+        }
     }
 
     /// Shows the save prompt, which stays the last line until answered.
@@ -64,6 +84,10 @@ public final class Console: @unchecked Sendable {
 
     private func line(_ text: String) {
         lock.withLock {
+            if progressShown {
+                sink.write("\r\u{1b}[K")
+                progressShown = false
+            }
             if prompt != nil { sink.write(isTerminal ? "\r\u{1b}[K" : "\n") }
             sink.write(text + "\n")
             if let prompt { sink.write(prompt) }

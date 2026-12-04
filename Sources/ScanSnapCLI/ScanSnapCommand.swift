@@ -237,6 +237,14 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             // Vision prepares its model on the first use of a new executable,
             // which takes long: here it happens while the scanner warms up.
             Thread.detachNewThread { recognizer.warmUp() }
+            if settings.ocr.refine == .math {
+                if let reason = FoundationModelsMathReader.unavailability {
+                    finisher.mathUnavailable = reason
+                } else {
+                    let words = WordList()
+                    finisher.mathRefinement = MathRefinement(reader: FoundationModelsMathReader(), isWord: { words.contains($0) })
+                }
+            }
         }
 
         try finisher.checkDestination()
@@ -436,8 +444,10 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             defer { interrupt.remove() }
             let texts = await queue.texts(for: pages.entries)
             let found = texts.compactMap { $0 }.filter { !$0.isEmpty }.count
+            var added = false
             do throws(Saver.SaveError) {
                 let sidecars = try finisher.addText(texts, pages: pages.files, to: saved, session: session, lock: lock)
+                added = true
                 if saved.plan.format == .pdf {
                     console.detail("text layer on \(found) of \(pages.count) page\(pages.count == 1 ? "" : "s")"
                         + String(format: ", %.1f s after the save", Date().timeIntervalSince(started)))
@@ -446,6 +456,11 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             } catch {
                 console.warning("\(error.message); the files have no text layer")
             }
+            if added, found > 0, finisher.settings.ocr.refine == .math,
+               saved.plan.format == .pdf || finisher.settings.ocr.sidecar != .off {
+                interrupt.remove()
+                await Self.refineMath(texts, pages: pages, saved: saved, folder: folder, finisher: finisher, console: console)
+            }
         }
         // Opened once the text layer is in, so that the viewer does not
         // show a file about to be replaced.
@@ -453,9 +468,46 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             for file in opener(saved.files) { console.warning("cannot open \(file.path)") }
         }
         ProcessingQueue.removeProcessed(in: folder)
+        MathRefinement.removeGrayPages(in: folder)
         if finisher.settings.output.keepRaw == .never {
             try? FileManager.default.removeItem(at: folder)
         }
+    }
+
+    /// `ocr.refine = "math"` on saved files that have Vision's text layer:
+    /// the refined layer replaces it in one step at the end, and Ctrl+C
+    /// before that keeps the files as they are.
+    static func refineMath(_ texts: [PageText?], pages: Pages, saved: Finisher.Saved, folder: URL, finisher: Finisher,
+                           console: Console) async {
+        if let reason = finisher.mathUnavailable {
+            console.status("math not refined: \(reason); the text layer is Vision's")
+            return
+        }
+        guard let refinement = finisher.mathRefinement else { return }
+        let session = folder.lastPathComponent
+        let lock = NSLock()
+        let interrupt = TextInterrupt(files: saved.files, lock: lock, console: console, refining: true)
+        interrupt.install()
+        defer { interrupt.remove() }
+        let started = Date()
+        let outcome = await refinement.refine(texts, keys: pages.entries.map { $0.file.deletingPathExtension().lastPathComponent },
+                                              resolutions: pages.entries.map(\.resolution), folder: folder, console: console)
+        let regions = outcome.read + outcome.reused
+        guard regions > 0 else {
+            console.status("math: no formulas found")
+            return
+        }
+        if outcome.written > 0 {
+            do throws(Saver.SaveError) {
+                _ = try finisher.addText(outcome.texts, pages: pages.files, to: saved, session: session, lock: lock)
+            } catch {
+                console.warning("\(error.message); the text layer stays as Vision read it")
+                return
+            }
+        }
+        console.status("math: \(outcome.written) of \(regions) region\(regions == 1 ? "" : "s") refined"
+            + (outcome.reused > 0 ? " (\(outcome.reused) from the session's record)" : "")
+            + String(format: ", %.0f s", Date().timeIntervalSince(started)))
     }
 
     /// Handles Ctrl+C (and SIGTERM, SIGHUP) while the text of saved files
@@ -466,13 +518,16 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         let files: [URL]
         let lock: NSLock
         let console: Console
+        /// The files have Vision's text layer, and `ocr.refine` is at work.
+        let refining: Bool
         private var sources: [any DispatchSourceSignal] = []
         private var previous: [Int32: sig_t?] = [:]
 
-        init(files: [URL], lock: NSLock, console: Console) {
+        init(files: [URL], lock: NSLock, console: Console, refining: Bool = false) {
             self.files = files
             self.lock = lock
             self.console = console
+            self.refining = refining
         }
 
         func install() {
@@ -495,6 +550,13 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         /// The message, also for tests.
         var message: String {
             let names = files.map(\.path).joined(separator: ", ")
+            if refining {
+                let again = files.map {
+                    "scansnap --reprocess \(ScanSnapCommand.shellQuoted($0.path)) --set ocr.refine=math --set output.overwrite=true"
+                }
+                return "cancelled: \(names) keep\(files.count == 1 ? "s" : "") Vision's text layer; the regions read so far are "
+                    + "kept in the session, to go on: " + again.joined(separator: "; ")
+            }
             let add = files.map { "scansnap --reprocess \(ScanSnapCommand.shellQuoted($0.path)) --set output.overwrite=true" }
             return "cancelled: \(names) \(files.count == 1 ? "is" : "are") saved without the text layer; to add it: "
                 + add.joined(separator: "; ")

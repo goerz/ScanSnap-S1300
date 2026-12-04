@@ -269,6 +269,7 @@ public enum Schema {
         key("ocr.languages", .languages, .string("auto")),
         key("ocr.pages", .ocrPages, .string("all")),
         key("ocr.sidecar", .choice(["off", "txt", "md"]), .string("off")),
+        key("ocr.refine", .choice(["off", "math"]), .string("off")),
 
         key("output.format", .choice(["pdf", "jpeg", "tiff", "png"]), .string("pdf")),
         key("output.directory", .path, .string(".")),

@@ -27,6 +27,7 @@ public struct Settings: Equatable, Sendable {
         case count(Int)
     }
     public enum Sidecar: String, Sendable { case off, txt, md }
+    public enum Refine: String, Sendable { case off, math }
     public enum Format: String, CaseIterable, Sendable {
         case pdf, jpeg, tiff, png
 
@@ -106,6 +107,7 @@ public struct Settings: Equatable, Sendable {
         public var languages: Languages
         public var pages: OCRPages
         public var sidecar: Sidecar
+        public var refine: Refine = .off
     }
 
     public struct Output: Equatable, Sendable {
@@ -221,7 +223,8 @@ public struct Settings: Equatable, Sendable {
             enabled: bool("ocr.enabled"),
             languages: languages,
             pages: pages,
-            sidecar: Sidecar(rawValue: str("ocr.sidecar"))!
+            sidecar: Sidecar(rawValue: str("ocr.sidecar"))!,
+            refine: Refine(rawValue: str("ocr.refine"))!
         )
         let keepRaw: KeepRaw = switch str("output.keep_raw") {
         case "always": .always

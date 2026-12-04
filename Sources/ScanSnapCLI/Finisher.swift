@@ -19,6 +19,10 @@ struct Finisher: Sendable {
     var processor: PageProcessor?
     /// Text recognition, with `ocr.enabled`.
     var recognition: ProcessingQueue.Recognition?
+    /// `ocr.refine = "math"`, where the model is there.
+    var mathRefinement: MathRefinement?
+    /// Why the model is not there, with `ocr.refine = "math"`.
+    var mathUnavailable: String?
     /// The proposed name from the document and the destination; without
     /// it, the `[name]` templates with the always known fields.
     var naming: Naming?

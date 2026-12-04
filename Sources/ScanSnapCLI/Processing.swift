@@ -342,7 +342,20 @@ final class ProcessingQueue: @unchecked Sendable {
             }
         }
         if let recognition, !result.blank, sheet <= recognition.limit ?? .max {
-            recognize(result.page, key: file.deletingPathExtension().lastPathComponent, name: name, recognition: recognition)
+            let key = file.deletingPathExtension().lastPathComponent
+            if recognition.settings.refine == .math {
+                // The formulas are read from the gray page, at the size of
+                // the page the text is recognized on.
+                let gray = result.tones.kind == .rgb ? result.tones.toGray() : result.tones
+                let directory = folder.appending(path: MathRefinement.folderName)
+                do {
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    try Self.writePPM(gray, to: MathRefinement.grayURL(directory, key: key))
+                } catch {
+                    console.detail("\(name): cannot keep the gray page for math (\(error.localizedDescription))")
+                }
+            }
+            recognize(result.page, key: key, name: name, recognition: recognition)
         }
         return Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank,
                      faint: result.faintMarks.flatMap { $0 > ColorMode.lostLimit ? $0 : nil }, record: record,

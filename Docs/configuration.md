@@ -397,6 +397,22 @@ Also writes the recognized text to a file next to the output, with the same name
 sidecar = "md"
 ```
 
+### `ocr.refine`
+
+Default: `"off"`. `"off"` or `"math"`.
+
+With `"math"`, formulas in printed text are read a second time by Apple's on-device language model (the one that also proposes names; Apple Intelligence must be on) and written into the text layer as Unicode: `Ψ₀`, `ΔΦ = Φ⁽⁻⁾ − Φ⁽⁺⁾`, `ω_±(t)`, `ℏ`. Vision, which reads the text first, has no Greek and turns formulas into look-alike Latin letters (`Ω₀` as `No`) or skips them. Nothing leaves the Mac.
+
+Only the parts of a page that look like mathematics are read: a stretch of ink in which Vision found no ordinary word, and a line of prose with a suspect token in it. Prose Vision read is never sent to the model, and in a line of prose only the formulas are taken from the model's reading. Each answer is checked against the ink before it is used. The PDF is saved first with Vision's text layer, and the refined layer replaces it in one step at the end; Ctrl+C keeps the saved file as it is. A page of formulas takes minutes, about 2 s per formula.
+
+Formulas become readable symbols, not structure: subscripts that are digits or signs use the Unicode characters (`Ω₀`, `R²`), others are written with `_` and `^` (`V_ring`, `Φ_(W,2)`), fractions with a slash, and bold or calligraphic letters as plain ones. About one formula in eleven still has an error, typically one character (an `l` in a subscript read as `1`, a bar invented over a letter), which cannot be told on the Mac. A symbol that Vision read as an ordinary word in an otherwise ordinary line stays as Vision read it.
+
+The session folder keeps Vision's reading and a record of every region read (`math/`), so `--reprocess` repeats a refinement without reading the regions again, and `--reprocess` with `"off"` undoes it.
+
+```toml
+refine = "math"
+```
+
 ## `[output]`: the files
 
 ### `output.format`
