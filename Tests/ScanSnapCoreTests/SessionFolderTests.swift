@@ -174,32 +174,23 @@ import Testing
         let foreign = root.appending(path: "notes")
         try FileManager.default.createDirectory(at: foreign, withIntermediateDirectories: true)
 
-        let removed = SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now, keeping: kept.url)
-        #expect(removed.map(\.lastPathComponent) == [old.url.lastPathComponent])
+        // A process that another test starts meanwhile shares every
+        // descriptor of this one until its exec, the locks' included, so a
+        // folder released a moment ago can still read as held: the cleanup
+        // passes it by then, and a later one removes it.
+        func sweep() -> [String] {
+            var removed: [URL] = []
+            let end = Date().addingTimeInterval(5)
+            while removed.isEmpty, Date() < end {
+                removed = SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now, keeping: kept.url)
+                if removed.isEmpty { Thread.sleep(forTimeInterval: 0.01) }
+            }
+            return removed.map(\.lastPathComponent)
+        }
+        #expect(sweep() == [old.url.lastPathComponent])
         let left = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
         #expect(left == Set([held.url.lastPathComponent, kept.url.lastPathComponent, recent.url.lastPathComponent, "notes"]))
         held.unlock()
-        let heldPath = held.url.path
-        let inUse = SessionFolder.isInUse(held.url)
-        let removedAfter = SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now, keeping: kept.url)
-        if removedAfter.count != 1 {
-            // A flake seen about once in five full runs: say who holds the
-            // folder, whether it stays held, and what is in it.
-            let lsof = Process()
-            lsof.executableURL = URL(filePath: "/usr/sbin/lsof")
-            lsof.arguments = ["-n", "-P", "+c", "0", heldPath]
-            let pipe = Pipe()
-            lsof.standardOutput = pipe
-            try? lsof.run()
-            lsof.waitUntilExit()
-            let holders = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            let stillHeld = SessionFolder.isInUse(held.url)
-            Thread.sleep(forTimeInterval: 0.5)
-            let heldLater = SessionFolder.isInUse(held.url)
-            var why = "in use: \(inUse), right after: \(stillHeld), 0.5 s later: \(heldLater); pid \(getpid()); "
-                + "left: \((try? FileManager.default.contentsOfDirectory(atPath: heldPath)) ?? []); lsof: \(holders)"
-            do { try FileManager.default.removeItem(atPath: heldPath) } catch { why += "; remove: \(error)" }
-            Issue.record("the released folder was not removed: \(why)")
-        }
+        #expect(sweep() == [held.url.lastPathComponent])
     }
 }

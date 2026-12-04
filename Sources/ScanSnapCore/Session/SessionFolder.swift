@@ -101,7 +101,11 @@ public final class SessionFolder: @unchecked Sendable {
         deinit { close(descriptor) }
     }
 
-    /// Whether a running session holds the folder.
+    /// Whether a running session holds the folder. A process being started
+    /// shares every descriptor of its parent until its exec, close-on-exec
+    /// ones included, so a folder released a moment ago can read as held
+    /// while its run starts a process; the cleanup then leaves it to a
+    /// later run, which is the safe way to err.
     static func isInUse(_ url: URL) -> Bool {
         let fd = open(url.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return false }
