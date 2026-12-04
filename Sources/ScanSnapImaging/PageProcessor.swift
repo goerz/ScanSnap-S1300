@@ -305,10 +305,8 @@ public struct PageProcessor: Sendable {
             mode = decision
             details.append("\(decision.mode.rawValue): \(decision.reason)")
             final = final.applyingGamma(image.gamma)
-            let background = prepared.background
             let geometry = prepared.geometry
             let cleaned = Cleanup.clean(final, despeckle: image.despeckle, edgeFill: image.edgeFill,
-                                        paper: background?.decision == .keep ? background?.paper : nil,
                                         onSheet: geometry.boundary == nil ? nil : { geometry.onSheet(x: $0, y: $1) })
             final = cleaned.page
             cleanup = cleaned.result

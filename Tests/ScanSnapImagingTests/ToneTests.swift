@@ -519,17 +519,38 @@ private func pencilNote() -> RasterPage {
         #expect(black(out, 356, 600))
     }
 
-    @Test func theEdgeIsFilledWithThePaper() {
-        let page = mono([(0, 0, 1200, 5), (0, 700, 8, 8)])
+    @Test func theEdgesShadowGoesAndPrintNearTheEdgeStays() {
+        // 1 mm is 12 px at 300 dpi. A shadow line 5 px deep along the top,
+        // text starting 6 px below it, a blot in the margin at the left
+        // edge, a picture running to the left edge, and a number 4 px above
+        // the bottom edge.
+        let page = mono([(0, 0, 1200, 5), (100, 11, 20, 30), (0, 700, 8, 8), (0, 900, 40, 40), (300, 1490, 20, 6)])
         let (out, _) = Cleanup.clean(page, despeckle: 0, edgeFill: Length(millimeters: 1))
-        #expect(!black(out, 600, 2) && !black(out, 3, 703))
-        // 1 mm is 12 px at 300 dpi.
-        #expect(!black(out, 11, 703))
-        let tinted = RasterPage(kind: .rgb, width: 100, height: 100, resolution: 300,
-                                pixels: [UInt8](repeating: 30, count: 100 * 100 * 3))
-        let filled = Cleanup.clean(tinted, despeckle: 6, edgeFill: Length(millimeters: 1), paper: (200, 225, 240)).page
-        #expect(Array(filled.pixels[0..<3]) == [200, 225, 240])
-        #expect(Array(filled.pixels[(50 * 100 + 50) * 3..<(50 * 100 + 50) * 3 + 3]) == [30, 30, 30])
+        #expect((0..<1200).allSatisfy { x in (0..<12).allSatisfy { !black(out, x, $0) || (x >= 100 && x < 120) } })
+        #expect(black(out, 110, 11) && black(out, 110, 40))
+        #expect(!black(out, 3, 703))
+        #expect(black(out, 0, 920) && black(out, 2, 902))
+        #expect(black(out, 310, 1490) && black(out, 310, 1495))
+    }
+
+    @Test func onAColorPageTheShadowTakesThePaper() {
+        // Tinted paper, a shadow 5 px deep along the top with a soft rim
+        // below it, and a picture running to the left edge.
+        let w = 200, h = 200
+        var pixels = [UInt8](repeating: 0, count: w * h * 3)
+        for y in 0..<h {
+            for x in 0..<w {
+                var c: [Double] = [200, 225, 240]
+                if y < 5 { c = c.map { $0 * 0.5 } } else if y == 5 { c = c.map { $0 * 0.88 } }
+                if x < 40, y >= 50, y < 90 { c = [30, 30, 30] }
+                for k in 0..<3 { pixels[(y * w + x) * 3 + k] = UInt8(c[k].rounded()) }
+            }
+        }
+        let page = RasterPage(kind: .rgb, width: w, height: h, resolution: 300, pixels: pixels)
+        let out = Cleanup.clean(page, despeckle: 6, edgeFill: Length(millimeters: 1)).page
+        func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(out.pixels[(y * w + x) * 3..<(y * w + x) * 3 + 3]) }
+        #expect(pixel(100, 0) == [200, 225, 240] && pixel(100, 4) == [200, 225, 240] && pixel(100, 5) == [200, 225, 240])
+        #expect(pixel(0, 60) == [30, 30, 30] && pixel(20, 70) == [30, 30, 30])
     }
 }
 
