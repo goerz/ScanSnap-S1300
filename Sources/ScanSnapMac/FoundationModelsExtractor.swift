@@ -88,23 +88,13 @@ public struct FoundationModelsExtractor: NameExtractor {
         }
     }
 
-    /// Whether the content filter (or the model) declined to answer: this
-    /// SDK throws `LanguageModelError`, earlier ones
-    /// `LanguageModelSession.GenerationError`.
+    /// Whether the content filter (or the model) declined to answer.
     static func isRefusal(_ error: any Error) -> Bool {
-        if let error = error as? LanguageModelError {
-            switch error {
-            case .guardrailViolation, .refusal: return true
-            default: return false
-            }
+        guard let error = error as? LanguageModelError else { return false }
+        switch error {
+        case .guardrailViolation, .refusal: return true
+        default: return false
         }
-        if let error = error as? LanguageModelSession.GenerationError {
-            switch error {
-            case .guardrailViolation, .refusal: return true
-            default: return false
-            }
-        }
-        return false
     }
 
     private func schema(_ request: NamingRequest) throws -> GenerationSchema {

@@ -31,11 +31,6 @@ public struct FoundationModelsMathReader: MathReader {
             case .contextSizeExceeded, .refusal, .guardrailViolation: return .retry("\(error)")
             default: return .failed("\(error)")
             }
-        } catch let error as LanguageModelSession.GenerationError {
-            switch error {
-            case .exceededContextWindowSize, .refusal, .guardrailViolation: return .retry("\(error)")
-            default: return .failed("\(error)")
-            }
         } catch {
             return .failed("\(error)")
         }

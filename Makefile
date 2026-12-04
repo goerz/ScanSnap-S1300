@@ -117,10 +117,12 @@ hardware-test: ## Tests that drive the scanner; needs it connected, the chute op
 
 ##@ Check
 
+# The compiler colors its diagnostics (and links them) even into a pipe, so
+# the escapes go before the warnings are matched.
 lint: ## Build from scratch and fail on any compiler warning in Sources/ or Tests/
 	@$(SWIFT) package clean
 	@out=$$($(SWIFT) build --build-tests $(MANIFEST_CACHE) $(TESTFLAGS) $(SWIFTFLAGS) 2>&1); status=$$?; \
-	warnings=$$(grep -E "^$(CURDIR)/(Sources|Tests)/.*: warning:" <<<"$$out" | sort -u); \
+	warnings=$$(perl -pe 's/\e\[[0-9;]*m//g; s/\e\]8;;.*?\e\\//g' <<<"$$out" | grep -E "^$(CURDIR)/(Sources|Tests)/.*: warning:" | sort -u); \
 	if [ $$status -ne 0 ]; then echo "$$out" >&2; exit $$status; fi; \
 	if [ -n "$$warnings" ]; then echo "$$warnings" >&2; exit 1; fi; \
 	echo "No warnings"
