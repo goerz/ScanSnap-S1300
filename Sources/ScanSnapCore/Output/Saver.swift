@@ -277,19 +277,27 @@ public struct Saver: Sendable {
                         filter: .flate, data: Zlib.compress(page.pixels))
     }
 
+    /// Writes an image file of `pages`, loaded one at a time as the encoder
+    /// asks for them, so that a long TIFF never holds them all.
     private func writeImages(_ pages: [(url: URL, resolution: Int)], to url: URL, format: Settings.Format,
                              session: String?) throws(SaveError) {
-        var loaded: [RasterPage] = []
-        for source in pages { loaded.append(stored(try load(source))) }
-        if format == .jpeg, loaded.contains(where: { $0.kind == .mono }) {
-            // JPEG has no 1-bit form: mono pages are written as gray.
-            loaded = loaded.map { $0.kind == .mono ? $0.expandedToGray() : $0 }
-        }
+        var loadFailure: SaveError?
         do {
-            try encoder.write(loaded, to: url, format: format,
+            try encoder.write(pageCount: pages.count, to: url, format: format,
                               options: ImageFileOptions(jpegQuality: settings.output.jpegQuality,
-                                                        tiffCompression: settings.output.tiffCompression, session: session))
+                                                        tiffCompression: settings.output.tiffCompression, session: session)) {
+                (index: Int) throws(EncodeError) -> RasterPage in
+                do throws(SaveError) {
+                    let page = stored(try load(pages[index]))
+                    // JPEG has no 1-bit form: mono pages are written as gray.
+                    return format == .jpeg && page.kind == .mono ? page.expandedToGray() : page
+                } catch {
+                    loadFailure = error
+                    throw EncodeError(error.message)
+                }
+            }
         } catch {
+            if let loadFailure { throw loadFailure }
             // The pages encoded for the PDF path already; here a failure is
             // almost always the destination.
             throw SaveError(message: "\(url.deletingLastPathComponent().path): \(error.message)", kind: .destination)

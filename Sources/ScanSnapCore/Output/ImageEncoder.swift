@@ -13,6 +13,11 @@ public protocol ImageEncoder: Sendable {
     func write(_ pages: [RasterPage], to url: URL, format: Settings.Format,
                options: ImageFileOptions) throws(EncodeError)
 
+    /// The same for `pageCount` pages that `page` gives one at a time, in
+    /// order, so that the caller need not hold them all.
+    func write(pageCount: Int, to url: URL, format: Settings.Format, options: ImageFileOptions,
+               page: (Int) throws(EncodeError) -> RasterPage) throws(EncodeError)
+
     /// The session name recorded in an image file this tool wrote
     /// (`ImageFileOptions.session`), or nil.
     func session(of url: URL) -> String?
@@ -20,6 +25,15 @@ public protocol ImageEncoder: Sendable {
 
 extension ImageEncoder {
     public func session(of url: URL) -> String? { nil }
+
+    /// Collects the pages and writes them with `write(_:to:format:options:)`:
+    /// for encoders that cannot hold fewer.
+    public func write(pageCount: Int, to url: URL, format: Settings.Format, options: ImageFileOptions,
+                      page: (Int) throws(EncodeError) -> RasterPage) throws(EncodeError) {
+        var pages: [RasterPage] = []
+        for index in 0..<pageCount { pages.append(try page(index)) }
+        try write(pages, to: url, format: format, options: options)
+    }
 }
 
 /// The session name in an output file's metadata: how `--reprocess` finds

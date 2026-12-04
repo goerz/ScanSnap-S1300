@@ -27,17 +27,28 @@ public struct ImageIOEncoder: ImageEncoder {
 
     public func write(_ pages: [RasterPage], to url: URL, format: Settings.Format,
                       options: ImageFileOptions) throws(EncodeError) {
+        try write(pageCount: pages.count, to: url, format: format, options: options) { pages[$0] }
+    }
+
+    /// ImageIO keeps every image added to a file until the file is
+    /// finalized, and reads the pixels only then. The pages of a TIFF of
+    /// several pages therefore wait in temporary files (`SpooledPixels`),
+    /// so that the memory holds one page at a time however long the
+    /// document is; a single page is given to ImageIO as it is.
+    public func write(pageCount: Int, to url: URL, format: Settings.Format, options: ImageFileOptions,
+                      page: (Int) throws(EncodeError) -> RasterPage) throws(EncodeError) {
         let type: UTType = switch format {
         case .jpeg: .jpeg
         case .png: .png
         case .tiff: .tiff
         case .pdf: throw EncodeError("PDF is not an ImageIO format here")
         }
-        guard format == .tiff || pages.count == 1 else { throw EncodeError("\(format.rawValue) holds one page") }
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, pages.count, nil) else {
+        guard format == .tiff || pageCount == 1 else { throw EncodeError("\(format.rawValue) holds one page") }
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, pageCount, nil) else {
             throw EncodeError("cannot create \(url.path)")
         }
-        for page in pages {
+        for index in 0..<pageCount {
+            let page = try page(index)
             if format == .jpeg && page.kind == .mono { throw EncodeError("JPEG cannot hold a 1-bit page") }
             var properties: [CFString: Any] = [
                 kCGImagePropertyDPIWidth: page.resolution,
@@ -53,7 +64,9 @@ public struct ImageIOEncoder: ImageEncoder {
             default:
                 break
             }
-            let cgImage = try image(page, tagged: true)
+            let cgImage = pageCount == 1
+                ? try image(page, tagged: true)
+                : try image(page, tagged: true, provider: SpooledPixels.provider(page))
             if let session = options.session {
                 // The session name as XMP dc:source, in every page.
                 let metadata = CGImageMetadataCreateMutable()
@@ -115,22 +128,109 @@ public struct ImageIOEncoder: ImageEncoder {
         }
     }
 
-    /// A CGImage over the page's pixels. Files are tagged sRGB (or gray
-    /// gamma 2.2), the PDF gets device color.
+    /// A CGImage over the page's pixels.
     func image(_ page: RasterPage, tagged: Bool) throws(EncodeError) -> CGImage {
+        guard let provider = CGDataProvider(data: Data(page.pixels) as CFData) else {
+            throw EncodeError("cannot make an image of \(page.width) x \(page.height) \(page.kind.rawValue) pixels")
+        }
+        return try image(page, tagged: tagged, provider: provider)
+    }
+
+    /// A CGImage of the page's size and kind over the pixels of `provider`.
+    /// Files are tagged sRGB (or gray gamma 2.2), the PDF gets device color.
+    func image(_ page: RasterPage, tagged: Bool, provider: CGDataProvider) throws(EncodeError) -> CGImage {
         let space: CGColorSpace = switch (page.kind, tagged) {
         case (.rgb, true): CGColorSpace(name: CGColorSpace.sRGB)!
         case (.rgb, false): CGColorSpaceCreateDeviceRGB()
         case (_, true): CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!
         case (_, false): CGColorSpaceCreateDeviceGray()
         }
-        guard let provider = CGDataProvider(data: Data(page.pixels) as CFData),
-              let image = CGImage(
+        guard let image = CGImage(
                 width: page.width, height: page.height,
                 bitsPerComponent: page.bitsPerComponent, bitsPerPixel: page.bitsPerComponent * page.components,
                 bytesPerRow: page.bytesPerRow, space: space, bitmapInfo: CGBitmapInfo(rawValue: 0),
                 provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         else { throw EncodeError("cannot make an image of \(page.width) x \(page.height) \(page.kind.rawValue) pixels") }
         return image
+    }
+}
+
+/// A page's pixels in a temporary file, for ImageIO to read when it
+/// finalizes the file it writes. The file is unlinked as soon as it is
+/// open, so that nothing is left behind whatever happens; its space is
+/// freed when ImageIO lets go of the provider.
+final class SpooledPixels {
+    private let descriptor: Int32
+    private let length: Int
+    private var position = 0
+
+    private init(descriptor: Int32, length: Int) {
+        self.descriptor = descriptor
+        self.length = length
+    }
+
+    deinit { close(descriptor) }
+
+    /// A data provider that reads the page's pixels back from the file.
+    static func provider(_ page: RasterPage) throws(EncodeError) -> CGDataProvider {
+        let path = FileManager.default.temporaryDirectory.appending(path: "scansnap-page-\(UUID().uuidString)").path
+        let descriptor = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else {
+            throw EncodeError("cannot create a temporary file for a page: \(String(cString: strerror(errno)))")
+        }
+        unlink(path)
+        let spool = SpooledPixels(descriptor: descriptor, length: page.pixels.count)
+        let failure: Int32? = page.pixels.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let written = pwrite(descriptor, bytes.baseAddress! + offset, bytes.count - offset, off_t(offset))
+                guard written > 0 else { return errno }
+                offset += written
+            }
+            return nil
+        }
+        if let failure {
+            throw EncodeError("cannot write a page to a temporary file: \(String(cString: strerror(failure)))")
+        }
+        var callbacks = CGDataProviderSequentialCallbacks(
+            version: 0,
+            getBytes: { info, buffer, count in
+                Unmanaged<SpooledPixels>.fromOpaque(info!).takeUnretainedValue().read(into: buffer, count: count)
+            },
+            skipForward: { info, count in
+                Unmanaged<SpooledPixels>.fromOpaque(info!).takeUnretainedValue().skip(count)
+            },
+            rewind: { info in
+                Unmanaged<SpooledPixels>.fromOpaque(info!).takeUnretainedValue().position = 0
+            },
+            releaseInfo: { info in
+                Unmanaged<SpooledPixels>.fromOpaque(info!).release()
+            })
+        let info = Unmanaged.passRetained(spool).toOpaque()
+        guard let provider = CGDataProvider(sequentialInfo: info, callbacks: &callbacks) else {
+            Unmanaged<SpooledPixels>.fromOpaque(info).release()
+            throw EncodeError("cannot make an image of \(page.width) x \(page.height) \(page.kind.rawValue) pixels")
+        }
+        return provider
+    }
+
+    /// Reads up to `count` bytes at the current position; fewer at the end
+    /// or on a read error, which makes ImageIO fail the file.
+    private func read(into buffer: UnsafeMutableRawPointer, count: Int) -> Int {
+        let wanted = min(count, length - position)
+        var done = 0
+        while done < wanted {
+            let got = pread(descriptor, buffer + done, wanted - done, off_t(position + done))
+            guard got > 0 else { break }
+            done += got
+        }
+        position += done
+        return done
+    }
+
+    private func skip(_ count: off_t) -> off_t {
+        let skipped = min(Int(count), length - position)
+        position += skipped
+        return off_t(skipped)
     }
 }
