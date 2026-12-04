@@ -9,3 +9,6 @@ local.mk
 # The printer profiles used by Calibration/make_chart.py belong to the print lab
 # (see Calibration/README.md for where to download them).
 Calibration/profiles/
+# Local material that stays out of the repository: notes, plans, and scans.
+CLAUDE.local.md
+/local/
