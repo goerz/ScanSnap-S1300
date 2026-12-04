@@ -262,7 +262,6 @@ public enum MathRefiner {
         let formulas = runs.runs.filter { $0.kind != .plain }
         var regions: [Region] = []
         var replacements: [(run: MathRuns.Run, text: String)] = []
-        var failed: [MathRuns.Run] = []
         var mixedReplacements: [(run: MathRuns.Run, words: [TextWord])] = []
         for (index, run) in formulas.enumerated() {
             progress(index + 1, formulas.count)
@@ -287,34 +286,27 @@ public enum MathRefiner {
                 if let merged {
                     region.written = merged.map(\.text).joined(separator: " ")
                     mixedReplacements.append((run, merged))
-                } else {
-                    failed.append(run)
                 }
             case let .text(answer):
                 region.answer = answer
                 let (written, reason) = accept(answer, run: run, vision: vision, isWord: isWord)
                 region.written = written
                 region.reason = reason
-                if let written { replacements.append((run, written)) } else { failed.append(run) }
+                if let written { replacements.append((run, written)) }
             case let .retry(why), let .failed(why):
                 region.reason = "no reading: " + why
-                failed.append(run)
             }
             regions.append(region)
             record(region)
         }
-        // Words in a script the page does not otherwise use are dropped
-        // from runs that failed.
-        let plainScripts = runs.runs.filter { $0.kind == .plain }.contains { run in
-            run.words.contains { text.lines[$0.line].words[$0.word].text.unicodeScalars.contains(where: MathRuns.isOtherScript) }
-        }
-        return (apply(text, replacements: replacements, mixed: mixedReplacements, failed: plainScripts ? [] : failed), regions)
+        // A word of Vision's goes only where a reading replaces it.
+        return (apply(text, replacements: replacements, mixed: mixedReplacements), regions)
     }
 
     /// `text` with the runs' words replaced: the new text split at its
     /// spaces, the pieces sharing the run's box by their length.
     static func apply(_ text: PageText, replacements: [(run: MathRuns.Run, text: String)],
-                      mixed: [(run: MathRuns.Run, words: [TextWord])] = [], failed: [MathRuns.Run]) -> PageText {
+                      mixed: [(run: MathRuns.Run, words: [TextWord])] = []) -> PageText {
         var lines = text.lines
         var removed = [Set<Int>](repeating: [], count: lines.count)
         var added = [[TextWord]](repeating: [], count: lines.count)
@@ -332,11 +324,6 @@ public enum MathRefiner {
             guard let li = run.line else { continue }
             for ref in run.words { removed[ref.line].insert(ref.word) }
             added[li] += words
-        }
-        for run in failed {
-            for ref in run.words where lines[ref.line].words[ref.word].text.unicodeScalars.contains(where: MathRuns.isOtherScript) {
-                removed[ref.line].insert(ref.word)
-            }
         }
         for li in lines.indices where !removed[li].isEmpty || !added[li].isEmpty {
             var words = lines[li].words.enumerated().filter { !removed[li].contains($0.offset) }.map(\.element) + added[li]

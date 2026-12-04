@@ -93,6 +93,18 @@ private func line(_ words: [(String, Int, Int, Int, Int)]) -> TextLine {
         }
     }
 
+    /// A word of Vision's stays unless a reading replaces it, also a word
+    /// in another script where the reading failed.
+    @Test func aFailedReadingKeepsVisionsWords() async {
+        let (p, text) = layout
+        var lines = text.lines
+        lines[0] = line([("12AB-ネコ-3", 40, 38, 66, 34)])
+        let page = PageText(width: text.width, height: text.height, resolution: text.resolution, source: text.source, lines: lines)
+        let (refined, regions) = await MathRefiner.refine(page, gray: p, page: 1, reader: StandIn(answer: #"\foo{x}"#), isWord: isWord)
+        #expect(regions.count == 1 && regions[0].written == nil)
+        #expect(refined.lines.flatMap(\.words).map(\.text) == page.lines.flatMap(\.words).map(\.text))
+    }
+
     @Test func aCropShowsOnlyItsRun() {
         let (p, text) = layout
         let runs = MathRuns(page: p, text: text, isWord: isWord)

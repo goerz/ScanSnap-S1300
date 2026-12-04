@@ -39,7 +39,7 @@ func shape(_ text: String) -> String {
         let processor = PageProcessor(page: resolved.page, calibration: .none, orientation: VisionOrientation(), image: resolved.image)
         let words = WordList()
         let root = URL(filePath: fixtures!)
-        var pages = 0, read = 0, written: [String] = []
+        var pages = 0, read = 0, written: [String] = [], lost: [String] = []
         let started = Date()
         for name in try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() where name != mathSession {
             guard let record = try? SessionRecord.read(root.appending(path: name)) else { continue }
@@ -57,9 +57,12 @@ func shape(_ text: String) -> String {
                     pages += 1
                     let vision = try VisionTextRecognizer().recognize(result.page, languages: nil)
                     let gray = result.tones.kind == .rgb ? result.tones.toGray() : result.tones
-                    let (_, regions) = await MathRefiner.refine(vision, gray: gray, page: pages, reader: CachingMathReader(FoundationModelsMathReader()),
+                    let (refined, regions) = await MathRefiner.refine(vision, gray: gray, page: pages, reader: CachingMathReader(FoundationModelsMathReader()),
                                                                 isWord: words.contains)
                     read += regions.count
+                    for word in lostWords(vision: vision, refined: refined, regions: regions) {
+                        lost.append("\(name) sheet \(sheet) \(side.rawValue): \(shape(word))")
+                    }
                     for region in regions where region.written != nil {
                         written.append("\(name) sheet \(sheet) \(side.rawValue), \(region.kind): "
                             + "\(shape(region.vision)) => \(shape(region.written!))")
@@ -70,8 +73,28 @@ func shape(_ text: String) -> String {
         print(String(format: "math on ordinary pages: %d pages, %d regions read, %d written, %.0f s",
                      pages, read, written.count, Date().timeIntervalSince(started)))
         for line in written { print("math written " + line) }
+        for line in lost { print("math lost " + line) }
         #expect(written.count <= 5)
+        #expect(lost.isEmpty)
     }
+}
+
+/// Vision's words that are not in the refined text, though no written
+/// region covers them: a word goes only where a reading replaces it.
+func lostWords(vision: PageText, refined: PageText, regions: [MathRefiner.Region]) -> [String] {
+    var left: [String: Int] = [:]
+    for word in refined.lines.flatMap(\.words) { left[word.text, default: 0] += 1 }
+    var lost: [String] = []
+    for word in vision.lines.flatMap(\.words) {
+        let x = (word.box.topLeft.x + word.box.bottomRight.x) / 2, y = (word.box.topLeft.y + word.box.bottomRight.y) / 2
+        let covered = regions.contains { region in
+            region.written != nil && Double(region.box.x0) <= x && x <= Double(region.box.x1)
+                && Double(region.box.y0) <= y && y <= Double(region.box.y1)
+        }
+        if covered { continue }
+        if let n = left[word.text], n > 0 { left[word.text] = n - 1 } else { lost.append(word.text) }
+    }
+    return lost
 }
 
 /// The model's answers kept by crop, in the folder SCANSNAP_MATH_CACHE
