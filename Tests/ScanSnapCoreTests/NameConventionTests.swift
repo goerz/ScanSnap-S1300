@@ -140,14 +140,14 @@ private func day(_ text: String) -> Date {
     }
 
     @Test func fieldsTheDocumentDoesNotSupportAreDropped() {
-        let text = "BANK OF AMERICA, N.A.\nStatement for account 12,345-678\nDecember 3, 2026\nJosé Müller"
+        let text = "RIVERTON SAVINGS BANK, N.A.\nStatement for account 12,345-678\nDecember 3, 2026\nJosé Müller"
         let fields = NameFields(scanDate: Date(), title: "Statement 12345678 for 2026 account 999",
-                                sender: "Bank of America", kind: "statement 7", pages: 1, profile: "default")
+                                sender: "Riverton Savings Bank", kind: "statement 7", pages: 1, profile: "default")
         let checked = fields.checked(against: text)
-        #expect(checked.sender == "Bank of America")
+        #expect(checked.sender == "Riverton Savings Bank")
         #expect(checked.title == "Statement 12345678 for 2026 account")
         #expect(checked.kind == "statement")
-        #expect(fields.with(sender: "Chase").checked(against: text).sender == nil)
+        #expect(fields.with(sender: "Example Trust").checked(against: text).sender == nil)
         #expect(fields.with(sender: "Jose Muller").checked(against: text).sender == "Jose Muller")
     }
 }
