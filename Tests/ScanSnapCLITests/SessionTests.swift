@@ -143,7 +143,10 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         #expect(result.outcome == .finished(name: nil))
         #expect(result.session.pageFiles.map(\.lastPathComponent) == ["sheet-001-front.ppm", "sheet-002-front.ppm"])
         #expect(result.output.contains("scansnap: scanning, sheet 2 (1 pages)"))
-        #expect(result.output.contains("scansnap: proposed name: doc-2.pdf\n" + SessionMachine.savePrompt))
+        // The status poll's trace can come between the two lines.
+        let messages = result.output.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.hasPrefix("scansnap: usb ") }.joined(separator: "\n")
+        #expect(messages.contains("scansnap: proposed name: doc-2.pdf\n" + SessionMachine.savePrompt))
         #expect(bus.released.load(ordering: .sequentiallyConsistent) == 1)
         // The lamp went off after the stack.
         #expect(sim.commands.contains(0xd0))
