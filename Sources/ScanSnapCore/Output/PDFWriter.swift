@@ -151,7 +151,7 @@ public final class PDFWriter {
         if let fontObject { return fontObject }
         let type0 = newObject(), cid = newObject(), descriptor = newObject()
         let program = newObject(), toUnicode = newObject(), cidToGID = newObject()
-        let name = "/GlyphLessFont"
+        let name = "/\(TextLayer.fontName)"
         try beginObject(type0)
         try write("<< /Type /Font /Subtype /Type0 /BaseFont \(name) /Encoding /Identity-H "
             + "/DescendantFonts [\(cid) 0 R] /ToUnicode \(toUnicode) 0 R >>\nendobj\n")

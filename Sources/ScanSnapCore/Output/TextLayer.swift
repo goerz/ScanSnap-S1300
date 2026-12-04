@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 //
-// The invisible text layer of a PDF page, after the practice of tesseract
-// and OCRmyPDF: each word in text render mode 3 (neither filled nor
+// The invisible text layer of a PDF page, in the usual form of OCR text
+// layers: each word in text render mode 3 (neither filled nor
 // stroked), placed and stretched onto its box, in a font without visible
 // glyphs. The font is a Type0 font with Identity-H encoding: each
 // character is its UTF-16 code, every code shows the same glyph, and a
@@ -11,7 +11,8 @@
 // corner of its box, which encloses no area: filled, it shows nothing,
 // even in a viewer that ignored the render mode, and its bounds span the
 // box, which PDFKit needs to select it (it selects nothing of an empty
-// glyph). The font program is generated here, about 700 bytes.
+// glyph). The font program is generated here from the TrueType tables'
+// definitions, about 700 bytes.
 
 import Foundation
 
@@ -19,6 +20,7 @@ public enum TextLayer {
     /// Each glyph's advance, in thousandths of the font size.
     static let advance = 500
     static let unitsPerEm = 1000
+    static let fontName = "ScanSnapInvisibleText"
 
     /// The content-stream operators that draw `text` invisibly on a page of
     /// `widthPoints` by `heightPoints`, with the font as `/F0`. The words of
@@ -163,7 +165,7 @@ public enum TextLayer {
         cmap.u16(0xFFFF); cmap.u16(0); cmap.u16(0xFFFF); cmap.i16(1); cmap.u16(0)
         tables.append(("cmap", cmap.data))
         // name
-        let names: [(Int, String)] = [(1, "GlyphLessFont"), (2, "Regular"), (4, "GlyphLessFont"), (6, "GlyphLessFont")]
+        let names: [(Int, String)] = [(1, fontName), (2, "Regular"), (4, fontName), (6, fontName)]
         var name = Bytes(), strings = Bytes()
         name.u16(0); name.u16(names.count); name.u16(6 + 12 * names.count)
         for (id, value) in names {

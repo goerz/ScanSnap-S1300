@@ -127,7 +127,7 @@ public struct Saver: Sendable {
         var written: [(temporary: URL, final: URL)] = []
         do throws(SaveError) {
             for file in plan.files {
-                let temporary = directory.appending(path: ".\(file.url.lastPathComponent).scansnap-\(getpid())")
+                let temporary = Self.temporary(for: file.url)
                 written.append((temporary, file.url))
                 let slice = Array(pages[file.pages])
                 switch plan.format {
@@ -150,8 +150,10 @@ public struct Saver: Sendable {
     /// without text in one step, and with `ocr.sidecar`, the text goes to a
     /// file of the same name next to it. `texts` holds one entry per page,
     /// nil where a page has no text. Returns the sidecar files written.
+    /// Each replacement happens while holding `lock`, so that whoever else
+    /// holds it (an interrupt) sees every file either before or after.
     public func addText(_ texts: [PageText?], pages: [(url: URL, resolution: Int)], plan: OutputPlan,
-                        metadata: PDFMetadata?, session: String? = nil) throws(SaveError) -> [URL] {
+                        metadata: PDFMetadata?, session: String? = nil, lock: NSLock = NSLock()) throws(SaveError) -> [URL] {
         guard texts.count == pages.count else {
             throw SaveError(message: "text for \(texts.count) pages, not \(pages.count)")
         }
@@ -160,12 +162,12 @@ public struct Saver: Sendable {
             let slice = Array(texts[file.pages])
             let directory = file.url.deletingLastPathComponent()
             if plan.format == .pdf, slice.contains(where: { $0.map { !$0.isEmpty } ?? false }) {
-                let temporary = directory.appending(path: ".\(file.url.lastPathComponent).scansnap-\(getpid())")
+                let temporary = Self.temporary(for: file.url)
                 do throws(SaveError) {
                     try writePDF(Array(pages[file.pages]), to: temporary, metadata: metadata, session: session, texts: slice)
                     // The file is this tool's own, just written: it is replaced
                     // whatever `output.overwrite` says.
-                    guard rename(temporary.path, file.url.path) == 0 else {
+                    guard lock.withLock({ rename(temporary.path, file.url.path) }) == 0 else {
                         throw SaveError(message: "cannot replace \(file.url.path): \(String(cString: strerror(errno)))",
                                         kind: .destination)
                     }
@@ -181,13 +183,15 @@ public struct Saver: Sendable {
             }
             if let sidecar {
                 let url = file.url.deletingPathExtension().appendingPathExtension(sidecar.ext)
-                let temporary = directory.appending(path: ".\(url.lastPathComponent).scansnap-\(getpid())")
+                let temporary = Self.temporary(for: url)
                 do {
                     try Data(sidecar.text.utf8).write(to: temporary)
                 } catch {
                     throw SaveError(message: "cannot write \(url.path): \(error.localizedDescription)", kind: .destination)
                 }
                 do throws(SaveError) {
+                    lock.lock()
+                    defer { lock.unlock() }
                     try move(temporary, to: url)
                 } catch {
                     try? FileManager.default.removeItem(at: temporary)
@@ -197,6 +201,12 @@ public struct Saver: Sendable {
             }
         }
         return sidecars
+    }
+
+    /// The name a file is written under until it is complete: hidden, next
+    /// to it, and of this process.
+    public static func temporary(for url: URL) -> URL {
+        url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).scansnap-\(getpid())")
     }
 
     private func load(_ page: (url: URL, resolution: Int)) throws(SaveError) -> RasterPage {

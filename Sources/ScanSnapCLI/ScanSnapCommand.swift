@@ -394,12 +394,20 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         let files = saved.files.count == 1 ? "" : " in \(saved.files.count) files"
         console.status("saved \(pages.count) page\(pages.count == 1 ? "" : "s")\(files)")
         if finisher.recognition != nil, let queue = pages.queue {
+            let started = Date()
+            // Ctrl+C while the text is pending keeps the saved files as they
+            // are, without the text layer, and says how to add it.
+            let lock = NSLock()
+            let interrupt = TextInterrupt(files: saved.files, lock: lock, console: console)
+            interrupt.install()
+            defer { interrupt.remove() }
             let texts = await queue.texts(for: pages.entries)
             let found = texts.compactMap { $0 }.filter { !$0.isEmpty }.count
             do throws(Saver.SaveError) {
-                let sidecars = try finisher.addText(texts, pages: pages.files, to: saved, session: session)
+                let sidecars = try finisher.addText(texts, pages: pages.files, to: saved, session: session, lock: lock)
                 if saved.plan.format == .pdf {
-                    console.detail("text layer on \(found) of \(pages.count) page\(pages.count == 1 ? "" : "s")")
+                    console.detail("text layer on \(found) of \(pages.count) page\(pages.count == 1 ? "" : "s")"
+                        + String(format: ", %.1f s after the save", Date().timeIntervalSince(started)))
                 }
                 for sidecar in sidecars { console.status("text in \(sidecar.path)") }
             } catch {
@@ -409,6 +417,58 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         ProcessingQueue.removeProcessed(in: folder)
         if finisher.settings.output.keepRaw == .never {
             try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    /// Handles Ctrl+C (and SIGTERM, SIGHUP) while the text of saved files
+    /// is pending: removes the files being written, leaves the saved ones
+    /// and the session folder alone, and exits as cancelled. It takes the
+    /// save's lock, so no file is replaced after it has spoken.
+    final class TextInterrupt: @unchecked Sendable {
+        let files: [URL]
+        let lock: NSLock
+        let console: Console
+        private var sources: [any DispatchSourceSignal] = []
+        private var previous: [Int32: sig_t?] = [:]
+
+        init(files: [URL], lock: NSLock, console: Console) {
+            self.files = files
+            self.lock = lock
+            self.console = console
+        }
+
+        func install() {
+            for number in [SIGINT, SIGTERM, SIGHUP] {
+                previous[number] = signal(number, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+                source.setEventHandler { [self] in stop() }
+                source.resume()
+                sources.append(source)
+            }
+        }
+
+        func remove() {
+            for source in sources { source.cancel() }
+            sources = []
+            for (number, handler) in previous { signal(number, handler) }
+            previous = [:]
+        }
+
+        /// The message, also for tests.
+        var message: String {
+            let names = files.map(\.path).joined(separator: ", ")
+            let add = files.map { "scansnap --reprocess \(ScanSnapCommand.shellQuoted($0.path)) --set output.overwrite=true" }
+            return "cancelled: \(names) \(files.count == 1 ? "is" : "are") saved without the text layer; to add it: "
+                + add.joined(separator: "; ")
+        }
+
+        private func stop() {
+            lock.lock()
+            for file in files {
+                try? FileManager.default.removeItem(at: Saver.temporary(for: file))
+            }
+            console.warning(message)
+            Foundation.exit(ExitStatus.cancelled.rawValue)
         }
     }
 

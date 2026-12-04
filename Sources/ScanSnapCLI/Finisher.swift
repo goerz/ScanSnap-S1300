@@ -80,9 +80,9 @@ struct Finisher: Sendable {
     /// Adds the recognized text to what `save` wrote: the PDF text layer
     /// and the sidecar files. Returns the sidecar files.
     func addText(_ texts: [PageText?], pages: [(url: URL, resolution: Int)], to saved: Saved,
-                 session: String? = nil) throws(Saver.SaveError) -> [URL] {
+                 session: String? = nil, lock: NSLock = NSLock()) throws(Saver.SaveError) -> [URL] {
         try Saver(settings: settings, encoder: encoder).addText(texts, pages: pages, plan: saved.plan,
-                                                               metadata: saved.metadata, session: session)
+                                                               metadata: saved.metadata, session: session, lock: lock)
     }
 
     /// The directories a save may go to without a typed name: problems

@@ -166,3 +166,54 @@ private func frame(blank: Bool) -> RasterPage {
         #expect(FileManager.default.fileExists(atPath: folder.appending(path: "text").path))
     }
 }
+
+/// The image streams of a PDF, in file order.
+private func imageStreams(_ data: Data) -> [Data] {
+    var streams: [Data] = []
+    var from = data.startIndex
+    while let image = data.range(of: Data("/Subtype /Image".utf8), in: from..<data.endIndex),
+          let start = data.range(of: Data(">>\nstream\n".utf8), in: image.upperBound..<data.endIndex),
+          let end = data.range(of: Data("\nendstream".utf8), in: start.upperBound..<data.endIndex) {
+        streams.append(data[start.upperBound..<end.lowerBound])
+        from = end.upperBound
+    }
+    return streams
+}
+
+@Suite struct TextAfterTheSave {
+    @Test func addingTheTextLeavesTheImagesAsTheyWere() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "scansnap-identity-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // A color, a gray, and a black and white page.
+        let (gray, _) = rendered(["QUARTZ SPHINX"], width: 1200, height: 600)
+        let color = RasterPage(kind: .rgb, width: gray.width, height: gray.height, resolution: 300,
+                               pixels: gray.pixels.enumerated().flatMap { [$0.element, UInt8($0.offset % 251), $0.element / 2] })
+        let mono = gray.binarized(.fixed, threshold: 128)
+        var files: [(url: URL, resolution: Int)] = []
+        for (index, page) in [color, gray, mono].enumerated() {
+            let url = dir.appending(path: "page-\(index).ppm")
+            try ProcessingQueue.writePPM(page, to: url)
+            files.append((url, 300))
+        }
+        let settings = try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: []).settings
+        let saver = Saver(settings: settings, encoder: ImageIOEncoder())
+        let plan = OutputPlan(directory: dir, stem: "doc", format: .pdf, pageCount: 3, split: 0, counterDigits: 3)
+        let saved = try saver.save(files, plan: plan, metadata: nil)
+        let before = try Data(contentsOf: saved[0])
+        let text = try VisionTextRecognizer().recognize(gray, languages: nil)
+        _ = try saver.addText([text, text, text], pages: files, plan: plan, metadata: nil)
+        let after = try Data(contentsOf: saved[0])
+        #expect(String(decoding: after, as: UTF8.self).contains("/Font << /F0"))
+        let streams = imageStreams(before)
+        #expect(streams.count == 3)
+        #expect(imageStreams(after) == streams)
+    }
+
+    @Test func anInterruptSaysHowToAddTheText() {
+        let interrupt = ScanSnapCommand.TextInterrupt(files: [URL(filePath: "/tmp/my scan.pdf")], lock: NSLock(),
+                                                      console: Console(level: .quiet, sink: Capture()))
+        #expect(interrupt.message == "cancelled: /tmp/my scan.pdf is saved without the text layer; to add it: "
+            + "scansnap --reprocess '/tmp/my scan.pdf' --set output.overwrite=true")
+    }
+}
