@@ -176,6 +176,9 @@ public enum SheetDetector {
     static let shadowDepth = 30.0
     /// The sheet is at least this share of the frame.
     static let minimumShare = 0.01
+    /// A sheet whose median color is the backing's is still found when
+    /// this share of it leaves the backing on the reduced copy.
+    static let apartShare = 0.5
 
     /// Finds the sheet's edges. `side` matters for the top edge: the back
     /// head's frame starts at the sheet, so the back has no top edge to find.
@@ -295,6 +298,7 @@ public enum SheetDetector {
                 mask[ry * rw + rx] = deviation > level
             }
         }
+        let apart = mask
         mask = close(mask, w: rw, h: rh)
         guard let region = largestRegion(mask, w: rw, h: rh),
               Double(region.count) >= minimumShare * Double(rw * rh) else { return nil }
@@ -317,9 +321,23 @@ public enum SheetDetector {
             }
         }
         // A sheet whose paper (the median color inside) is the backing's
-        // color was not told apart either.
+        // color was not told apart either, unless most of it leaves the
+        // backing on the reduced copy: print so dense that the median falls
+        // on it, as on a ruled grid, where the paper between the lines
+        // reads near the backing.
+        func mostlyApart() -> Bool {
+            var told = 0, all = 0
+            for ry in (region.minY + 4)..<max(region.minY + 4, region.maxY - 3) {
+                for rx in (region.minX + 4)..<max(region.minX + 4, region.maxX - 3) where sheet[ry * rw + rx] {
+                    all += 1
+                    if apart[ry * rw + rx] { told += 1 }
+                }
+            }
+            return all > 0 && Double(told) >= apartShare * Double(all)
+        }
         guard !inside.isEmpty,
-              zip(colors, backing).contains(where: { abs(percentile($0, 0.5) - $1) > level }) else { return nil }
+              zip(colors, backing).contains(where: { abs(percentile($0, 0.5) - $1) > level }) || mostlyApart()
+        else { return nil }
         return Context(page: page, backing: backing, noise: noise, sheet: sheet, f: f, rw: rw, rh: rh,
                        region: region, scale: scale, paper: percentile(inside, 0.9))
     }

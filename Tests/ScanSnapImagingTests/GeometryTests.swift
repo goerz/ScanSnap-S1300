@@ -77,6 +77,53 @@ private func pageSettings(_ changes: (inout Settings.Page) -> Void = { _ in }) t
         #expect(SheetDetector.detect(white, side: .front) == nil)
     }
 
+    /// A front frame at 300 dpi: a sheet (rows 150 to 1250, columns 40 to
+    /// 960) on the backing (181), with a plain margin of `paper` and inside
+    /// it a millimeter grid of 3-pixel lines (40) on paper that reads
+    /// `between`. Before the leading edge the sheet casts a dark band of
+    /// `band` rows (50).
+    private func ruledFrame(paper: Double, between: Double, band: Int, pitch: Double = 300 / 25.4) -> RasterPage {
+        let width = 1000, height = 1300
+        var pixels = [UInt8](repeating: 181, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                var v = 181.0
+                if x >= 40 && x < 960 {
+                    if y >= 150 - band && y < 150 { v = 50 }
+                    if y >= 150 && y < 1250 {
+                        v = paper
+                        if x >= 100 && x < 900 && y >= 210 && y < 1190 {
+                            let across = (Double(x - 100)).truncatingRemainder(dividingBy: pitch) < 3
+                            let along = (Double(y - 210)).truncatingRemainder(dividingBy: pitch) < 3
+                            v = across || along ? 40 : between
+                        }
+                    }
+                }
+                for k in 0..<3 { pixels[(y * width + x) * 3 + k] = UInt8(v) }
+            }
+        }
+        return RasterPage(kind: .rgb, width: width, height: height, resolution: 300, pixels: pixels)
+    }
+
+    /// A ruled grid whose paper between the lines reads near the backing
+    /// puts the median inside the sheet at the backing's color; with a dark
+    /// band of 8 rows before its leading edge, as the front head casts, the
+    /// sheet is still found, all four edges.
+    @Test func aDenseGridWithADarkBandBeforeItIsFound() throws {
+        let outline = try #require(SheetDetector.detect(ruledFrame(paper: 214, between: 186, band: 8), side: .front))
+        #expect(Set(outline.edges.keys) == Set(SheetOutline.Edge.allCases))
+        #expect(abs(try #require(outline.edges[.top]).value(at: 500) - 150) < 1.5)
+        #expect(abs(try #require(outline.edges[.bottom]).value(at: 500) - 1250) < 1.5)
+        #expect(abs(try #require(outline.edges[.left]).value(at: 700) - 40) < 1.5)
+        #expect(abs(try #require(outline.edges[.right]).value(at: 700) - 960) < 1.5)
+    }
+
+    /// Paper of the backing's color is not told apart: what stands out is
+    /// a ruled table on it, which is not the sheet.
+    @Test func paperOfTheBackingsColorIsNotFoundByItsPrint() {
+        #expect(SheetDetector.detect(ruledFrame(paper: 181, between: 181, band: 0, pitch: 40), side: .front) == nil)
+    }
+
     /// Side edges show θ + φ, horizontal lines θ (φ = -shear).
     @Test func shearTiltsOnlyTheSides() throws {
         let outline = try #require(SheetDetector.detect(frame(theta: 0.3, shear: 0.5), side: .front))
