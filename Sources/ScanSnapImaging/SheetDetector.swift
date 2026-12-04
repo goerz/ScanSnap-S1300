@@ -45,6 +45,10 @@ public struct SheetOutline: Equatable, Sendable {
     public let edges: [Edge: EdgeLine]
     /// The edges taken over from the other side of the sheet.
     public var borrowed: Set<Edge> = []
+    /// The side edges' points `(row, column)` along the whole sheet, corner
+    /// to corner, for the dewarp; empty unless asked for. Never taken from
+    /// the other side.
+    public var traces: [Edge: [SIMD2<Double>]] = [:]
 
     /// The back head's frame is the front head's mirrored left to right
     /// (column x on one is column width - 1 - x on the other), and runs
@@ -90,6 +94,7 @@ public struct SheetOutline: Equatable, Sendable {
         var outline = SheetOutline(width: width, height: own?.height ?? other.height, backing: own?.backing ?? other.backing,
                                    paper: own?.paper ?? other.paper, edges: edges)
         outline.borrowed = borrowed
+        outline.traces = own?.traces ?? [:]
         return outline
     }
 
@@ -176,19 +181,68 @@ public enum SheetDetector {
     /// head's frame starts at the sheet, so the back has no top edge to find.
     /// Returns nil when no backing or no sheet is found, or when the sheet
     /// fills the frame's width (the backing was not told from the sheet).
-    public static func detect(_ page: RasterPage, side: Side) -> SheetOutline? {
+    /// With `traceSides`, the outline also holds the side edges' points
+    /// along the whole sheet (`SheetOutline.traces`).
+    public static func detect(_ page: RasterPage, side: Side, traceSides: Bool = false) -> SheetOutline? {
         guard let context = context(page, side: side) else { return nil }
         var edges: [SheetOutline.Edge: EdgeLine] = [:]
         for edge in SheetOutline.Edge.allCases {
             if edge == .top && side == .back { continue }
             if let line = fitEdge(edgePoints(context, edge: edge), edge: edge, scale: context.scale) { edges[edge] = line }
         }
-        return SheetOutline(width: page.width, height: page.height, backing: context.backing.reduce(0, +) / Double(context.backing.count),
+        var outline = SheetOutline(width: page.width, height: page.height,
+                                   backing: context.backing.reduce(0, +) / Double(context.backing.count),
+                                   paper: context.paper, edges: edges)
+        if traceSides {
+            for edge in [SheetOutline.Edge.left, .right] {
+                guard let line = edges[edge] else { continue }
+                outline.traces[edge] = edgePoints(context, edge: edge, along: traceRows(context, line: line, edges: edges))
+                    .map { SIMD2($0.0, $0.1) }
+            }
+        }
+        return outline
+    }
+
+    /// The top and bottom edges of a sheet that fills the frame's width, for
+    /// the dewarp alone: nil unless the sheet touches both sides of the
+    /// frame and both ends are found. `detect` gives no outline for such a
+    /// sheet, so that it is neither cropped nor straightened by these edges.
+    public static func ends(_ page: RasterPage, side: Side) -> SheetOutline? {
+        guard side == .front, let context = context(page, side: side, fullWidth: true),
+              context.region.minX == 0, context.region.maxX == context.rw - 1 else { return nil }
+        var edges: [SheetOutline.Edge: EdgeLine] = [:]
+        for edge in [SheetOutline.Edge.top, .bottom] {
+            guard let line = fitEdge(edgePoints(context, edge: edge), edge: edge, scale: context.scale) else { return nil }
+            edges[edge] = line
+        }
+        return SheetOutline(width: page.width, height: page.height,
+                            backing: context.backing.reduce(0, +) / Double(context.backing.count),
                             paper: context.paper, edges: edges)
     }
 
-    /// The backing, the sheet region, and the paper of a frame.
-    static func context(_ page: RasterPage, side: Side) -> Context? {
+    /// The scan lines on which a side edge is traced for the dewarp: from
+    /// a little below the top corner on that side to a little above the
+    /// bottom corner, where the ends' fitted lines (or the sheet region)
+    /// put them.
+    static func traceRows(_ c: Context, line: EdgeLine, edges: [SheetOutline.Edge: EdgeLine]) -> StrideTo<Int> {
+        let step = max(1, Int((Double(stepAt300) * c.scale).rounded()))
+        let pad = traceMarginMM / 25.4 * Double(c.page.resolution)
+        let column = line.value(at: Double(c.page.height) / 2)
+        let top = edges[.top]?.value(at: column) ?? Double(c.region.minY * c.f)
+        let bottom = edges[.bottom]?.value(at: column) ?? Double((c.region.maxY + 1) * c.f)
+        let first = max(0, Int((top + pad).rounded(.up)))
+        let last = min(c.page.height, Int((bottom - pad).rounded(.down)))
+        return stride(from: first, to: max(first, last), by: step)
+    }
+
+    /// How far from the sheet's corners the dewarp's trace of a side edge
+    /// starts and ends: the corners are rounded or torn, and the ends cast
+    /// their shadows there.
+    static let traceMarginMM = 3.0
+
+    /// The backing, the sheet region, and the paper of a frame. With
+    /// `fullWidth`, a sheet region as wide as the frame is kept.
+    static func context(_ page: RasterPage, side: Side, fullWidth: Bool = false) -> Context? {
         guard page.kind != .mono, page.width > 64, page.height > 64 else { return nil }
         let w = page.width, h = page.height, channels = page.components
         let scale = Double(page.resolution) / 300
@@ -246,7 +300,7 @@ public enum SheetDetector {
               Double(region.count) >= minimumShare * Double(rw * rh) else { return nil }
         let sheet = filled(region.mask, w: rw, h: rh)
         // As wide as the frame: the backing was not told apart.
-        guard region.minX > 0 || region.maxX < rw - 1 else { return nil }
+        guard fullWidth || region.minX > 0 || region.maxX < rw - 1 else { return nil }
 
         // The paper: the 90th percentile of the luminance inside the sheet.
         var inside: [Double] = []
@@ -293,7 +347,9 @@ public enum SheetDetector {
     /// pixel within a few that is back up near the backing or above it:
     /// paper. When the dark continues, the sheet itself is dark there, and
     /// the edge is where the dark starts.
-    static func edgePoints(_ c: Context, edge: SheetOutline.Edge) -> [(Double, Double)] {
+    ///
+    /// `along` replaces the scan lines read, for the dewarp's trace.
+    static func edgePoints(_ c: Context, edge: SheetOutline.Edge, along: StrideTo<Int>? = nil) -> [(Double, Double)] {
         let page = c.page
         let w = page.width, h = page.height, channels = page.components
         let pixels = page.pixels
@@ -303,9 +359,9 @@ public enum SheetDetector {
         // Top and bottom are read across the middle 90 percent of the
         // sheet; the sides on the middle 80 percent of its length, since
         // the sheet can shift sideways as it enters the rollers.
-        let lines: StrideTo<Int> = horizontal
+        let lines: StrideTo<Int> = along ?? (horizontal
             ? stride(from: (r.minX * c.f) + (r.maxX - r.minX) * c.f / 20, to: (r.maxX * c.f) - (r.maxX - r.minX) * c.f / 20, by: step)
-            : stride(from: (r.minY * c.f) + (r.maxY - r.minY) * c.f / 10, to: (r.maxY * c.f) - (r.maxY - r.minY) * c.f / 10, by: step)
+            : stride(from: (r.minY * c.f) + (r.maxY - r.minY) * c.f / 10, to: (r.maxY * c.f) - (r.maxY - r.minY) * c.f / 10, by: step))
         let length = horizontal ? h : w
         let before = 3 * c.f, after = Int(48 * c.scale) + 3 * c.f
         let reference = Int(24 * c.scale)
