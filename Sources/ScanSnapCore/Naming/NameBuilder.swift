@@ -28,25 +28,58 @@ public struct NameFields: Sendable, Equatable {
     }
 }
 
-/// Fills the `[name]` templates. The template assembles the name; fields
-/// only supply words, so the format never depends on where they came from.
+/// Assembles names. The fields only supply words; the form comes from the
+/// destination folder's convention where it settles one, from the profile
+/// otherwise, so the format never depends on where the words came from.
 public struct NameBuilder: Sendable {
     public let settings: Settings.Name
     public var timeZone: TimeZone
+    /// The form of the names in the destination (`name.follow`).
+    public var convention: NameConvention?
 
-    public init(settings: Settings.Name, timeZone: TimeZone = .current) {
+    public init(settings: Settings.Name, timeZone: TimeZone = .current, convention: NameConvention? = nil) {
         self.settings = settings
         self.timeZone = timeZone
+        self.convention = convention.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// The template, or the fallback when the template has a field without
-    /// a value. `counter` fills `{n}`; without one, `{n}` is 1.
+    /// Where a name's form came from.
+    public enum Form: Equatable, Sendable {
+        /// The folder's convention, with the date's place settled.
+        case folder
+        /// The template, with whatever the folder settles applied to it.
+        case template
+        case fallback
+    }
+
+    /// The name: in the folder's form when the folder settles where the
+    /// date stands, else from the template; the fallback when the document
+    /// gave no words for it. `counter` fills `{n}`; without one, `{n}` is 1.
     public func name(_ fields: NameFields, counter: Int? = nil) -> (name: String, template: NameTemplate) {
-        if let name = render(settings.template, fields, counter: counter) {
-            return (name, settings.template)
+        let (name, form) = proposal(fields, counter: counter)
+        return (name, form == .fallback ? settings.fallback : settings.template)
+    }
+
+    public func proposal(_ fields: NameFields, counter: Int? = nil) -> (name: String, form: Form) {
+        if let convention, let position = convention.datePosition {
+            if let description = words(fields.title) {
+                let date = strftime(convention.dateFormat ?? settings.dateFormat, fields.documentDate ?? fields.scanDate)
+                let separator = convention.dateSeparator ?? settings.separator
+                let name = switch position {
+                case .start: date + separator + description
+                case .end: description + separator + date
+                case .none: description
+                }
+                let safe = Self.safeFileName(name, ascii: settings.ascii)
+                if !safe.isEmpty { return (safe, .folder) }
+            }
+        } else if let name = render(settings.template, fields, counter: counter) {
+            return (name, .template)
         }
-        // The fallback has only fields that are always known.
-        return (render(settings.fallback, fields, counter: counter) ?? "scan", settings.fallback)
+        // The fallback has only fields that are always known, in its own form.
+        var plain = self
+        plain.convention = nil
+        return (plain.render(settings.fallback, fields, counter: counter) ?? "scan", .fallback)
     }
 
     /// Nil when a field of the template has no value.
@@ -67,7 +100,7 @@ public struct NameBuilder: Sendable {
 
     func value(_ field: NameTemplate.Field, _ fields: NameFields, counter: Int?) -> String? {
         switch field {
-        case .date: strftime(settings.dateFormat, fields.documentDate ?? fields.scanDate)
+        case .date: strftime(convention?.dateFormat ?? settings.dateFormat, fields.documentDate ?? fields.scanDate)
         case .scan_date: strftime(settings.dateFormat, fields.scanDate)
         case .scan_time: strftime(settings.timeFormat, fields.scanDate)
         case .title: words(fields.title)
@@ -84,19 +117,36 @@ public struct NameBuilder: Sendable {
         return String(repeating: "0", count: max(0, settings.counterDigits - digits.count)) + digits
     }
 
-    /// An extracted field: at most `max_words` words, joined by the
-    /// separator. Nil when nothing usable is left.
+    /// An extracted field: at most `max_words` words, capitalized and
+    /// joined as the folder does, or by the profile's separator. Nil when
+    /// nothing usable is left.
     func words(_ text: String?) -> String? {
         guard var text else { return nil }
         if settings.ascii { text = Self.ascii(text) }
-        let words = text.split(whereSeparator: { $0.isWhitespace || $0 == "/" || $0 == ":" || $0 == "_" })
+        var words = text.split(whereSeparator: { $0.isWhitespace || $0 == "/" || $0 == ":" || $0 == "_" })
             .map { String($0).filter { !Self.unsafe.contains($0) && !$0.isNewline } }
             .filter { !$0.isEmpty }
             .prefix(settings.maxWords)
-        return words.isEmpty ? nil : words.joined(separator: settings.separator)
+            .map { $0 }
+        guard !words.isEmpty else { return nil }
+        let separator = convention?.wordSeparator ?? settings.separator
+        func capitalized(_ word: String) -> String { word.prefix(1).uppercased() + word.dropFirst() }
+        switch convention?.capitalization {
+        case .lower?: words = words.map { $0.lowercased() }
+        case .upper?: words = words.map { $0.uppercased() }
+        case .title?:
+            words = words.enumerated().map { index, word in
+                index > 0 && NameConvention.minorWords.contains(word.lowercased()) ? word.lowercased() : capitalized(word)
+            }
+        case .sentence?: words[0] = capitalized(words[0])
+        case nil:
+            // Words joined by nothing are told apart by their capitals.
+            if separator.isEmpty { words = words.map(capitalized) }
+        }
+        return words.joined(separator: separator)
     }
 
-    func strftime(_ format: String, _ date: Date) -> String {
+    public func strftime(_ format: String, _ date: Date) -> String {
         var seconds = time_t(date.timeIntervalSince1970.rounded(.down))
         var parts = tm()
         // tm in the builder's time zone.
@@ -127,5 +177,53 @@ public struct NameBuilder: Sendable {
         while text.hasPrefix(".") || text.hasPrefix(" ") { text.removeFirst() }
         while text.hasSuffix(".") || text.hasSuffix(" ") { text.removeLast() }
         return text
+    }
+}
+
+extension NameFields {
+    /// The fields without what the document does not support: a sender
+    /// whose words do not all occur in `text`, and numbers in the title or
+    /// kind that do not occur in it. Case and diacritics do not count.
+    public func checked(against text: String) -> NameFields {
+        let known = Set(Self.tokens(text))
+        let digits = Set(Self.tokens(text).map { $0.filter(\.isNumber) }.filter { !$0.isEmpty })
+        var result = self
+        if let sender {
+            let significant = Self.tokens(sender).filter { $0.count > 1 && !NameConvention.minorWords.contains($0) }
+            if significant.isEmpty || !significant.allSatisfy(known.contains) { result.sender = nil }
+        }
+        func numbersChecked(_ field: String?) -> String? {
+            guard let field else { return nil }
+            let kept = field.split(whereSeparator: \.isWhitespace).filter { word in
+                let number = word.filter(\.isNumber)
+                return number.isEmpty || digits.contains(number)
+            }
+            return kept.isEmpty ? nil : kept.joined(separator: " ")
+        }
+        result.title = numbersChecked(title)
+        result.kind = numbersChecked(kind)
+        return result
+    }
+
+    /// Lowercase words without diacritics; digits stay in their words,
+    /// and separators within numbers (12.345,67 or 2026-12-03) are dropped.
+    static func tokens(_ text: String) -> [String] {
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        var tokens: [String] = []
+        var current = ""
+        let characters = Array(folded)
+        for (index, c) in characters.enumerated() {
+            if c.isLetter || c.isNumber {
+                current.append(c)
+            } else if ".,-/".contains(c), current.last?.isNumber ?? false,
+                      index + 1 < characters.count, characters[index + 1].isNumber {
+                continue
+            } else if !current.isEmpty {
+                tokens.append(current)
+                current = ""
+            }
+        }
+        if !current.isEmpty { tokens.append(current) }
+        return tokens
     }
 }

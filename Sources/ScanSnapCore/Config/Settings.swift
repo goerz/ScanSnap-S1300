@@ -129,6 +129,8 @@ public struct Settings: Equatable, Sendable {
 
     public struct Name: Equatable, Sendable {
         public var template: NameTemplate
+        /// Give names the form of those in the output directory.
+        public var follow: Bool
         public var fallback: NameTemplate
         public var extract: Bool
         public var examples: Int
@@ -244,6 +246,7 @@ public struct Settings: Equatable, Sendable {
         )
         name = Name(
             template: tpl("name.template"),
+            follow: bool("name.follow"),
             fallback: tpl("name.fallback"),
             extract: bool("name.extract"),
             examples: int("name.examples"),

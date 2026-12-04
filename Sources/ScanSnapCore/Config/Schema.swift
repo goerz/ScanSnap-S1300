@@ -284,6 +284,7 @@ public enum Schema {
         key("output.tiff.compression", .choice(["lzw", "zip", "jpeg", "none"]), .string("lzw")),
 
         key("name.template", .template(alwaysKnown: false), .string("{date}_{title}")),
+        key("name.follow", .bool, .bool(true)),
         key("name.fallback", .template(alwaysKnown: true), .string("{scan_date}-{scan_time}")),
         key("name.extract", .bool, .bool(true)),
         key("name.examples", .integer(0...Int64.max), .integer(20)),
@@ -309,7 +310,7 @@ public enum Schema {
     /// Keys of the next milestone (names from the content), accepted with
     /// their shipped defaults and marked by --show-config.
     public static let notBuilt: Set<String> = [
-        "name.extract", "name.examples", "name.instructions", "name.max_words",
+        "name.follow", "name.extract", "name.examples", "name.instructions", "name.max_words",
     ]
 
     public static let sections: [String] = {
