@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 //
-// Despeckle and edge cleanup (processing.md §10): on a black-and-white page,
-// connected black components smaller than `image.despeckle` pixels are
-// removed, and so are long thin components that hug the border (the shadow
-// of the sheet's edge). On every page, within the `image.edge_fill` margin,
-// what lies outside the sheet's traced edges is filled with the paper, and
-// so is each region that differs from the paper (black on a binarized page,
-// a color well off the paper's on the others) when it touches the edge and
-// lies wholly inside the margin: the edge's shadow. A region that reaches
-// further into the page is print (a picture or frame running to the edge)
-// and stays whole, as does print near the edge that does not touch it.
+// Despeckle and edge cleanup (Docs/processing.md, "Cleanup"): on a
+// black-and-white page, connected black components smaller than
+// `image.despeckle` pixels are removed, and so are long thin components that
+// hug the border (the shadow of the sheet's edge). On every page, within the
+// `image.edge_fill` margin, what lies outside the sheet's traced edges is
+// filled with the paper, and so is each region that differs from the paper
+// (black on a binarized page, a color well off the paper's on the others)
+// when it touches the edge and lies wholly inside the margin: the edge's
+// shadow. A region that reaches further into the page is print (a picture or
+// frame running to the edge) and stays whole, as does print near the edge
+// that does not touch it.
 
 import ScanSnapCore
 

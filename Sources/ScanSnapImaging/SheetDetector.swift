@@ -1,19 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 //
-// Sheet detection (processing.md §3): the sheet is whatever is not backing.
-// The backing's color and noise come from a strip of the frame that shows
-// only backing (the lead-in before the sheet on the front head, the run-out
-// after it on the back head). On a copy reduced by averaging, a pixel is
-// sheet when any channel leaves the backing by more than the noise allows,
-// in either direction, so that blue or gray paper and dark pictures count as
-// well as white paper. The sheet is the largest connected region, with its
-// holes filled. Each edge point is then placed on the full-resolution scan
-// line near that region's boundary: just inside the shadow line the edge
-// casts, where there is one, or at the first clear departure from the local
-// backing. Each edge is a consensus line fit over its points (RANSAC:
-// Fischler and Bolles, Comm. ACM 24, 1981), so that torn corners, punch
-// holes, and print at the edge do not pull the fit.
+// Sheet detection (Docs/processing.md, "Finding the sheet"): the sheet is
+// whatever is not backing. The backing's color and noise come from a strip of
+// the frame that shows only backing (the lead-in before the sheet on the
+// front head, the run-out after it on the back head). On a copy reduced by
+// averaging, a pixel is sheet when any channel leaves the backing by more
+// than the noise allows, in either direction, so that blue or gray paper and
+// dark pictures count as well as white paper. The sheet is the largest
+// connected region, with its holes filled. Each edge point is then placed on
+// the full-resolution scan line near that region's boundary: just inside the
+// shadow line the edge casts, where there is one, or at the first clear
+// departure from the local backing. Each edge is a consensus line fit over
+// its points (RANSAC: Fischler and Bolles, Comm. ACM 24, 1981), so that torn
+// corners, punch holes, and print at the edge do not pull the fit.
 
 import Foundation
 import ScanSnapCore

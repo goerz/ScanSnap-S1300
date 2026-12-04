@@ -5,10 +5,11 @@ import Foundation
 import ScanSnapCore
 import ScanSnapImaging
 
-/// `ocr.refine = "math"` over the pages of a saved document (spec §3). The
-/// session folder's `math/` folder holds the gray page of each page with
-/// text while the session is processed, and a record of every region read,
-/// per page, which a repeated refinement on the same system reuses.
+/// `ocr.refine = "math"` over the pages of a saved document
+/// (Docs/configuration.md, `ocr.refine`). The session folder's `math/` folder
+/// holds the gray page of each page with text while the session is processed,
+/// and a record of every region read, per page, which a repeated refinement
+/// on the same system reuses.
 struct MathRefinement: Sendable {
     static let folderName = "math"
 

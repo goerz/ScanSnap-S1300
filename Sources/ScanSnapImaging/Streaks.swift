@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 //
-// Streak repair (processing.md §2). Dust on the glass, or a column whose
-// white reference was taken with dust on the white strip, sits on one sensor
-// pixel and draws a vertical line. Defective columns are found in the
-// backing rows of the frame (before the sheet on the front head, after it on
-// the back head, whose frames start with paper) as columns that stand out
-// from their neighbors by more than six times the median absolute
+// Streak repair (Docs/processing.md, "Streaks"). Dust on the glass, or a
+// column whose white reference was taken with dust on the white strip, sits
+// on one sensor pixel and draws a vertical line. Defective columns are found
+// in the backing rows of the frame (before the sheet on the front head, after
+// it on the back head, whose frames start with paper) as columns that stand
+// out from their neighbors by more than six times the median absolute
 // deviation, and at least 4 counts. A defect must then show on the sheet by
 // the same share of its reference columns as on the backing, on the plain
 // rows of every part of the sheet along the feed: a line printed along the

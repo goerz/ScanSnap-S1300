@@ -15,8 +15,8 @@ import Testing
 private let fixtures = ProcessInfo.processInfo.environment["SCANSNAP_FIXTURES"]
 private let outputFolder = ProcessInfo.processInfo.environment["SCANSNAP_FIXTURE_OUT"].map { URL(filePath: $0) }
 
-/// The provisional shear constants (lessons.md §8), until geometry.toml
-/// holds this unit's measured values.
+/// The shear constants of the first estimate, made before the grid
+/// calibration (Calibration/grid) measured this unit's values.
 private let provisional = GeometryCalibration(shearFront: 0.10, shearBack: -0.07)
 
 private func sessions() throws -> [SessionRecord] {
@@ -90,7 +90,7 @@ private func report(_ line: String) {
         #expect(worstSides <= 0.1)
     }
 
-    /// The numbers the planner asked for: how straight the side edges are,
+    /// Measurements of the recorded sessions: how straight the side edges are,
     /// the dark band at the front's leading edge, and the shadow lines.
     @Test func edgeMeasurements() throws {
         for record in try sessions() {
@@ -169,10 +169,10 @@ private func writePPM(_ page: RasterPage, to url: URL) throws {
     try data.write(to: url)
 }
 
-/// The front's leading band (processing.md §8): how much of each front the
-/// relative correction covers, what is left of the band afterwards, and the
-/// mean band over all fronts with its sheet-to-sheet scatter, which decides
-/// whether a fixed correction is worth storing.
+/// The front's leading band (Docs/processing.md, "The edge bands"): how much
+/// of each front the relative correction covers, what is left of the band
+/// afterwards, and the mean band over all fronts with its sheet-to-sheet
+/// scatter, which decides whether a fixed correction is worth storing.
 @Suite(.serialized, .enabled(if: fixtures != nil)) struct NativeLeadingBand {
     /// Per column group and row from the top edge: the background level
     /// against the same columns 400 to 800 rows further down, as the 90th

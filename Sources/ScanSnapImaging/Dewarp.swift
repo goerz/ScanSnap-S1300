@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 //
-// The dewarp (processing.md §5). A sheet-fed scan is distorted along one
-// axis only: each scan line is a straight, undistorted line across the
-// sheet, and what changes from line to line is where the sheet was, its
-// lateral position and its angle. The deskew takes out the constant part;
-// the dewarp takes out the rest, as a correction per frame row that the
-// resampler applies after the affine map, in the same single pass.
+// The dewarp (Docs/processing.md, "Straightening, cropping, and the size"). A
+// sheet-fed scan is distorted along one axis only: each scan line is a
+// straight, undistorted line across the sheet, and what changes from line to
+// line is where the sheet was, its lateral position and its angle. The deskew
+// takes out the constant part; the dewarp takes out the rest, as a correction
+// per frame row that the resampler applies after the affine map, in the same
+// single pass.
 //
 // The side edges, traced from corner to corner, are smoothed by a penalized
 // cubic B-spline (Eilers and Marx, "Flexible smoothing with B-splines and

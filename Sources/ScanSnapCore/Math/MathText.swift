@@ -3,7 +3,7 @@
 
 import Foundation
 
-/// Checks on a converted reading (spec §3, "What is accepted").
+/// Checks on a converted reading.
 public enum MathText {
     /// Whether every character may stand in a formula on a Latin-script
     /// page: Latin with its accented letters, Greek, the combining marks,
@@ -33,7 +33,7 @@ public enum MathText {
         }
     }
 
-    /// Whether a reading holds something mathematical (spec §3): a Greek
+    /// Whether a reading holds something mathematical: a Greek
     /// letter, a subscript or superscript, a mathematical accent on a
     /// single letter, or a symbol that ordinary print does not use. Not
     /// enough by themselves: ASCII, the minus sign, dots and bullets, |, ∘

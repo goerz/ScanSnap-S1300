@@ -6,7 +6,7 @@ import ScanSnapCore
 
 /// `ocr.refine = "math"` for one page: formula runs are read by the model
 /// and replace Vision's reading where the answer passes the checks of
-/// spec §3.
+/// `MathText`.
 public enum MathRefiner {
     /// The record of one region read.
     public struct Region: Codable, Equatable, Sendable {
@@ -111,7 +111,7 @@ public enum MathRefiner {
         }
     }
 
-    /// A mixed run's reading merged into Vision's words (spec §3): the
+    /// A mixed run's reading merged into Vision's words: the
     /// answer, converted as a whole, is aligned with Vision's characters,
     /// spaces aside. Each stretch where they differ belongs to the first
     /// Vision word it touches (or, where Vision has nothing, to the word it

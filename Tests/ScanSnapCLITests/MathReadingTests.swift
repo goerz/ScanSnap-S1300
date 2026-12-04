@@ -76,7 +76,7 @@ enum MathFixture {
 }
 
 @Suite(.enabled(if: MathFixture.modelTests), .serialized) struct MathModelAccuracy {
-    /// spec §3: 136 of 149 cells right when measured; a few either way is
+    /// 136 of 149 cells were right when first measured; a few either way is
     /// the model's variation between macOS versions.
     @Test func symbolCellsReadRight() async throws {
         let reader = FoundationModelsMathReader()

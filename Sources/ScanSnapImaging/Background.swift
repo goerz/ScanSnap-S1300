@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 //
 // Background normalization after Leptonica's pixBackgroundNorm: divide the
-// page into tiles, estimate the paper in each tile from its background
-// pixels only, fill the tiles that have none from their neighbors, smooth
-// the map, and divide the page by it (processing.md §8). Large dark areas
-// (photographs, black boxes, reverse type) have no background pixels, so
-// they are filled from around them and survive.
+// page into tiles, estimate the paper in each tile from its background pixels
+// only, fill the tiles that have none from their neighbors, smooth the map,
+// and divide the page by it (Docs/processing.md, "The paper"). Large dark
+// areas (photographs, black boxes, reverse type) have no background pixels,
+// so they are filled from around them and survive.
 
 import Foundation
 import ScanSnapCore
@@ -52,9 +52,9 @@ public enum Background {
     static let neutralSpread = 0.03
     /// The page has a paper background when this share of its tiles do.
     static let paperCoverage = 0.4
-    /// The white point (processing.md §8): the paper less this many times
-    /// its noise becomes 255, so that the paper's grain goes white; held
-    /// between these shares of the paper level.
+    /// The white point (Docs/processing.md, "The paper"): the paper less this
+    /// many times its noise becomes 255, so that the paper's grain goes
+    /// white; held between these shares of the paper level.
     static let whiteNoise = 2.5
     static let whiteRange = 0.93...0.97
 

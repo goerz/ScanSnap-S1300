@@ -5,7 +5,7 @@ import Foundation
 import ScanSnapCore
 
 /// `image.dust`: specks of dust and lint on photo prints, found and painted
-/// over (processing.md §12).
+/// over (Docs/processing.md, "Cleanup").
 ///
 /// Features smaller than a structuring element stand out in the morphological
 /// residues: the black-hat (the closing less the page) for dark specks, the

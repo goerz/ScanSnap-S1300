@@ -3,8 +3,8 @@
 
 import ScanSnapCore
 
-/// `image.bleed_through`: print that shows through thin paper from the
-/// other side is painted over with the paper (processing.md §11).
+/// `image.bleed_through`: print that shows through thin paper from the other
+/// side is painted over with the paper (Docs/processing.md, "Show-through").
 ///
 /// The test is the blank test's (`BlankDetector`): the other side is
 /// mirrored the way that fits, a faint mark of this side is show-through

@@ -7,11 +7,11 @@ import ScanSnapCore
 import ScanSnapImaging
 import Vision
 
-/// The upright orientation from Vision's text lines (processing.md §6): each
-/// recognized line votes with the direction from its top-left to its
-/// top-right corner, weighted by confidence and length, and the page turns
-/// only on a clear majority. Only the accurate recognizer reports rotated
-/// lines; the fast one reads every page as upright.
+/// The upright orientation from Vision's text lines (Docs/processing.md,
+/// "Turning upright"): each recognized line votes with the direction from its
+/// top-left to its top-right corner, weighted by confidence and length, and
+/// the page turns only on a clear majority. Only the accurate recognizer
+/// reports rotated lines; the fast one reads every page as upright.
 public struct VisionOrientation: OrientationDetector {
     /// The winner needs this share of the votes.
     static let majority = 0.8

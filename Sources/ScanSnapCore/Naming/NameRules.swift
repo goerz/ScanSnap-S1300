@@ -51,7 +51,7 @@ public struct NameRule: Sendable, Equatable {
 }
 
 /// The user's naming rules, from `names.toml` in the configuration
-/// directory (spec §3, "Rules").
+/// directory (Docs/naming.md, "Rules").
 public struct NameRules: Sendable, Equatable {
     public static let fileName = "names.toml"
     public var rules: [NameRule]

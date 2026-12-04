@@ -3,15 +3,14 @@
 //
 // The front head reads the first 8 to 10 mm of each sheet up to 18 counts
 // dark, in a pattern that varies across the width and from sheet to sheet,
-// and nothing outside the sheet records it (processing.md §8). The back
-// head reads the last 10 mm of each sheet 20 to 30 counts light, with a
-// tail of about 10 counts out to 25 mm. Both are corrected only relative
-// to the page's own background: per band of columns, the background near
-// the edge is compared with the background of the same columns farther
+// and nothing outside the sheet records it (Docs/processing.md, "The edge
+// bands"). The back head reads the last 10 mm of each sheet 20 to 30 counts
+// light, with a tail of about 10 counts out to 25 mm. Both are corrected only
+// relative to the page's own background: per band of columns, the background
+// near the edge is compared with the background of the same columns farther
 // in, and where both are the same color their ratio is the gain. The
 // correction works on the raw frame, where the band lies along the sheet's
-// top (leading) or bottom (trailing) edge whatever turn the page gets
-// later.
+// top (leading) or bottom (trailing) edge whatever turn the page gets later.
 
 import Foundation
 import ScanSnapCore

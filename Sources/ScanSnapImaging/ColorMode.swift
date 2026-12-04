@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 //
-// Color mode detection (processing.md §7): color when the page has colored
-// content away from its edges, gray when it has flat shades between ink and
-// paper (pictures, shaded areas), black and white otherwise. Measured on a
-// copy reduced 4 x 4 by averaging, with 16 mm at the edges left out (edge
-// shadows; ScanSnap Manager ignores color there too). The averaging also
-// cancels the color fringes the three LEDs leave on black print, which are
-// of opposite color on the top and bottom of a stroke: on black-text pages
-// they reach a chroma of 72 at half resolution and 41 at a quarter. Along a
-// long edge (the top of a bold heading) they don't cancel, so colored
-// pixels on an edge along the feed are not counted.
+// Color mode detection (Docs/processing.md, "Color, gray, or black and
+// white"): color when the page has colored content away from its edges, gray
+// when it has flat shades between ink and paper (pictures, shaded areas),
+// black and white otherwise. Measured on a copy reduced 4 x 4 by averaging,
+// with 16 mm at the edges left out (edge shadows; ScanSnap Manager ignores
+// color there too). The averaging also cancels the color fringes the three
+// LEDs leave on black print, which are of opposite color on the top and
+// bottom of a stroke: on black-text pages they reach a chroma of 72 at half
+// resolution and 41 at a quarter. Along a long edge (the top of a bold
+// heading) they don't cancel, so colored pixels on an edge along the feed are
+// not counted.
 
 import ScanSnapCore
 

@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 //
-// The geometry of one side (processing.md §3 and §4). The scan is an affine
-// image of the sheet: p = K · S · R(θ) · q, where q is a point on the sheet,
-// R(θ) the sheet's rotation, S the scanner's shear (the feed is not quite
+// The geometry of one side (Docs/processing.md, "Finding the sheet" and
+// "Straightening, cropping, and the size"). The scan is an affine image of
+// the sheet: p = K · S · R(θ) · q, where q is a point on the sheet, R(θ) the
+// sheet's rotation, S the scanner's shear (the feed is not quite
 // perpendicular to the sensor line), and K the feed scale, which stretches
 // the feed axis only. The output page is the inverse of that map, composed
 // with the crop, the snapped size, and the orientation into one affine
-// transform, so that the image is resampled once. The dewarp, when on, adds
-// a correction per frame row to that transform (Dewarp.swift), in the same
+// transform, so that the image is resampled once. The dewarp, when on, adds a
+// correction per frame row to that transform (Dewarp.swift), in the same
 // pass.
 
 import Foundation

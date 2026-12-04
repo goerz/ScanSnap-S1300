@@ -4,9 +4,10 @@
 import Foundation
 import ScanSnapCore
 
-/// The runs of a page for `ocr.refine = "math"` (spec §3, "Regions"): the
-/// ink of one text line between two wide gaps, with the Vision words that
-/// lie on it, classified as a formula run, a mixed run, or plain text.
+/// The runs of a page for `ocr.refine = "math"` (Docs/configuration.md,
+/// `ocr.refine`): the ink of one text line between two wide gaps, with the
+/// Vision words that lie on it, classified as a formula run, a mixed run, or
+/// plain text.
 public struct MathRuns: Sendable {
     /// A connected piece of ink, in page pixels.
     public struct Piece: Sendable, Equatable {

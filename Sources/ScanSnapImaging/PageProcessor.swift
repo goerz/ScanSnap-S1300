@@ -4,7 +4,8 @@
 import Foundation
 import ScanSnapCore
 
-/// Finds the upright orientation of a page from its text (processing.md §6).
+/// Finds the upright orientation of a page from its text (Docs/processing.md,
+/// "Turning upright").
 public protocol OrientationDetector: Sendable {
     /// The clockwise quarter turn (0, 90, 180, or 270) that makes the text
     /// upright, or nil without a clear majority.

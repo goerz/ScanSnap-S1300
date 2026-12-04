@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 //
-// Black and white (processing.md §9). Adaptive is Sauvola's local threshold
-// (Sauvola and Pietikäinen, Pattern Recognition 33, 2000): per pixel, with
-// the mean m and standard deviation s of a window around it,
-// T = m (1 + k (s / R - 1)). The window statistics come from running sums,
-// so the cost does not depend on the window size (the idea of Shafait,
-// Keysers, and Breuel, DRR 2008, with column sums in place of full integral
-// images to keep the memory to a few rows). Fixed is a global threshold.
+// Black and white (Docs/processing.md, "Color, gray, or black and white").
+// Adaptive is Sauvola's local threshold (Sauvola and Pietikäinen, Pattern
+// Recognition 33, 2000): per pixel, with the mean m and standard deviation s
+// of a window around it, T = m (1 + k (s / R - 1)). The window statistics
+// come from running sums, so the cost does not depend on the window size (the
+// idea of Shafait, Keysers, and Breuel, DRR 2008, with column sums in place
+// of full integral images to keep the memory to a few rows). Fixed is a
+// global threshold.
 
 import Foundation
 

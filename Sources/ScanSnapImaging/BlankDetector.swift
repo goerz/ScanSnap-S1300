@@ -1,17 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
 // SPDX-License-Identifier: MIT
 //
-// Blank pages (processing.md §11). A page is blank when the ink it holds,
-// counted as connected marks larger than specks and darker than 55 percent
-// of the local paper, covers less than `page.blank_threshold` of the page
-// inside an inset margin. On the back of a duplex sheet, marks that lie on
-// the front's print, mirrored, are show-through and are not counted. A
+// Blank pages (Docs/processing.md, "Blank pages"). A page is blank when the
+// ink it holds, counted as connected marks larger than specks and darker than
+// 55 percent of the local paper, covers less than `page.blank_threshold` of
+// the page inside an inset margin. On the back of a duplex sheet, marks that
+// lie on the front's print, mirrored, are show-through and are not counted. A
 // plain ink fraction is not enough: a back with strong show-through and a
 // printed footer read 0.0007, under the old threshold of 0.0015, while the
 // footer's print is far darker than the show-through. Holes (punched,
-// stapled, torn) show the backing, at 0.64 to 0.66 of the paper on the
-// back head and 0.75 to 0.77 on the front, inside a dark shadow rim; ink
-// within a rim's width of such a region is not counted.
+// stapled, torn) show the backing, at 0.64 to 0.66 of the paper on the back
+// head and 0.75 to 0.77 on the front, inside a dark shadow rim; ink within a
+// rim's width of such a region is not counted.
 
 import ScanSnapCore
 
