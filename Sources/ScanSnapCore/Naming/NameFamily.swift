@@ -80,7 +80,8 @@ public struct DateSlot: Equatable, Sendable {
         word == word.lowercased() ? .lower : word == word.uppercased() && word.count > 1 ? .upper : .capitalized
     }
 
-    /// The shapes a date takes in names, the more specific first. Y is a
+    /// The shapes a name's first date takes, the more specific first; a
+    /// year, month, or quarter standing alone is a part of its own. Y is a
     /// year, m a month, d a day (two digits each but the year), N a month
     /// name, Q a quarter (Q1 to Q4); other characters stand for themselves.
     static let shapes = [
@@ -89,7 +90,6 @@ public struct DateSlot: Equatable, Sendable {
         "N Y", "N_Y", "N-Y", "N.Y", "Y N", "Y_N", "Y-N",
         "Y-Q", "Y_Q", "YQ", "Q Y", "Q_Y", "Q-Y", "Y Q",
         "Y-m", "Y_m", "Y.m", "m-Y", "m.Y", "m_Y",
-        "N", "Y",
     ]
 
     /// A date found in a name.
@@ -197,78 +197,205 @@ public struct DateSlot: Equatable, Sendable {
     }
 }
 
-/// Names in a folder that are identical apart from a few varying parts:
-/// a date, a number of three or more digits (an invoice or check number),
-/// a month name. Everything else, the fixed text, is the same in every
-/// member, and a part with the same value in every member is fixed text.
+/// A file name with the date of the folder it lies in, where that folder
+/// or one above it is named by a date alone (a tax year's folder, say).
+public struct FolderName: Equatable, Sendable {
+    public var stem: String
+    public var folderYear: Int?
+
+    public init(_ stem: String, folderYear: Int? = nil) {
+        self.stem = stem
+        self.folderYear = folderYear
+    }
+}
+
+/// Names that are equal apart from parts that vary by nature: a first
+/// date in any known shape, a year, a quarter, a month name, a number of
+/// three or more digits. A part with the same value in every member is
+/// fixed text. A part after the first date is filled by a rule that holds
+/// in every member where there is one, else from the document's text.
 public struct NameFamily: Equatable, Sendable {
-    /// A number that varies between members.
-    public struct NumberSlot: Equatable, Sendable {
-        /// The digit counts the members show.
-        public var lengths: Set<Int>
-        /// The digits all members' numbers begin with.
-        public var prefix: String
-        /// The number in the newest member.
-        public var newest: String
-        /// Whether members pad the number with zeros to a fixed length.
-        public var padded: Bool { lengths.count == 1 && prefix.hasPrefix("0") }
+    public enum Kind: String, Sendable, CaseIterable { case year, quarter, month, number }
+
+    /// How a part follows from what is known of a new document.
+    public enum Rule: Equatable, Sendable {
+        /// The folder's year plus an offset (a tax year's folder).
+        case folderYear(offset: Int)
+        /// The first date's year plus an offset.
+        case dateYear(offset: Int)
+        /// The first date's month.
+        case dateMonth
+        /// A value for each month of the first date, as the members show it:
+        /// a quarter or month, or for a year the offset from the date's year.
+        case byMonth([Int: Int])
     }
 
-    /// A month name that varies between members, in the newest member's style.
-    public struct MonthSlot: Equatable, Sendable {
-        public var language: DateSlot.Language
-        public var abbreviated: Bool
-        public var style: DateSlot.Case
+    public struct Part: Equatable, Sendable {
+        public var kind: Kind
+        public var rule: Rule?
+        /// How many members show the rule.
+        public var agreeing: Int = 0
+        /// Year and number: the digit counts members show. Number: the
+        /// digits all begin with, and the newest member's.
+        public var lengths: Set<Int> = []
+        public var prefix: String = ""
+        public var newest: String = ""
+        /// Month: its style; quarter: the letter as written.
+        public var language: DateSlot.Language = .english
+        public var abbreviated = false
+        public var style: DateSlot.Case = .capitalized
+        public var letter = "Q"
+
+        /// Whether members pad the number with zeros to a fixed length.
+        public var padded: Bool { kind == .number && lengths.count == 1 && prefix.hasPrefix("0") }
+
+        func render(_ value: Int) -> String {
+            switch kind {
+            case .year: String(format: "%04d", value)
+            case .quarter: letter + String(value)
+            case .month: DateSlot.monthName(value, language: language, abbreviated: abbreviated, style: style)
+            case .number: String(value)
+            }
+        }
     }
 
     public enum Piece: Equatable, Sendable {
         case text(String)
+        /// The first date.
         case date(DateSlot)
-        case number(NumberSlot)
-        case month(MonthSlot)
+        case part(Part)
     }
 
     public var pieces: [Piece]
     public var members: Int
-    /// The member with the latest date (then the highest number).
+    /// The member with the latest date (then folder, then number).
     public var newest: String
     /// The lowercase words of the fixed text, letters only.
     public var words: Set<String>
 
-    public var number: NumberSlot? {
-        pieces.lazy.compactMap { if case let .number(slot) = $0 { slot } else { nil } }.first
+    public init(pieces: [Piece], members: Int, newest: String, words: Set<String>) {
+        self.pieces = pieces
+        self.members = members
+        self.newest = newest
+        self.words = words
     }
 
-    public var month: MonthSlot? {
-        pieces.lazy.compactMap { if case let .month(slot) = $0 { slot } else { nil } }.first
-    }
-
+    public var parts: [Part] { pieces.compactMap { if case let .part(part) = $0 { part } else { nil } } }
     public var hasDate: Bool { pieces.contains { if case .date = $0 { true } else { false } } }
+    public func part(_ kind: Kind) -> Part? { parts.first { $0.kind == kind } }
 
-    /// A name in the family: the fixed text, character for character, with
-    /// `date` in the date's slot, `number` in the number's (required where
-    /// the family has one), and `month` (1 to 12, else the date's month) in
-    /// the month's.
-    public func name(date: Date, number: String? = nil, month: Int? = nil, calendar: Calendar) -> String? {
+    /// What a new member is made of: its first date, its folder's year,
+    /// and values picked from its text for the parts without a rule.
+    public struct Fill: Equatable, Sendable {
+        public var date: Date
+        public var folderYear: Int?
+        public var picked: [Kind: String]
+
+        public init(date: Date, folderYear: Int? = nil, picked: [Kind: String] = [:]) {
+            self.date = date
+            self.folderYear = folderYear
+            self.picked = picked
+        }
+    }
+
+    /// The value a part's rule gives, nil where it gives none (no folder
+    /// year, or a month the members do not show).
+    func ruled(_ part: Part, _ fill: Fill, calendar: Calendar) -> Int? {
+        let year = calendar.component(.year, from: fill.date), month = calendar.component(.month, from: fill.date)
+        switch part.rule {
+        case let .folderYear(offset)?: return fill.folderYear.map { $0 + offset }
+        case let .dateYear(offset)?: return hasDate ? year + offset : nil
+        case .dateMonth?: return hasDate ? month : nil
+        case let .byMonth(table)?:
+            guard hasDate, let value = table[month] else { return nil }
+            return part.kind == .year ? year + value : value
+        case nil: return nil
+        }
+    }
+
+    /// The kinds of part a new member's text must supply: those without a
+    /// rule that gives a value for `fill`.
+    public func open(_ fill: Fill, calendar: Calendar) -> [Kind] {
+        parts.filter { ruled($0, fill, calendar: calendar) == nil }.map(\.kind)
+    }
+
+    /// A name in the family, the fixed text character for character; nil
+    /// where a part cannot be filled.
+    public func name(_ fill: Fill, calendar: Calendar) -> String? {
         var result = ""
         for piece in pieces {
             switch piece {
             case let .text(text): result += text
-            case let .date(slot): result += slot.render(date, calendar: calendar)
-            case let .number(slot):
-                guard var digits = number, !digits.isEmpty, digits.allSatisfy(\.isASCIIDigit) else { return nil }
-                if slot.padded, let length = slot.lengths.first, digits.count < length {
-                    digits = String(repeating: "0", count: length - digits.count) + digits
+            case let .date(slot): result += slot.render(fill.date, calendar: calendar)
+            case let .part(part):
+                if let value = ruled(part, fill, calendar: calendar) {
+                    result += part.render(value)
+                } else if let picked = fill.picked[part.kind], let value = Self.value(of: picked, as: part) {
+                    result += value
+                } else {
+                    return nil
                 }
-                result += digits
-            case let .month(slot):
-                let value = month ?? calendar.component(.month, from: date)
-                guard (1...12).contains(value) else { return nil }
-                result += DateSlot.monthName(value, language: slot.language, abbreviated: slot.abbreviated,
-                                             style: slot.style)
             }
         }
         return result
+    }
+
+    /// A picked value as the part shows it.
+    static func value(of picked: String, as part: Part) -> String? {
+        switch part.kind {
+        case .number:
+            var digits = picked.filter(\.isASCIIDigit)
+            if part.padded, let length = part.lengths.first, digits.count < length {
+                digits = String(repeating: "0", count: length - digits.count) + digits
+            }
+            return digits.isEmpty || !part.lengths.contains(digits.count) ? nil : digits
+        case .year:
+            guard let year = Int(picked), (1900...2100).contains(year) else { return nil }
+            return part.render(year)
+        case .quarter:
+            guard let digit = picked.last(where: \.isNumber), let quarter = Int(String(digit)), (1...4).contains(quarter)
+            else { return nil }
+            return part.render(quarter)
+        case .month:
+            guard let month = DateSlot.month(picked)?.month ?? Int(picked), (1...12).contains(month) else { return nil }
+            return part.render(month)
+        }
+    }
+
+    /// What a name shows of this family's parts, where it is a member: its
+    /// first date (year, month, day) and the value of each part.
+    public struct Match: Equatable, Sendable {
+        public var date: (Int, Int, Int)?
+        public var values: [Kind: Int]
+        public var raw: [Kind: String]
+
+        public static func == (a: Match, b: Match) -> Bool {
+            a.date.map { [$0.0, $0.1, $0.2] } == b.date.map { [$0.0, $0.1, $0.2] } && a.values == b.values && a.raw == b.raw
+        }
+    }
+
+    /// The parts of `stem`, if it has this family's form: the fixed text
+    /// alike, a date in the slot's form, and parts of the kinds in place.
+    public func matches(_ stem: String) -> Match? {
+        let parsed = Parsed(FolderName(stem))
+        guard parsed.tokens.count == pieces.count else { return nil }
+        var match = Match(date: nil, values: [:], raw: [:])
+        for (piece, token) in zip(pieces, parsed.tokens) {
+            switch (piece, token) {
+            case let (.text(text), _):
+                guard token.raw == text else { return nil }
+            case let (.date(slot), .date(found, _)):
+                guard found.slots.contains(where: { Self.sameNumbers($0, slot) }) else { return nil }
+                match.date = found.value
+            case let (.part(part), .part(kind, value, raw)):
+                guard part.kind == kind else { return nil }
+                match.values[kind] = value
+                match.raw[kind] = raw
+            default:
+                return nil
+            }
+        }
+        return match
     }
 
     /// The fixed text with the varying parts shown, such as
@@ -278,10 +405,26 @@ public struct NameFamily: Equatable, Sendable {
             switch piece {
             case let .text(text): text
             case .date: "{date}"
-            case .number: "{number}"
-            case .month: "{month}"
+            case let .part(part): "{\(part.kind.rawValue)}"
             }
         }.joined()
+    }
+
+    /// Where each part comes from, for `-v`.
+    public var sources: [String] {
+        parts.map { part in
+            let source = switch part.rule {
+            case .folderYear(0)?: "the folder's year"
+            case let .folderYear(offset)?: "the folder's year \(offset > 0 ? "+" : "")\(offset)"
+            case .dateYear(0)?: "the date's year"
+            case let .dateYear(offset)?: "the date's year \(offset > 0 ? "+" : "")\(offset)"
+            case .dateMonth?: "the date's month"
+            case .byMonth?: "the date's month, by the members' table"
+            case nil: "the document"
+            }
+            return part.rule == nil ? "\(part.kind.rawValue) from the document"
+                : "\(part.kind.rawValue) from \(source), as in \(part.agreeing == members ? "all \(members)" : "\(part.agreeing) of \(members)") names"
+        }
     }
 
     /// A stem cut into fixed text and the parts that may vary.
@@ -289,13 +432,11 @@ public struct NameFamily: Equatable, Sendable {
         enum Token {
             case text(String)
             case date(DateSlot.Found, String)
-            case number(String)
-            case month(Int, DateSlot.Language, abbreviated: Bool, DateSlot.Case, String)
+            case part(Kind, Int, String)
 
             var raw: String {
                 switch self {
-                case let .text(text): text
-                case let .date(_, text), let .number(text), let .month(_, _, _, _, text): text
+                case let .text(text), let .date(_, text), let .part(_, _, text): text
                 }
             }
 
@@ -309,27 +450,35 @@ public struct NameFamily: Equatable, Sendable {
                         if case let .quarter(letter) = part { return letter }
                         return nil
                     }.joined()
-                case .number: "n"
-                case .month: "m"
+                case let .part(kind, _, raw):
+                    switch kind {
+                    case .month:
+                        "m\(DateSlot.month(raw)!.abbreviated)\(DateSlot.style(of: raw).rawValue)"
+                    case .quarter: "q" + raw.prefix(1)
+                    default: kind.rawValue
+                    }
                 }
             }
         }
 
-        var stem: String
+        var name: FolderName
         var tokens: [Token]
 
-        init(_ stem: String) {
-            self.stem = stem
+        init(_ name: FolderName) {
+            self.name = name
             var tokens: [Token] = []
             func split(_ text: Substring) {
                 var run = ""
                 func flush() {
                     guard !run.isEmpty else { return }
-                    if run.allSatisfy(\.isASCIIDigit), run.count >= 3 {
-                        tokens.append(.number(run))
+                    if run.allSatisfy(\.isASCIIDigit), run.count == 4, let year = Int(run), (1900...2100).contains(year) {
+                        tokens.append(.part(.year, year, run))
+                    } else if run.allSatisfy(\.isASCIIDigit), run.count >= 3 {
+                        tokens.append(.part(.number, 0, run))
+                    } else if run.count == 2, "Qq".contains(run.first!), let q = Int(String(run.last!)), (1...4).contains(q) {
+                        tokens.append(.part(.quarter, q, run))
                     } else if run.allSatisfy(\.isLetter), run.count >= 3, let month = DateSlot.month(run) {
-                        tokens.append(.month(month.month, month.language, abbreviated: month.abbreviated,
-                                             DateSlot.style(of: run), run))
+                        tokens.append(.part(.month, month.month, run))
                     } else {
                         tokens.append(.text(run))
                     }
@@ -345,24 +494,29 @@ public struct NameFamily: Equatable, Sendable {
                 }
                 flush()
             }
-            if let found = DateSlot.find(in: stem) {
-                split(stem[..<found.range.lowerBound])
-                tokens.append(.date(found, String(stem[found.range])))
-                split(stem[found.range.upperBound...])
+            if let found = DateSlot.find(in: name.stem) {
+                split(name.stem[..<found.range.lowerBound])
+                tokens.append(.date(found, String(name.stem[found.range])))
+                split(name.stem[found.range.upperBound...])
             } else {
-                split(stem[...])
+                split(name.stem[...])
             }
             self.tokens = tokens
         }
+
+        var date: DateSlot.Found? {
+            tokens.lazy.compactMap { if case let .date(found, _) = $0 { found } else { nil } }.first
+        }
     }
 
-    /// The families in `stems` (file names without their extension), the
-    /// largest first. Two members make a family; its fixed text must hold
-    /// a letter, and at most one date, one number, and one month may vary.
-    public static func detect(_ stems: [String]) -> [NameFamily] {
+    /// The families in `names`, the largest first. Two members make a
+    /// family; its fixed text must hold a letter, and at most one part of
+    /// each kind may vary.
+    public static func detect(_ names: [FolderName]) -> [NameFamily] {
         var groups: [[String]: [Parsed]] = [:]
-        for stem in Set(stems) {
-            let parsed = Parsed(stem)
+        var seen: Set<String> = []
+        for name in names where seen.insert(name.stem).inserted {
+            let parsed = Parsed(name)
             guard parsed.tokens.contains(where: { if case .text = $0 { false } else { true } }) else { continue }
             groups[parsed.tokens.map(\.key), default: []].append(parsed)
         }
@@ -373,19 +527,19 @@ public struct NameFamily: Equatable, Sendable {
         return families.sorted { ($0.members, $1.skeleton) > ($1.members, $0.skeleton) }
     }
 
+    public static func detect(_ stems: [String]) -> [NameFamily] { detect(stems.map { FolderName($0) }) }
+
     private static func family(of members: [Parsed]) -> NameFamily? {
-        // Order members by date, then by number, to find the newest.
-        func order(_ member: Parsed) -> (Int, Int, Int, String, String) {
-            var date = (0, 0, 0), number = ""
-            for token in member.tokens {
-                if case let .date(found, _) = token { date = found.value }
-                if case let .number(digits) = token, number.isEmpty { number = digits }
-            }
-            return (date.0, date.1, date.2, String(repeating: "0", count: max(0, 20 - number.count)) + number, member.stem)
+        func order(_ member: Parsed) -> (Int, Int, Int, Int, String, String) {
+            let date = member.date?.value ?? (0, 0, 0)
+            var number = ""
+            for case let .part(.number, _, digits) in member.tokens where number.isEmpty { number = digits }
+            return (date.0, date.1, date.2, member.name.folderYear ?? 0,
+                    String(repeating: "0", count: max(0, 20 - number.count)) + number, member.name.stem)
         }
         let newest = members.max { order($0) < order($1) }!
         var pieces: [Piece] = []
-        var varying: [String: Int] = [:]
+        var kinds: Set<Kind> = []
         for (index, token) in newest.tokens.enumerated() {
             let values = members.map { $0.tokens[index].raw }
             if Set(values).count == 1 {
@@ -399,7 +553,7 @@ public struct NameFamily: Equatable, Sendable {
                 // The slot every member allows (day and month told apart by
                 // any member where only one reading is a date); German month
                 // names where any member's is German only.
-                let founds = members.compactMap { if case let .date(found, _) = $0.tokens[index] { found } else { nil } }
+                let founds = members.compactMap(\.date)
                 guard var slot = founds[0].slots.first(where: { slot in
                     founds.allSatisfy { $0.slots.contains(where: { sameNumbers($0, slot) }) }
                 }) else { return nil }
@@ -413,42 +567,87 @@ public struct NameFamily: Equatable, Sendable {
                     }
                 }
                 pieces.append(.date(slot))
-                varying["date", default: 0] += 1
-            case let .number(digits):
-                var prefix = values[0]
-                for value in values.dropFirst() {
-                    prefix = String(zip(prefix, value).prefix { $0 == $1 }.map(\.0))
+            case let .part(kind, _, raw):
+                guard kinds.insert(kind).inserted else { return nil }
+                var part = Part(kind: kind)
+                let observed = members.map { member -> (value: Int, raw: String, member: Parsed) in
+                    guard case let .part(_, value, raw) = member.tokens[index] else { fatalError("tokens differ") }
+                    return (value, raw, member)
                 }
-                pieces.append(.number(NumberSlot(lengths: Set(values.map(\.count)), prefix: prefix, newest: digits)))
-                varying["number", default: 0] += 1
-            case let .month(_, language, abbreviated, style, _):
-                let german = members.contains { member in
-                    if case let .month(_, .german, _, _, raw) = member.tokens[index] {
-                        DateSlot.month(raw)?.language == .german
-                    } else { false }
+                switch kind {
+                case .number:
+                    part.lengths = Set(values.map(\.count))
+                    part.prefix = values.dropFirst().reduce(values[0]) { prefix, value in
+                        String(zip(prefix, value).prefix { $0 == $1 }.map(\.0))
+                    }
+                    part.newest = raw
+                case .year:
+                    part.lengths = [4]
+                case .quarter:
+                    part.letter = String(raw.prefix(1))
+                case .month:
+                    let month = DateSlot.month(raw)!
+                    part.abbreviated = month.abbreviated
+                    part.style = DateSlot.style(of: raw)
+                    // German where any member's month is German only (English wins
+                    // where both languages write a month alike).
+                    part.language = observed.contains { DateSlot.month($0.raw)?.language == .german } ? .german : month.language
                 }
-                pieces.append(.month(MonthSlot(language: german ? .german : language, abbreviated: abbreviated,
-                                               style: style)))
-                varying["month", default: 0] += 1
+                (part.rule, part.agreeing) = rule(for: kind, observed.map { ($0.value, $0.member) })
+                pieces.append(.part(part))
             }
         }
-        guard varying.values.allSatisfy({ $0 <= 1 }) else { return nil }
-        // Merge neighboring fixed text.
-        var merged: [Piece] = []
-        for piece in pieces {
-            if case let .text(text) = piece, case let .text(previous)? = merged.last {
-                merged[merged.count - 1] = .text(previous + text)
-            } else {
-                merged.append(piece)
-            }
-        }
-        let fixed = merged.compactMap { if case let .text(text) = $0 { text } else { nil } }.joined(separator: " ")
+        // At least one part varies, and the fixed text holds a letter.
+        guard pieces.contains(where: { if case .text = $0 { false } else { true } }) else { return nil }
+        let fixed = pieces.compactMap { if case let .text(text) = $0 { text } else { nil } }.joined()
         guard fixed.contains(where: \.isLetter) else { return nil }
-        return NameFamily(pieces: merged, members: members.count, newest: newest.stem, words: Set(words(fixed)))
+        return NameFamily(pieces: pieces, members: members.count, newest: newest.name.stem, words: Set(words(fixed)))
+    }
+
+    /// The first rule that at least two members show and none contradicts:
+    /// the folder's year, the date's year (each with a constant offset),
+    /// the date's month, then a table by the date's month.
+    private static func rule(for kind: Kind, _ observed: [(value: Int, member: Parsed)]) -> (Rule?, Int) {
+        guard kind != .number else { return (nil, 0) }
+        func agreed(_ offsets: [Int?]) -> (offset: Int, count: Int)? {
+            let known = offsets.compactMap { $0 }
+            guard known.count >= 2, Set(known).count == 1 else { return nil }
+            return (known[0], known.count)
+        }
+        let dates = observed.map(\.member.date)
+        if kind == .year {
+            if let found = agreed(observed.map { o in o.member.name.folderYear.map { o.value - $0 } }) {
+                return (.folderYear(offset: found.offset), found.count)
+            }
+            if let found = agreed(zip(observed, dates).map { o, d in d.map { o.value - $0.value.0 } }) {
+                return (.dateYear(offset: found.offset), found.count)
+            }
+        }
+        if kind == .month, let found = agreed(zip(observed, dates).map { o, d in d.map { o.value == $0.value.1 ? 0 : 1 } }),
+           found.offset == 0 {
+            return (.dateMonth, found.count)
+        }
+        // A table by month: only from dates that show their month.
+        var table: [Int: Int] = [:]
+        var count = 0
+        for (o, d) in zip(observed, dates) {
+            guard let d, d.shape.contains("m") || d.shape.contains("N") else { continue }
+            let month = d.value.1
+            let value = kind == .year ? o.value - d.value.0 : o.value
+            // A year a month's table gives is the date's year, or one next to it.
+            if kind == .year, abs(value) > 1 { return (nil, 0) }
+            if let known = table[month], known != value { return (nil, 0) }
+            table[month] = value
+            count += 1
+        }
+        // The table must be told by more than one member per entry on
+        // average, so that a part that varies freely is not taken for one.
+        guard count >= 2, count > table.count else { return (nil, 0) }
+        return (.byMonth(table), count)
     }
 
     /// Two slots alike up to which month names they use.
-    private static func sameNumbers(_ a: DateSlot, _ b: DateSlot) -> Bool {
+    static func sameNumbers(_ a: DateSlot, _ b: DateSlot) -> Bool {
         guard a.parts.count == b.parts.count else { return false }
         return zip(a.parts, b.parts).allSatisfy { pair in
             switch pair {
@@ -490,66 +689,71 @@ public struct NameFamily: Equatable, Sendable {
         return families.contains { $0 != self && !$0.ownWords(among: families).isDisjoint(with: present) }
     }
 
-    /// A number in a document that may fill a family's number slot.
-    public struct NumberCandidate: Equatable, Sendable {
-        /// The digits as they would stand in the name.
-        public var digits: String
+    /// A value in a document's text that may fill a part.
+    public struct Candidate: Equatable, Sendable {
+        public var kind: Kind
+        /// As it would stand in the name for a number; the year, the
+        /// quarter's digit, or the month's number otherwise.
+        public var value: String
         /// The text line it was found on.
         public var line: String
-        /// Whether it begins with the digits all members' numbers begin with.
-        public var sharesPrefix: Bool
+        /// A number: whether it begins with the digits all members' do.
+        public var sharesPrefix = false
     }
 
-    /// The numbers in `text` that may fill this family's number slot: runs
-    /// of digits of a length the members show (or shorter, where members pad
-    /// with zeros), those that share the most leading digits with the newest
-    /// member's number first.
-    public func numberCandidates(in text: String) -> [NumberCandidate] {
-        guard let slot = number else { return [] }
-        var found: [(candidate: NumberCandidate, shared: Int, order: Int)] = []
-        var seen: Set<String> = []
+    /// What `text` holds of a part's kind, in order of appearance (numbers:
+    /// those sharing the most leading digits with the newest member's
+    /// first). Numbers have a length the members show, or are shorter
+    /// where members pad with zeros; a year is not taken for a number
+    /// unless it begins like the members'.
+    public static func candidates(for part: Part, in text: String) -> [Candidate] {
+        var found: [(candidate: Candidate, rank: Int, order: Int)] = []
+        func add(_ value: String, _ line: Substring, rank: Int = 0, sharesPrefix: Bool = false) {
+            guard !found.contains(where: { $0.candidate.value == value }) else { return }
+            found.append((Candidate(kind: part.kind, value: value, line: line.trimmingCharacters(in: .whitespaces),
+                                    sharesPrefix: sharesPrefix), rank, found.count))
+        }
         for line in text.split(whereSeparator: \.isNewline) {
-            for match in line.matches(of: /\d+/) {
-                let start = match.range.lowerBound, end = match.range.upperBound
-                if start > line.startIndex, line[line.index(before: start)].isNumber { continue }
-                if end < line.endIndex, line[end].isNumber { continue }
-                var digits = String(match.output)
-                // Padded only where the run is as long as the members' numbers
-                // without their leading zeros.
-                let zeros = slot.prefix.prefix { $0 == "0" }.count
-                if slot.padded, let length = slot.lengths.first, digits.count < length, digits.count >= length - zeros {
-                    digits = String(repeating: "0", count: length - digits.count) + digits
+            switch part.kind {
+            case .number, .year:
+                for match in line.matches(of: /\d+/) {
+                    let start = match.range.lowerBound, end = match.range.upperBound
+                    if start > line.startIndex, line[line.index(before: start)].isNumber { continue }
+                    if end < line.endIndex, line[end].isNumber { continue }
+                    var digits = String(match.output)
+                    let isYear = digits.count == 4 && Int(digits).map { (1900...2100).contains($0) } == true
+                    if part.kind == .year {
+                        if isYear { add(digits, line) }
+                        continue
+                    }
+                    let zeros = part.prefix.prefix { $0 == "0" }.count
+                    if part.padded, let length = part.lengths.first, digits.count < length, digits.count >= length - zeros {
+                        digits = String(repeating: "0", count: length - digits.count) + digits
+                    }
+                    guard part.lengths.contains(digits.count) else { continue }
+                    if isYear, part.prefix.isEmpty || !digits.hasPrefix(part.prefix) { continue }
+                    add(digits, line, rank: zip(digits, part.newest).prefix { $0 == $1 }.count,
+                        sharesPrefix: !part.prefix.isEmpty && digits.hasPrefix(part.prefix))
                 }
-                guard slot.lengths.contains(digits.count) else { continue }
-                // A year is not taken for a number, unless it begins like the members'.
-                if digits.count == 4, let year = Int(digits), (1900...2100).contains(year),
-                   slot.prefix.isEmpty || !digits.hasPrefix(slot.prefix) { continue }
-                guard seen.insert(digits).inserted else { continue }
-                let shared = zip(digits, slot.newest).prefix { $0 == $1 }.count
-                let candidate = NumberCandidate(digits: digits, line: String(line).trimmingCharacters(in: .whitespaces),
-                                                sharesPrefix: !slot.prefix.isEmpty && digits.hasPrefix(slot.prefix))
-                found.append((candidate, shared, found.count))
+            case .quarter:
+                for match in line.matches(of: /(?i)\bQ\s?([1-4])\b|\b([1-4])(?:st|nd|rd|th)?\.?\s+(?:quarter|quartal)\b|\b(?:quarter|quartal)\s+([1-4])\b/) {
+                    if let digit = match.1 ?? match.2 ?? match.3 { add(String(digit), line) }
+                }
+            case .month:
+                for word in line.split(whereSeparator: { !$0.isLetter }) where word.count >= 3 && word.first!.isUppercase {
+                    if let month = DateSlot.month(String(word))?.month { add(String(month), line) }
+                }
             }
         }
-        return found.sorted { ($0.shared, -$0.order) > ($1.shared, -$1.order) }.map(\.candidate)
+        return found.sorted { ($0.rank, -$0.order) > ($1.rank, -$1.order) }.map(\.candidate)
     }
 
     /// The number the code takes without asking: the only candidate that
     /// shares the members' leading digits, where they share two or more.
-    public func evidentNumber(in candidates: [NumberCandidate]) -> String? {
-        guard let slot = number, slot.prefix.count >= 2 else { return nil }
-        let sharing = candidates.filter(\.sharesPrefix)
-        return sharing.count == 1 ? sharing[0].digits : nil
-    }
-
-    /// The months named in `text` (capitalized words, full or abbreviated,
-    /// in English or German), in order of first appearance.
-    public static func months(in text: String) -> [Int] {
-        var result: [Int] = []
-        for word in text.split(whereSeparator: { !$0.isLetter }) where word.count >= 3 && word.first!.isUppercase {
-            if let month = DateSlot.month(String(word))?.month, !result.contains(month) { result.append(month) }
-        }
-        return result
+    public func evidentNumber(in candidates: [Candidate]) -> String? {
+        guard let part = part(.number), part.prefix.count >= 2 else { return nil }
+        let sharing = candidates.filter { $0.kind == .number && $0.sharesPrefix }
+        return sharing.count == 1 ? sharing[0].value : nil
     }
 }
 
