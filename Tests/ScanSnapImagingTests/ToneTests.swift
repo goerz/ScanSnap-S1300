@@ -711,6 +711,21 @@ private func pencilNote() -> RasterPage {
         }
     }
 
+    /// The light share decides whether the light columns show as a line:
+    /// 3 percent does not, 8 percent does.
+    @Test func aLightColumnShowsFromFivePercent() throws {
+        let faint = ruledFrame(side: .front, lines: [], tint: [(500, [1.03, 1.03, 1.03])])
+        let strong = ruledFrame(side: .front, lines: [], tint: [(500, [1.08, 1.08, 1.08])])
+        for (raw, visible) in [(faint, false), (strong, true)] {
+            let outline = try #require(SheetDetector.detect(raw, side: .front))
+            let result = Streaks.repair(raw, outline: outline, side: .front).result
+            #expect(result.light == [500])
+            #expect(result.lightIsVisible == visible)
+            #expect(result.lightNote?.contains(visible ? "8 percent light" : "3 percent light") == true)
+            #expect(result.summary == "streaks corrected by gain at column 500 (\(visible ? "+8%" : "+3%"))")
+        }
+    }
+
     @Test func aCleanFrameIsLeftAlone() throws {
         let raw = frame(streaks: [])
         let outline = try #require(SheetDetector.detect(raw, side: .front))

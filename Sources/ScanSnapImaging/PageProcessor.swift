@@ -163,7 +163,10 @@ public struct PageProcessor: Sendable {
             raw = repaired.page
             streaks = repaired.result
             if let summary = repaired.result.summary { details.append(summary) }
-            if let note = repaired.result.lightNote { details.append(note) }
+            // Light columns that show as a line are warned about by the
+            // caller, once per run and head: the calibration, and with it
+            // the columns, stays for the batch.
+            if let note = repaired.result.lightNote, !repaired.result.lightIsVisible { details.append(note) }
         }
         // The front head's dark leading band and the back head's light
         // trailing band, corrected on the frame, where they lie along the

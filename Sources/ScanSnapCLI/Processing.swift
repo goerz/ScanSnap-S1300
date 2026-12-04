@@ -76,6 +76,10 @@ final class ProcessingQueue: @unchecked Sendable {
     private var finishedSheets: Set<Int> = []
     private var textOperationsByKey: [String: Operation] = [:]
     private var onChange: (@Sendable () -> Void)?
+    /// The heads whose light columns were warned about: the calibration
+    /// is per batch, so the same columns come back on every sheet, and
+    /// the warning is given at the first.
+    private var lightColumnsWarned: Set<Side> = []
 
     init(processor: PageProcessor, folder: URL, console: Console, recognition: Recognition? = nil,
          waitForFiles: @escaping @Sendable () -> Void = {}) {
@@ -255,6 +259,12 @@ final class ProcessingQueue: @unchecked Sendable {
             + String(format: ", faint %.4f", result.ink.faint))
         if let multifeed = result.multifeed {
             console.warning("\(name) may be two sheets fed together (\(multifeed)); the page is kept")
+        }
+        // Light columns that show as a line on plain paper; the processor
+        // gives fainter ones as a detail.
+        if let streaks = result.streaks, streaks.lightIsVisible, let note = streaks.lightNote {
+            let first = lock.withLock { lightColumnsWarned.insert(side).inserted }
+            if first { console.warning("\(name): \(note)") } else { console.detail("\(name): \(note)") }
         }
 
         var output = file

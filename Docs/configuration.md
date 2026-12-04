@@ -369,7 +369,7 @@ despeckle = 10
 
 Default: `true`. `true` or `false`.
 
-Repairs thin vertical streaks caused by dust on the scanner's glass or its white strip. A streak is repaired only when it shows both on the backing next to the sheet and, by the same amount, on the sheet's plain paper, so lines printed along the feed are never touched. A column that reads off by less than 30 percent is divided by its gain, which keeps print in the column; one further off is filled in from its neighbors. Cleaning the glass and the strip is the lasting fix.
+Repairs thin vertical streaks caused by dust on the scanner's glass or its white strip. A streak is repaired only when it shows both on the backing next to the sheet and, by the same amount, on the sheet's plain paper, so lines printed along the feed are never touched. A column that reads off by less than 30 percent is divided by its gain, which keeps print in the column; one further off is filled in from its neighbors. A column that reads 5 percent or more light gets a warning to clean the white strip, once per run for each head. Cleaning the glass and the strip is the lasting fix.
 
 ```toml
 streaks = false

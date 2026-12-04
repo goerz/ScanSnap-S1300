@@ -48,6 +48,10 @@ public enum Streaks {
         /// How light the lightest light column reads, or nil without one.
         public var lightShare: Double? { light.isEmpty ? nil : light.map { shares[$0] ?? 0 }.max() }
 
+        /// A light column reads light enough to show as a line on plain
+        /// paper.
+        public var lightIsVisible: Bool { (lightShare ?? 0) >= visibleShare }
+
         /// "streaks corrected by gain at columns 512 (+6%), 513 (+14%);
         /// interpolated at column 900 (-41%)", or nil when nothing was
         /// repaired.
@@ -117,6 +121,8 @@ public enum Streaks {
     /// every channel, is corrected by its gain; one further off is dust
     /// that blocks the light, and is interpolated.
     static let maxGainShare = 0.3
+    /// A light column this much lighter than the paper shows as a line.
+    public static let visibleShare = 0.05
 
     public static func repair(_ frame: RasterPage, outline: SheetOutline, side: Side)
         -> (page: RasterPage, result: Result) {

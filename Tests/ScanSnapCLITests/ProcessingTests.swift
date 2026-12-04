@@ -61,6 +61,62 @@ private func frame(blank: Bool) -> RasterPage {
     }
 }
 
+/// A 100 dpi frame of `side` like `frame(blank:)`, with the backing before
+/// the sheet on the front and after it on the back, and column `light`
+/// scaled by `factor` over the whole frame, as a wrong gain from the
+/// calibration leaves it.
+private func frame(side: Side, light: Int, factor: Double) -> RasterPage {
+    let width = 900, height = 1250
+    let top = side == .front ? 120 : 0, bottom = top + 1100
+    var pixels = [UInt8](repeating: 180, count: width * height)
+    for y in 0..<height {
+        for x in 0..<width {
+            let onSheet = y >= top && y < bottom && x >= 25 && x < 875
+            var v = onSheet ? 230.0 : 180
+            if onSheet && y > top + 300 && y < top + 700 && x > 100 && x < 700 && y % 30 < 8 { v = 40 }
+            if x == light { v *= factor }
+            pixels[y * width + x] = UInt8(min(255, v.rounded()))
+        }
+    }
+    return RasterPage(kind: .gray, width: width, height: height, resolution: 100, pixels: pixels)
+}
+
+@Suite struct LightColumnWarning {
+    /// Columns read light by the calibration come back on every sheet of
+    /// the batch: one that shows (8 percent) is a warning at the first
+    /// sheet of each head, and a detail after it; one that does not (3
+    /// percent) is a detail only.
+    @Test func aVisibleLightColumnIsWarnedAboutOncePerHead() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "scansnap-light-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let settings = try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: []).settings
+        var page = settings.page
+        page.rotate = .degrees(0)
+        page.rotateBack = .degrees(0)
+        let capture = Capture()
+        let queue = ProcessingQueue(processor: PageProcessor(page: page, calibration: .none, orientation: nil, image: settings.image),
+                                    folder: folder, console: Console(level: .verbose, sink: capture, isTerminal: false))
+        for sheet in 1...2 {
+            var pages: [(side: Side, file: URL, resolution: Int)] = []
+            for (side, light, factor) in [(Side.front, 400, 1.08), (.back, 300, 1.03)] {
+                let file = folder.appending(path: SessionFolder.fileName(sheet: sheet, side: side))
+                try ProcessingQueue.writePPM(frame(side: side, light: light, factor: factor), to: file)
+                pages.append((side, file, 100))
+            }
+            queue.submit(sheet: sheet, pages: pages)
+        }
+        _ = await queue.finish(order: .normal, blank: .keep, sides: .duplex)
+        let lines = capture.text.split(separator: "\n")
+        let front = lines.filter { $0.contains("column 400 reads 8 percent light") }
+        let back = lines.filter { $0.contains("column 300 reads 3 percent light") }
+        #expect(front.count == 2 && back.count == 2)
+        #expect(front.filter { $0.hasPrefix("scansnap: warning: ") }.count == 1)
+        #expect(back.allSatisfy { !$0.contains("warning") })
+        #expect(lines.filter { $0.contains("streaks corrected by gain at column 400 (+8%)") }.count == 2)
+    }
+}
+
 private func path(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false).trimmingCharacters(in: ["/"]) }
 
 @Suite struct ReprocessFromAFile {
