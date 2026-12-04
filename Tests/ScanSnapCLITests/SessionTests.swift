@@ -39,7 +39,7 @@ final class SimulatedBus: @unchecked Sendable {
 /// Runs a session against `bus` while `drive` acts on it, and returns how it
 /// ended, what it printed, and the folder root.
 private func runSession(
-    _ bus: SimulatedBus, once: Bool = false, arguments: [String] = [],
+    _ bus: SimulatedBus, once: Bool = false, arguments: [String] = [], environment: DeviceEnvironment? = nil,
     drive: @escaping @Sendable (Session, Capture) async throws -> Void
 ) async throws -> (outcome: SessionMachine.Outcome, output: String, session: Session, root: URL, log: Capture) {
     let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-session-\(UUID().uuidString)")
@@ -54,7 +54,7 @@ private func runSession(
     options.environment = [:]
     options.proposal = { pages, _ in "doc-\(pages).pdf" }
     let session = Session(settings: resolved.settings, console: console, options: options,
-                          settingsTOML: resolved.renderTOML(), devices: bus.environment)
+                          settingsTOML: resolved.renderTOML(), devices: environment ?? bus.environment)
     let driver = Task {
         do {
             try await drive(session, capture)
@@ -269,6 +269,40 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         try await answer.value
         #expect(out.snapshot.contains("warning: the directory \(result.root.appending(path: "no-such-dir").path) does not exist"))
         #expect(stdout.snapshot == result.root.appending(path: "letter.png").path + "\n")
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func aScannerHeldByAnotherRunFailsWithoutASession() async throws {
+        let sim = try simulator(sheets: 1)
+        let held = SimulatedBus(sim)
+        let message = OpenError.busy(owner: "scansnap").description
+        let busy = DeviceEnvironment(
+            isPresent: { true },
+            watch: {
+                AsyncStream { continuation in
+                    continuation.yield(.arrived(ScannerConnection(
+                        open: { _ throws(DeviceError) -> any USBTransport in throw .transport(.failed(message)) },
+                        release: { held.released.add(1, ordering: .sequentiallyConsistent) })))
+                }
+            },
+            firmware: held.environment.firmware
+        )
+        let result = try await runSession(SimulatedBus(sim), environment: busy) { _, _ in }
+        guard case let .failed(reason) = result.outcome else {
+            Issue.record("expected a failure, got \(result.outcome)")
+            return
+        }
+        #expect(reason.contains("the scanner is in use by another program (scansnap). Quit it and try again"))
+        #expect(held.released.load(ordering: .sequentiallyConsistent) == 1)
+        #expect(result.session.pageFiles.isEmpty)
+        do {
+            try await ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
+                                               console: Console(level: .quiet, sink: Capture()), stdout: Capture())
+            Issue.record("a held scanner must not exit 0")
+        } catch let error as ExitError {
+            #expect(error.status == .error)
+        }
+        #expect(sim.sheetsInChute == 1, "the other run's paper is not touched")
         try? FileManager.default.removeItem(at: result.root)
     }
 

@@ -223,7 +223,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
 
     /// The run, with the configuration (profiles, names.toml, sizes.toml,
     /// calibration) from `configDirectory`.
-    mutating func run(configDirectory: URL) async throws {
+    mutating func run(configDirectory: URL, sessionRoot: URL = SessionFolder.defaultRoot) async throws {
         let store = ProfileStore(
             configDirectory: configDirectory,
             workingDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
@@ -231,7 +231,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         guard let resolved = try execute(store: store, stdout: StandardOutput.shared) else { return }
         let console = Console(level: quiet ? .quiet : verbose ? .verbose : .normal)
         let settings = resolved.settings
-        let root = SessionFolder.defaultRoot
+        let root = sessionRoot
 
         let cwd = URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
         var finisher = Finisher(settings: settings, output: output, formatIsFixed: format != nil,

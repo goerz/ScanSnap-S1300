@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import Testing
+@testable import ScanSnapCLI
+@testable import ScanSnapCore
+
+/// Failures around a session's raw pages: whatever goes wrong, the raw pages
+/// stay, nothing is saved under the final name, and the exit status is not 0.
+@Suite struct FailuresOfReprocessing {
+    /// A session folder with two duplex sheets of plain white pages, the
+    /// folder root, a configuration directory, and an output directory, all
+    /// in one temporary folder.
+    private func session() throws -> (folder: URL, root: URL, config: URL, output: URL, base: URL) {
+        let base = FileManager.default.temporaryDirectory.appending(path: "scansnap-failures-\(UUID().uuidString)")
+        let root = base.appending(path: "sessions")
+        let config = base.appending(path: "config")
+        let output = base.appending(path: "out")
+        for url in [config, output] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        let folder = try SessionFolder.create(root: root, settingsTOML: "")
+        folder.describe(["resolution": .integer(150)])
+        for number in 1...2 {
+            let pages: [(side: Side, page: PageBuffer)] = [Side.front, .back].map { side in
+                let page = PageBuffer(width: 200, capacity: 150)
+                page.height = 150
+                for y in 0..<150 { let row = page.row(y); for i in 0..<(200 * 3) { row[i] = 240 } }
+                return (side: side, page: page)
+            }
+            folder.add(ScannedSheet(number: number, pages: pages, linesRead: 150, linesReported: 150, blocks: 1, seconds: 0),
+                       batch: 1, resolution: 150)
+        }
+        #expect(folder.waitUntilWritten().isEmpty)
+        folder.unlock()
+        return (folder.url, root, config, output, base)
+    }
+
+    private func reprocess(_ s: (folder: URL, root: URL, config: URL, output: URL, base: URL)) async -> Int32 {
+        await CLI.run(["--reprocess", s.folder.path, "-d", s.output.path, "-n", "doc", "--raw", "--no-ocr", "--quiet"],
+                      configDirectory: s.config, sessionRoot: s.root)
+    }
+
+    private func contents(_ url: URL) -> [String: Data] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        return Dictionary(uniqueKeysWithValues: names.map { ($0, (try? Data(contentsOf: url.appending(path: $0))) ?? Data()) })
+    }
+
+    @Test func anIntactSessionIsSaved() async throws {
+        let s = try session()
+        defer { try? FileManager.default.removeItem(at: s.base) }
+        #expect(await reprocess(s) == 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: s.output.path) == ["doc.pdf"])
+    }
+
+    @Test(arguments: ["missing", "cut short", "too long"])
+    func aDamagedRawPageStopsBeforeAnythingIsSaved(damage: String) async throws {
+        let s = try session()
+        defer { try? FileManager.default.removeItem(at: s.base) }
+        let page = s.folder.appending(path: "sheet-002-front.ppm")
+        switch damage {
+        case "missing": try FileManager.default.removeItem(at: page)
+        case "cut short": try Data(try Data(contentsOf: page).prefix(1000)).write(to: page)
+        default: try (Data(contentsOf: page) + Data([0])).write(to: page)
+        }
+        let before = contents(s.folder)
+        #expect(await reprocess(s) == ExitStatus.error.rawValue)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: s.output.path).isEmpty)
+        #expect(contents(s.folder) == before, "the session folder is left as it was")
+        // The error names the page.
+        do {
+            _ = try SessionRecord.read(s.folder)
+            Issue.record("a damaged session must not read")
+        } catch {
+            #expect(error.message.hasPrefix(page.path + (damage == "missing" ? " is missing" : " has ")))
+        }
+    }
+}
