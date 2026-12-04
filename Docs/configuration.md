@@ -88,7 +88,7 @@ The file is read at every start. A wrong line stops the run with an error that n
 
 ### Keys that are not built yet
 
-One key describes a feature that is planned but not built: `page.dewarp`. It accepts only its default, so a profile can state it, but any other value is refused with "not implemented yet". `--show-config` marks it.
+No key describes a feature that is planned but not built at present. Such a key accepts only its default, so a profile can state it, but any other value is refused with "not implemented yet", and `--show-config` marks it.
 
 ## Top level
 
@@ -218,9 +218,17 @@ deskew = "edges"
 
 ### `page.dewarp`
 
-Default: `false`. Not built yet: only `false` is accepted.
+Default: `false`. `true` or `false`.
 
-Will correct a slant that changes along the sheet, from an uneven feed. Measured side edges bend by at most 0.2 mm on this scanner, so it has a low priority.
+Straightens side edges that bend or drift along the sheet, from an uneven feed. A sheet-fed scan is distorted along the feed only: each scan line is a straight line across the sheet, but the sheet can slide sideways a little as it goes through, most at the start. With `true`, both side edges are traced from corner to corner and smoothed, and each row of the scan is shifted sideways by the bend that both edges share, so that the edges come out straight. This is part of the one resampling that also deskews and crops the page, so the image is not interpolated twice, and the page keeps its size.
+
+A bend that only one edge shows (a worn or torn edge), or a sheet that reads slightly narrower near its ends, moves nothing. A sheet as wide as the scan, which shows no side edge, goes by its top and bottom edges instead: a difference between their angles is taken as a turn of the sheet during the feed, spread evenly along it, and the rows are turned to match. When the edges are not traced well enough (too few points, points that scatter, a bend or a turn larger than a feed plausibly gives, or only one side edge), the page is only deskewed. With `-v`, each page says what the dewarp found and did.
+
+The side edges of this scanner's scans bend by at most about 0.2 mm (2.5 pixels at 300 dpi), so the gain is small, and the dewarp costs about 20 milliseconds per page.
+
+```toml
+dewarp = true
+```
 
 ### `page.rotate`
 

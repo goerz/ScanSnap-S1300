@@ -247,30 +247,15 @@ template = "{date}_Receipt_{sender}"
         #expect(values.count == Schema.keys.count)
     }
 
-    @Test func unbuiltKeysAcceptOnlyTheirDefault() throws {
-        let fromLine = try #require(throws: SettingsError.self) {
-            try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: [
-                Override(path: "page.dewarp", value: .bool(true), option: "--set"),
-            ])
+    @Test func dewarpTakesBothValues() throws {
+        for value in [true, false] {
+            let r = try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["page.dewarp": .bool(value)]),
+                                                 overrides: [])
+            #expect(r.settings.page.dewarp == value)
+            #expect(r.renderTOML().split(separator: "\n").first { $0.hasPrefix("dewarp = \(value)") }?
+                .hasSuffix("Allowed: true or false") == true)
         }
-        #expect(fromLine.origin == "--set" && fromLine.key == "page.dewarp")
-        #expect(fromLine.problem.message.contains("not implemented yet"))
-        let fromProfile = try #require(throws: SettingsError.self) {
-            try ResolvedSettings.resolve(profile: Profile(name: "p", path: "/x/p.toml", values: ["page.dewarp": .bool(true)]),
-                                         overrides: [])
-        }
-        #expect(fromProfile.origin == "/x/p.toml" && fromProfile.key == "page.dewarp")
-        #expect(throws: SettingsError.self) {
-            try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["page.dewarp": .bool(true)]),
-                                         overrides: [])
-        }
-        // The default, stated, is fine, and --show-config marks the key.
-        let r = try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["page.dewarp": .bool(false)]),
-                                             overrides: [])
-        let text = r.renderTOML()
-        for key in ["dewarp = false"] {
-            #expect(text.split(separator: "\n").first { $0.hasPrefix(key) }?.hasSuffix("Not implemented yet") == true)
-        }
+        #expect(Schema.notImplemented.isEmpty)
     }
 }
 

@@ -20,7 +20,7 @@ extension Schema {
         "page.snap_tolerance": "How far a found sheet may be from a snap size and still snap to it.",
         "page.crop": "Crop to the sheet; false keeps the full scan width with the gray backing.",
         "page.deskew": "Straighten the page by its edges, its text lines, or both.",
-        "page.dewarp": "Correct skew that changes along the sheet. Not built yet.",
+        "page.dewarp": "Straighten side edges that bend or drift along the sheet, from an uneven feed.",
         "page.rotate": "Turn the page upright: auto from the text, or a fixed clockwise angle.",
         "page.rotate_back": "The same for the backs, for originals bound on the short edge.",
         "page.blank": "Which blank pages to leave out: auto decides single- or double-sided for the document.",
