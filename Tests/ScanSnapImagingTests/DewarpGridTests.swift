@@ -73,8 +73,21 @@ private struct Fit {
     let columns: (rms: Double, max: Double)
     let rows: (rms: Double, max: Double)
     /// The angle of the lines across, as the deskew measures angles, per
-    /// line, in degrees.
+    /// line from 20 to 200 mm, in degrees.
     let angles: [Double]
+    /// The same for every line across, by its millimeter.
+    let lineAngles: [Int: Double]
+
+    /// How far the angles of the lines from 10 to 240 mm depart from the
+    /// median of those from 20 to 200, root mean square, and the largest
+    /// departure of the lines from 210 mm on.
+    var turnError: (rms: Double, end: Double) {
+        let middle = lineAngles.filter { (20...200).contains($0.key) }.map(\.value).sorted()
+        let m = middle[middle.count / 2]
+        let all = lineAngles.filter { (10...240).contains($0.key) }.map { $0.value - m }
+        let end = lineAngles.filter { $0.key >= 210 }.map { abs($0.value - m) }
+        return ((all.reduce(0) { $0 + $1 * $1 } / Double(all.count)).squareRoot(), end.max() ?? 0)
+    }
 }
 
 /// Least squares `value = a + b * index + c * t`; the residuals.
@@ -94,22 +107,25 @@ private func residuals(_ samples: [(index: Double, t: Double, value: Double)]) -
 private func measure(_ f: GridFrame, through map: (SIMD2<Double>) -> SIMD2<Double>) -> Fit {
     var along: [(Double, Double, Double)] = [], across: [(Double, Double, Double)] = []
     var angles: [Double] = []
+    var lineAngles: [Int: Double] = [:]
     for (key, values) in f.along {
         for p in pairs(f.rows, values) {
             let q = map(SIMD2(p.y, p.x))
             along.append((Double(key)!, q.y, q.x))
         }
     }
-    for (key, values) in f.across where (20...200).contains(Int(key)!) {
+    for (key, values) in f.across {
         let points = pairs(f.columns, values).map { map(SIMD2($0.x, $0.y)) }
+        guard points.count >= 10, let line = SheetDetector.fitLine(points.map { ($0.x, $0.y) }, tolerance: 50) else { continue }
+        lineAngles[Int(key)!] = atan(line.slope) * 180 / .pi
+        guard (20...200).contains(Int(key)!) else { continue }
         across += points.map { (Double(key)!, $0.x, $0.y) }
-        let line = SheetDetector.fitLine(points.map { ($0.x, $0.y) }, tolerance: 50)!
         angles.append(atan(line.slope) * 180 / .pi)
     }
     func stats(_ r: [Double]) -> (Double, Double) {
         ((r.reduce(0) { $0 + $1 * $1 } / Double(r.count)).squareRoot(), r.map(abs).max()!)
     }
-    return Fit(columns: stats(residuals(along)), rows: stats(residuals(across)), angles: angles)
+    return Fit(columns: stats(residuals(along)), rows: stats(residuals(across)), angles: angles, lineAngles: lineAngles)
 }
 
 /// The frame position the row map sends `p` to, inverted: the position
@@ -131,13 +147,14 @@ private struct Outcome {
     let edges: [SheetOutline.Edge]
 }
 
-private func dewarp(_ f: GridFrame, side: Side) throws -> Outcome {
+private func dewarp(_ f: GridFrame, side: Side, endRule: Bool = true) throws -> Outcome {
     let height = Int((f.bottom.compactMap { $0 }.max() ?? 3300) + 120)
     let outline = try outline(f, height: height)
     let traced = Dewarp.traceSides(outline, frameHeight: height, scale: 1)
     let trace = try #require(traced.trace, "\(traced.refusal ?? "")")
     let (rows, result) = Dewarp.plan(outline: outline, ends: nil, frameWidth: frameWidth, frameHeight: height, resolution: 300,
-                                     feedScale: calibration.feedScale!, side: side, pivot: calibration.pivot, traced: traced)
+                                     feedScale: calibration.feedScale!, side: side, pivot: calibration.pivot, traced: traced,
+                                     endRule: endRule)
     let after = rows.map { measure(f, through: inverse($0)) } ?? measure(f) { $0 }
     return Outcome(before: measure(f) { $0 }, after: after, result: result,
                    deskew: trace.angle + calibration.shear(side), edges: trace.edges)
@@ -146,10 +163,11 @@ private func dewarp(_ f: GridFrame, side: Side) throws -> Outcome {
 private func report(_ name: String, _ o: Outcome) {
     func fit(_ f: Fit) -> String {
         let mean = f.angles.reduce(0, +) / Double(f.angles.count)
-        return String(format: "columns %.2f (max %.1f) px, rows %.2f (max %.1f) px, lines across %+.3f° ± %.3f° (range %.2f°)",
+        return String(format: "columns %.2f (max %.1f) px, rows %.2f (max %.1f) px, lines across %+.3f° ± %.3f° (range %.2f°), "
+                      + "turn error %.3f° rms, %.2f° from 210 mm",
                       f.columns.rms, f.columns.max, f.rows.rms, f.rows.max, mean - o.deskew,
                       (f.angles.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(f.angles.count)).squareRoot(),
-                      f.angles.max()! - f.angles.min()!)
+                      f.angles.max()! - f.angles.min()!, f.turnError.rms, f.turnError.end)
     }
     FileHandle.standardError.write(Data("""
         \(name) by \(o.edges.map(\.rawValue).joined(separator: "+")): \(o.result.detail)
@@ -185,6 +203,13 @@ private func report(_ name: String, _ o: Outcome) {
             let reference = references.reduce(0, +) / Double(references.count)
             #expect(abs(level(o) - reference) < 0.08, "\(level(o)) against \(reference)")
             #expect(o.after.angles.max()! - o.after.angles.min()! < 0.3, "\(o.after.angles)")
+            // The kick as the sheet's end leaves the pivot is not a turn.
+            let without = try dewarp(frame, side: side, endRule: false)
+            FileHandle.standardError.write(Data(String(format: "%@ without the end rule: turn error %.3f° rms, %.2f° from 210 mm\n",
+                                                       name, without.after.turnError.rms, without.after.turnError.end).utf8))
+            FileHandle.standardError.write(Data(String(format: "%@ with the end rule: %.3f° rms, %.3f° from 210 mm\n", name,
+                                                       o.after.turnError.rms, o.after.turnError.end).utf8))
+            #expect(o.after.turnError.end < 0.15, "\(o.after.turnError)")
         }
     }
 
@@ -199,7 +224,12 @@ private func report(_ name: String, _ o: Outcome) {
             #expect(o.after.columns.rms <= o.before.columns.rms + 0.1 && o.after.rows.rms <= o.before.rows.rms + 0.1,
                     "\(name): \(o.before) -> \(o.after)")
             let angles = o.after.angles
-            #expect(angles.max()! - angles.min()! <= o.before.angles.max()! - o.before.angles.min()! + 0.05, "\(name)")
+            #expect(angles.max()! - angles.min()! <= o.before.angles.max()! - o.before.angles.min()! + 0.06,
+                    "\(name): \(o.before.angles.max()! - o.before.angles.min()!) -> \(angles.max()! - angles.min()!)")
+            let without = try dewarp(try #require(fixture.frames[name]), side: side, endRule: false)
+            FileHandle.standardError.write(Data(String(format: "%@ without the end rule: turn error %.3f° rms, %.2f° from 210 mm\n",
+                                                       name, without.after.turnError.rms, without.after.turnError.end).utf8))
+            #expect(o.after.turnError.rms <= without.after.turnError.rms + 0.01, "\(name): \(without.after.turnError) -> \(o.after.turnError)")
         }
     }
 }

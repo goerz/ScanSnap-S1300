@@ -37,10 +37,11 @@ import ScanSnapCore
 
 public enum Dewarp {
     /// Knots of the smoothing spline are this far apart along the feed at
-    /// 300 dpi and above, further below (and at most 16 intervals). On the
-    /// grid fed crooked, 25 mm smoothed away a third of the turn; 15 mm
-    /// follows it, and changes nothing on sheets fed straight.
-    static let knotSpacingMM = 15.0
+    /// 300 dpi (at most 40 intervals), and as many pixels apart below. On
+    /// the grid fed crooked, the sheet still turned by 0.5° in its last
+    /// 50 mm, which 15 mm knots smoothed away; 8 mm follows it. On sheets
+    /// fed straight, closer knots also follow more of the edges' noise.
+    static let knotSpacingMM = 8.0
     /// The weight of the spline's roughness penalty, per point in a knot
     /// interval.
     static let smoothing = 0.5
@@ -73,6 +74,10 @@ public enum Dewarp {
     /// A side edge must be traced over this share of the sheet's length to
     /// be used.
     static let minimumCoverage = 0.8
+    /// The turn is not read from the edge in the last stretch of the sheet
+    /// before its end leaves the pivot, plus this many knot spacings: there
+    /// the path gets a kick that is not a turn (see `fromSides`).
+    static let endMarginKnots = 2.0
 
     /// What the dewarp found and did, for the -v details.
     public struct Result: Sendable {
@@ -151,6 +156,11 @@ public enum Dewarp {
         let slope: Double
         /// The rows the used edges were traced over.
         let rows: ClosedRange<Double>
+        /// The row of the sheet's end (its bottom edge where the used edges
+        /// run), when it is in the frame.
+        let end: Double?
+        /// The knot spacing of the edge curves, in rows.
+        let spacing: Double
         /// Why an edge was set aside, for the details.
         let notes: [String]
 
@@ -168,9 +178,9 @@ public enum Dewarp {
         let sides = [SheetOutline.Edge.left, .right].filter { outline.edges[$0] != nil && !outline.borrowed.contains($0) }
         guard !sides.isEmpty else { return (nil, nil) }
         // Below 300 dpi the points' rounding to whole pixels is the noise,
-        // and knots as close as at 300 dpi would follow it (26 mm at 100
-        // dpi).
-        let spacing = knotSpacingMM / 25.4 * 300 * scale / min(1, scale).squareRoot()
+        // and knots as close as at 300 dpi would follow it: the spacing in
+        // pixels stays (24 mm at 100 dpi).
+        let spacing = knotSpacingMM / 25.4 * 300 * max(1, scale)
         var usable: [(edge: SheetOutline.Edge, line: EdgeLine, departure: [Double], rows: ClosedRange<Double>)] = []
         var reasons: [String] = []
         for edge in sides {
@@ -236,16 +246,28 @@ public enum Dewarp {
             let hi = min(frameHeight, Int(min(usable[0].rows.upperBound, usable[1].rows.upperBound)))
             let disagreement = lo < hi ? (lo..<hi).map { abs(usable[0].departure[$0] - usable[1].departure[$0]) }.max() ?? 0 : 0
             if disagreement > maximumDisagreement * scale {
-                return (nil, String(format: "the two side edges bend differently, by up to %.1f px", disagreement))
+                // A sheet moves as a whole, so one edge is damaged (torn,
+                // folded, worn): the one that departs more from its
+                // straight line, which is set aside.
+                func bend(_ k: Int) -> Double {
+                    (lo..<hi).reduce(0) { $0 + usable[k].departure[$1] * usable[k].departure[$1] }
+                }
+                let damaged = bend(0) > bend(1) ? 0 : 1
+                reasons.append(String(format: "the two side edges bend differently, by up to %.1f px, and the %@ edge more",
+                                      disagreement, usable[damaged].edge.rawValue))
+                usable.remove(at: damaged)
             }
         }
         let n = Double(usable.count)
         let departure = (0..<frameHeight).map { i in usable.reduce(0) { $0 + $1.departure[i] } / n }
         let column = (0..<frameHeight).map { i in usable.reduce(0) { $0 + $1.line.value(at: Double(i)) } / n }
         let rows = usable.map(\.rows.lowerBound).min()!...usable.map(\.rows.upperBound).max()!
+        let middle = column[frameHeight / 2]
+        let end = outline.edges[.bottom].map { $0.value(at: middle) }
         let notes = reasons.map { "\($0), so it is not used" }
         return (SideTrace(edges: usable.map(\.edge), departure: departure, column: column,
-                          slope: usable.reduce(0) { $0 + $1.line.slope } / n, rows: rows, notes: notes), nil)
+                          slope: usable.reduce(0) { $0 + $1.line.slope } / n, rows: rows, end: end, spacing: spacing,
+                          notes: notes), nil)
     }
 
     /// Plans the correction of one side. `outline` is the side's outline
@@ -256,12 +278,13 @@ public enum Dewarp {
     /// them; `traced` is `traceSides` when already done.
     static func plan(outline: SheetOutline?, ends: SheetOutline?, frameWidth: Int, frameHeight: Int,
                      resolution: Int, feedScale: Double, side: Side = .front, pivot: FeedPivot = .s1300,
-                     level: Bool = false, traced: (trace: SideTrace?, refusal: String?)? = nil) -> (rows: RowMap?, result: Result) {
+                     level: Bool = false, traced: (trace: SideTrace?, refusal: String?)? = nil,
+                     endRule: Bool = true) -> (rows: RowMap?, result: Result) {
         let scale = Double(resolution) / 300
         let sides = traced ?? traceSides(outline, frameHeight: frameHeight, scale: scale)
         if let trace = sides.trace {
             return fromSides(trace, frameWidth: frameWidth, frameHeight: frameHeight, resolution: resolution,
-                             feedScale: feedScale, side: side, pivot: pivot, level: level)
+                             feedScale: feedScale, side: side, pivot: pivot, level: level, endRule: endRule)
         }
         if let refusal = sides.refusal {
             return (nil, Result(outcome: .refused, source: "side edges", shift: 0, turn: 0,
@@ -281,7 +304,7 @@ public enum Dewarp {
     /// sideways path, and tilted back by the turn that the path gives
     /// through the pivot model, about the pivot's column.
     static func fromSides(_ trace: SideTrace, frameWidth: Int, frameHeight: Int, resolution: Int, feedScale k: Double,
-                          side: Side, pivot: FeedPivot, level: Bool) -> (rows: RowMap?, result: Result) {
+                          side: Side, pivot: FeedPivot, level: Bool, endRule: Bool = true) -> (rows: RowMap?, result: Result) {
         let scale = Double(resolution) / 300
         let n = frameHeight
         let d = trace.departure
@@ -294,10 +317,46 @@ public enum Dewarp {
         // θ - l θ' = path, from the end toward the start; beyond the
         // traced rows the path's slope is constant, and so is θ.
         let l = pivot.distance(side) * Double(resolution) / 25.4 * k
+        // When the sheet's end leaves the pivot, its path gets a kick that
+        // nothing turns back (on the grid, a change of slope by 0.2 to 0.6°
+        // some 250 to 300 rows before a front's end), and the model would
+        // read it as a turn that reaches back two to three pivot distances.
+        // So the turn is read only up to a cut that far before the end,
+        // and held after it; the shift keeps the whole path, which is real
+        // movement. At the cut the angle is not known: the solution from
+        // any start there, plus c exp((y - cut) / l), solves the equation
+        // too, and c makes the angle smoothest (least squares on its second
+        // differences) over the last five pivot distances before the cut.
+        let lo = max(0, Int(trace.rows.lowerBound))
+        var cut = n - 1
+        if endRule, l > 0, let end = trace.end, end < Double(n) {
+            cut = max(0, min(n - 1, Int((end - l - endMarginKnots * trace.spacing).rounded())))
+        }
         var turn = path
         if l > 0 {
             let a = 1 - exp(-1 / l)
-            for i in stride(from: n - 2, through: 0, by: -1) { turn[i] = a * path[i] + (1 - a) * turn[i + 1] }
+            for i in cut..<n { turn[i] = path[cut] }
+            for i in stride(from: cut - 1, through: 0, by: -1) { turn[i] = a * path[i] + (1 - a) * turn[i + 1] }
+        }
+        if cut < n - 1 {
+            if cut - lo < Int(2 * l) {
+                // Too short a stretch before the cut to tell a turn from the
+                // start of the feed: no turn.
+                turn = [Double](repeating: 0, count: n)
+            } else {
+                let h = (0..<n).map { $0 <= cut ? exp(Double($0 - cut) / l) : 1 }
+                let first = max(lo, cut - Int(5 * l))
+                var num = 0.0, den = 0.0
+                for i in (first + 1)..<cut {
+                    let dt = turn[i - 1] - 2 * turn[i] + turn[i + 1], dh = h[i - 1] - 2 * h[i] + h[i + 1]
+                    num += dt * dh
+                    den += dh * dh
+                }
+                if den > 0 {
+                    let c = num / den
+                    turn = zip(turn, h).map { $0 - c * $1 }
+                }
+            }
         }
         if level {
             let lo = max(0, Int(trace.rows.lowerBound)), hi = min(n, Int(trace.rows.upperBound) + 1)
@@ -433,7 +492,7 @@ struct EdgeCurve {
         let sorted = points.sorted { $0.x < $1.x }
         guard let first = sorted.first?.x, let last = sorted.last?.x, last > first else { return nil }
         let span = last - first
-        let intervals = max(2, min(16, Int((span / spacing).rounded())))
+        let intervals = max(2, min(40, Int((span / spacing).rounded())))
         let h = span / Double(intervals)
         let m = intervals + 3
         let floor = 0.4 * max(1, scale)

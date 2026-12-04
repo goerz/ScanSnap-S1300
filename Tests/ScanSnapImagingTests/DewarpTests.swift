@@ -71,8 +71,10 @@ private struct PivotFeed {
     static let column = 450 + FeedPivot.s1300.offsetMM * 100 / 25.4
 }
 
-/// A turn of 0.4° and back over the sheet's length.
-private let turning = PivotFeed { y in 0.4 * .pi / 180 * sin(.pi * min(1, max(0, (y - 60) / 1100))) }
+/// A turn of 0.4° and back over the first two thirds of the sheet. (The
+/// dewarp does not read the turn from the last stretch before the sheet's
+/// end leaves the pivot, where a real feed kicks the path.)
+private let turning = PivotFeed { y in 0.4 * .pi / 180 * sin(.pi * min(1, max(0, (y - 60) / 740))) }
 
 private func settings(dewarp: Bool, crop: Bool = true) throws -> Settings.Page {
     var page = try defaultPage()
@@ -200,12 +202,14 @@ private func lines(_ page: RasterPage) -> (vertical: Double, horizontal: Double,
 
 @Suite struct DewarpGuard {
     /// A notch in one edge is not a movement of the sheet: the other edge
-    /// does not show it, so nothing moves.
+    /// does not show it, so the notched edge is set aside and nothing moves.
     @Test func aNotchedEdgeMovesNothing() throws {
         let raw = fedFrame(notch: { v in v > 400 && v < 750 ? 2.5 : 0 })
         let geometry = try plan(raw, try settings(dewarp: true))
         let result = try #require(geometry.dewarp)
         #expect(result.outcome != .corrected || result.shift < 0.5, "\(result.detail)")
+        #expect(result.source == "left edge" && result.detail.hasSuffix("and the right edge more, so it is not used"),
+                "\(result.detail)")
         #expect(lines(Resampler.resample(raw, geometry)).vertical < 0.5)
     }
 

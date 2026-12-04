@@ -104,7 +104,7 @@ func residualBend(_ page: RasterPage, side: Side, stretchMM: Double = 8.5) -> [S
                 report("\(name): bend left/right \(list(bendBefore)) -> \(list(bendAfter)) px; \(result.outcome.rawValue), "
                     + String(format: "rows shifted by up to %.2f px; detect %.3f -> %.3f s, plan and resample %.3f -> %.3f s",
                              result.shift, detectPlain, detectTraced, plainTime, dewarpTime))
-                if result.outcome != .corrected { report("  \(result.detail)") }
+                report("  \(result.detail)")
                 worstBefore = max(worstBefore, bendBefore.values.max() ?? 0)
                 worstAfter = max(worstAfter, bendAfter.values.max() ?? 0)
                 for (edge, b) in bendBefore { worstIncrease = max(worstIncrease, (bendAfter[edge] ?? b) - b) }
