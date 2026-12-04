@@ -172,7 +172,6 @@ public struct Saver: Sendable {
         var sidecars: [URL] = []
         for file in plan.files {
             let slice = Array(texts[file.pages])
-            let directory = file.url.deletingLastPathComponent()
             if plan.format == .pdf, slice.contains(where: { $0.map { !$0.isEmpty } ?? false }) {
                 let temporary = Self.temporary(for: file.url)
                 do throws(SaveError) {
