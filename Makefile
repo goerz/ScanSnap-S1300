@@ -13,9 +13,10 @@ CONFIG_DIR ?= $(HOME)/.config/scansnap
 # CONFIG_DIR/firmware, then in ScanSnap Manager.
 FIRMWARE ?=
 FIRMWARE_SEARCH = $(CONFIG_DIR)/firmware/1300_0C26.nal \
+	/Applications/ScanSnap/Sub/SSMagAdjust.app/Contents/Resources/Firmware/1300_0C26.nal \
 	/Applications/ScanSnap/ScanSnap\ Manager.app/Contents/Resources/Firmware/1300_0C26.nal
 EMBEDDED_FIRMWARE = Sources/ScanSnapFirmware/firmware.nal
-FIRMWARE_MD5 := 0132e3264bab0d64eb81b39b564fde6e
+FIRMWARE_SHA256 := d693c9150fb00442d3f33f103ffb028410cd3cc53cf3d6df0817fb9d596b17f3
 # Raw session folders for the imaging tests (personal documents, never in the
 # repository): a colon-separated list of directories.
 FIXTURES ?=
@@ -26,7 +27,7 @@ SHELL := /bin/bash
 # Tools; tests and local.mk can override them.
 SWIFT ?= swift
 INSTALL ?= install
-MD5 ?= md5 -q
+SHA256 ?= shasum -a 256
 SWIFTFLAGS ?=
 # SwiftPM caches Package.swift by its text; without this it would not see the
 # embedded firmware arrive or leave.
@@ -64,12 +65,12 @@ install: build ## Install scansnap into PREFIX/bin
 uninstall: ## Remove PREFIX/bin/scansnap; keep the configuration and firmware
 	rm -f "$(PREFIX)/bin/scansnap"
 
-firmware: ## Find 1300_0C26.nal (FIRMWARE, or the usual places), check its md5, and use it in builds and at runtime
+firmware: ## Find 1300_0C26.nal (FIRMWARE, or the usual places), check its SHA-256, and use it in builds and at runtime
 	@file="$(FIRMWARE)"; \
 	if [ -z "$$file" ]; then for f in $(FIRMWARE_SEARCH); do [ -f "$$f" ] && { file="$$f"; break; }; done; fi; \
 	[ -n "$$file" ] || { echo "no 1300_0C26.nal found; set FIRMWARE to its path (in local.mk or on the command line)" >&2; exit 1; }; \
-	sum=$$($(MD5) "$$file") || exit 1; \
-	if [ "$$sum" != "$(FIRMWARE_MD5)" ]; then echo "$$file: md5 $$sum, expected $(FIRMWARE_MD5)" >&2; exit 1; fi; \
+	sum=$$($(SHA256) "$$file" | cut -d' ' -f1) || exit 1; \
+	if [ "$$sum" != "$(FIRMWARE_SHA256)" ]; then echo "$$file: SHA-256 $$sum, expected $(FIRMWARE_SHA256)" >&2; exit 1; fi; \
 	echo "Using $$file"; \
 	$(INSTALL) -m 644 "$$file" "$(EMBEDDED_FIRMWARE)" && \
 	$(INSTALL) -d "$(CONFIG_DIR)/firmware" && \

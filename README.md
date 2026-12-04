@@ -18,13 +18,46 @@ make test            # unit tests, no scanner needed
 
 ## Firmware
 
-The S1300 has no firmware of its own: the computer uploads 64 KB to it every time it powers on. The file is `1300_0C26.nal` from ScanSnap Manager, and it is not part of this repository. Put it at
+The S1300 has no firmware of its own: the computer uploads 64 KB to it every time it powers on. The file is `1300_0C26.nal`, part of the manufacturer's ScanSnap Manager software. It is the manufacturer's copyrighted work, so this repository does not carry it. The right file is 65,793 bytes long with this SHA-256:
+
+```
+d693c9150fb00442d3f33f103ffb028410cd3cc53cf3d6df0817fb9d596b17f3  1300_0C26.nal
+```
+
+Check any copy with `shasum -a 256 1300_0C26.nal` before using it. The ways to get it, shortest first:
+
+1. **From an installed ScanSnap Manager.** If ScanSnap Manager is installed on the Mac, the file is at `/Applications/ScanSnap/Sub/SSMagAdjust.app/Contents/Resources/Firmware/1300_0C26.nal` (and a second copy in `/Applications/ScanSnap/ScanSnap Manager.app/Contents/Resources/Firmware/`). `make firmware` finds it there by itself.
+
+2. **From a community mirror.** The [scansnap-firmware](https://github.com/stevleibelt/scansnap-firmware) repository collects the firmware files of the ScanSnap models. It is not affiliated with the manufacturer or with this project; its copy was byte-identical to the one above when checked on 2026-12-03, but check the checksum yourself:
+
+   ```sh
+   curl -LO https://raw.githubusercontent.com/stevleibelt/scansnap-firmware/master/1300_0C26.nal
+   shasum -a 256 1300_0C26.nal
+   ```
+
+3. **From the manufacturer's last Mac installer.** The manufacturer no longer offers ScanSnap Manager for download, but the Internet Archive keeps the last Mac version, ScanSnap Manager V7.2L70 ([MacManagerV72L70WW.dmg](https://web.archive.org/web/20240822211750/https://origin.pfultd.com/downloads/IMAGE/driver/ss/inst/ix1500/m-software/MacManagerV72L70WW.dmg), 1,299,359,967 bytes, SHA-256 `e7b42b7708139baee513c52929c8a1c6a93f5061c97da2fcbbcc763b623e3491`, identical to the original). The firmware can be taken out of it without installing anything; this needs about 1.3 GB of temporary space and takes seconds:
+
+   ```sh
+   mkdir mnt work
+   hdiutil attach -nobrowse -readonly -mountpoint mnt MacManagerV72L70WW.dmg
+   cd work
+   xar -xf "../mnt/ScanSnap Manager.pkg" ScansnapManager.pkg/Payload
+   tar -xf ScansnapManager.pkg/Payload --strip-components 6 "./ScanSnap/ScanSnap Manager.app/Contents/Resources/Firmware/1300_0C26.nal"
+   cd .. && hdiutil detach mnt
+   shasum -a 256 work/1300_0C26.nal
+   ```
+
+   (The `xar` of macOS cannot write to a pipe, hence the two extraction steps.)
+
+4. **From the Windows software.** The Windows version of ScanSnap Manager contains the same file; the [SANE documentation for the epjitsu backend](http://www.sane-project.org/man/sane-epjitsu.5.html) describes that route. It has not been tried with this tool.
+
+Then put the file at
 
 ```
 ~/.config/scansnap/firmware/1300_0C26.nal
 ```
 
-or run `make firmware`, which finds the file there or in an installed ScanSnap Manager (or takes `FIRMWARE=/path/to/1300_0C26.nal`), checks it, and puts a copy into the source tree. Builds made after that carry the firmware inside the binary, so the installed tool needs no separate file. PFU's license does not allow passing the firmware on, so never publish or share such a binary; `make no-firmware` removes the copy again. The tool refuses any firmware whose md5 is not `0132e3264bab0d64eb81b39b564fde6e`.
+or run `make firmware`, which finds the file there or in an installed ScanSnap Manager (or takes `FIRMWARE=/path/to/1300_0C26.nal`), checks its SHA-256, and puts a copy into the source tree. Builds made after that carry the firmware inside the binary, so the installed tool needs no separate file. The manufacturer's license does not allow passing the firmware on, so never publish or share such a binary; `make no-firmware` removes the copy again. At runtime the tool refuses any firmware whose md5 is not `0132e3264bab0d64eb81b39b564fde6e` (the same file).
 
 ## A first scan
 
