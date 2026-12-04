@@ -164,9 +164,13 @@ public enum GeometryPlanner {
     ///   - outline: the detected sheet, or nil when no backing was visible.
     ///   - front: for a back side, the size of the front of the same sheet.
     ///   - rotation: clockwise quarter turns in degrees (0, 90, 180, 270).
+    ///   - textAngle: the angle of the text lines, when measured: used with
+    ///     `deskew = "text"`, and with "auto" where no sheet edge is found.
+    ///     Text lines are not sheared, so it is θ itself, like the top and
+    ///     bottom edges.
     public static func plan(outline: SheetOutline?, frameWidth: Int, frameHeight: Int, side: Side,
                             settings: Settings.Page, resolution: Int, calibration: GeometryCalibration,
-                            front: SheetSize? = nil, rotation: Int = 0) -> PageGeometry {
+                            front: SheetSize? = nil, rotation: Int = 0, textAngle: Double? = nil) -> PageGeometry {
         var notes: [String] = []
         let w = Double(frameWidth), h = Double(frameHeight)
         let pixelsPerMM = Double(resolution) / 25.4
@@ -179,15 +183,24 @@ public enum GeometryPlanner {
             shear = calibration.shear(side)
             let sides = [SheetOutline.Edge.left, .right].compactMap { outline?.angle($0) }
             let ends = [SheetOutline.Edge.top, .bottom].compactMap { outline?.angle($0) }
-            if !sides.isEmpty {
+            if settings.deskew == .text, let textAngle {
+                theta = textAngle
+                source = "text lines"
+            } else if !sides.isEmpty {
                 // The side edges show θ + φ, where φ = -shear.
                 theta = median(sides) + shear
                 source = sides.count == 2 ? "side edges" : "one side edge"
             } else if !ends.isEmpty {
                 theta = median(ends)
                 source = ends.count == 2 ? "top and bottom edges" : (outline?.edges[.top] != nil ? "top edge" : "bottom edge")
+            } else if let textAngle {
+                theta = textAngle
+                source = "text lines (no sheet edge found)"
             } else {
-                notes.append("no sheet edge found, so the page is not deskewed")
+                notes.append("no sheet edge and no clear text lines found, so the page is not deskewed")
+            }
+            if settings.deskew == .text, textAngle == nil, source != "none" {
+                notes.append("no clear text lines, so the page is deskewed by its edges")
             }
             if abs(theta) > maxAngle {
                 notes.append(String(format: "the sheet edges give an angle of %.1f°, too large to trust; not deskewed", theta))

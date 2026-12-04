@@ -127,6 +127,8 @@ public struct PageProcessor: Sendable {
         public let rotation: Int?
         /// The turn came from `page.rotate` or `page.rotate_back`.
         let fixed: Bool
+        /// The text lines' angle, where the deskew needs it.
+        var textAngle: Double? = nil
     }
 
     /// The outline of one side, when cropping or deskewing needs it.
@@ -193,8 +195,22 @@ public struct PageProcessor: Sendable {
                 rotation = 0
             }
         }
+        // The text lines, for `deskew = "text"`, and for "auto" where the
+        // sheet shows no edge. Measured on the frame turned upright, since
+        // a projection profile needs the lines across.
+        var textAngle: Double?
+        let edges = outline.map { o in SheetOutline.Edge.allCases.contains { o.angle($0) != nil } } ?? false
+        if page.deskew == .text || (page.deskew == .auto && !edges) {
+            let turned = rotation.map { raw.quarterTurned($0) } ?? raw
+            if let found = TextSkew.measure(turned), found.sharpness >= TextSkew.clearPeak, abs(found.angle) < 1.49 {
+                textAngle = found.angle
+                details.append(String(format: "text lines at %+.2f° (peak %.1f times the median)", found.angle, found.sharpness))
+            } else {
+                details.append("no clear text lines")
+            }
+        }
         return Analysis(side: side, original: original, raw: raw, outline: outline, band: band, streaks: streaks,
-                        details: details, rotation: rotation, fixed: fixed)
+                        details: details, rotation: rotation, fixed: fixed, textAngle: textAngle)
     }
 
     /// Both sides of a sheet up to their continuous-tone pages. The sides
@@ -246,7 +262,7 @@ public struct PageProcessor: Sendable {
         }
         let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: side,
                                             settings: page, resolution: raw.resolution, calibration: calibration,
-                                            front: front, rotation: rotation ?? 0)
+                                            front: front, rotation: rotation ?? 0, textAngle: analysis.textAngle)
         let identity = geometry.isIdentity(width: raw.width, height: raw.height)
         var tones = identity ? raw : Resampler.resample(raw, geometry)
         var background: Background.Result?

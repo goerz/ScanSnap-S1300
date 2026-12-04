@@ -487,3 +487,52 @@ private func trailingFrame(paper: (UInt8, UInt8, UInt8), excess: Double, pattern
         #expect(out.pixels == raw.pixels)
     }
 }
+
+/// The middle of a frame, without any of the sheet's edges.
+private func interior(_ page: RasterPage, x0: Int = 150, y0: Int = 250, x1: Int = 750, y1: Int = 950) -> RasterPage {
+    var pixels: [UInt8] = []
+    for y in y0..<y1 { pixels += page.pixels[(y * page.width + x0) * 3..<(y * page.width + x1) * 3] }
+    return RasterPage(kind: .rgb, width: x1 - x0, height: y1 - y0, resolution: page.resolution, pixels: pixels)
+}
+
+@Suite struct TextDeskew {
+    @Test func textLinesHaveAClearPeakAndNoiseHasNot() throws {
+        let lines = try #require(TextSkew.measure(interior(frame(theta: 0.6))))
+        #expect(abs(lines.angle - 0.6) < 0.05)
+        #expect(lines.sharpness >= TextSkew.clearPeak)
+        var state: UInt64 = 3
+        let noise = RasterPage(kind: .gray, width: 600, height: 600, resolution: 100, pixels: (0..<360_000).map { _ in
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return state >> 60 == 0 ? 40 : 230
+        })
+        if let flat = TextSkew.measure(noise) { #expect(flat.sharpness < TextSkew.clearPeak) }
+    }
+
+    @Test func aQuarterTurnMovesThePixels() {
+        let page = RasterPage(kind: .gray, width: 3, height: 2, resolution: 100, pixels: [1, 2, 3, 4, 5, 6])
+        #expect(page.quarterTurned(90).pixels == [4, 1, 5, 2, 6, 3] && page.quarterTurned(90).width == 2)
+        #expect(page.quarterTurned(180).pixels == [6, 5, 4, 3, 2, 1])
+        #expect(page.quarterTurned(270).pixels == [3, 6, 2, 5, 1, 4])
+    }
+
+    @Test func withoutEdgesTheTextLinesStraightenThePage() throws {
+        let raw = interior(frame(theta: 0.6))
+        let processor = PageProcessor(page: try pageSettings(), calibration: GeometryCalibration(), orientation: nil)
+        let prepared = processor.prepare(raw, side: .front)
+        #expect(abs(prepared.geometry.angle - 0.6) < 0.05)
+        #expect(prepared.geometry.angleSource == "text lines (no sheet edge found)")
+        // With "edges", it stays as it is.
+        let edges = PageProcessor(page: try pageSettings { $0.deskew = .edges }, calibration: GeometryCalibration(), orientation: nil)
+        #expect(edges.prepare(raw, side: .front).geometry.angle == 0)
+    }
+
+    @Test func textModePrefersTheTextLines() throws {
+        let raw = frame(theta: 0.6, shear: 0.3)
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let geometry = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: .front,
+                                            settings: try pageSettings { $0.deskew = .text }, resolution: 100,
+                                            calibration: GeometryCalibration(), textAngle: 0.6)
+        // Without the shear constant the side edges would give 0.3; the text gives 0.6.
+        #expect(abs(geometry.angle - 0.6) < 1e-9 && geometry.angleSource == "text lines")
+    }
+}

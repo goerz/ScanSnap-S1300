@@ -22,7 +22,7 @@ A sheet as wide as one of the `page.snap` sizes but longer than every snap size 
 
 ## 5. Straightening, cropping, and the size
 
-A sheet that went in at a slant is straightened (`page.deskew`): by its side edges, refined by its lines of text where it has enough of them. It is then cut out along its outline (`page.crop`), with nothing of the sheet cut away.
+A sheet that went in at a slant is straightened (`page.deskew`): by its side edges, or, where the sheet shows no edge, by its lines of text. Those are measured on the frame turned upright by the projection profile (Postl's method, in the form Leptonica uses), and only a clear peak counts, so that pictures and scattered marks do not tilt a page. It is then cut out along its outline (`page.crop`), with nothing of the sheet cut away.
 
 When the measured size is within `page.snap_tolerance` of one of the `page.snap` sizes, the page is set to exactly that size, fed either way round: a letter comes out at exactly 8.5 × 11 in. The small difference in length is the feed's own error, so the page is rescaled along the feed rather than cropped. Other sheets, such as checks and receipts, keep their measured size, so one document can hold pages of several sizes. A fixed `page.size` instead crops or pads every page to that size around the sheet.
 

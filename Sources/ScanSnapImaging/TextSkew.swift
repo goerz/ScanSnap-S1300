@@ -26,6 +26,17 @@ public enum TextSkew {
     /// partial coverage at a stroke's edge carries the sub-pixel position.
     public static func angle(_ page: RasterPage, region: (x0: Double, y0: Double, x1: Double, y1: Double) = (0.08, 0.1, 0.92, 0.9),
                              range: Double = 1.5) -> Double? {
+        measure(page, region: region, range: range)?.angle
+    }
+
+    /// A peak this much above the median score over the range is text
+    /// lines; pictures, sideways text, and scattered marks score flat.
+    public static let clearPeak = 1.5
+
+    /// The angle, and how clear its peak is: the best score over the
+    /// median score of the coarse search. Nil without enough ink.
+    public static func measure(_ page: RasterPage, region: (x0: Double, y0: Double, x1: Double, y1: Double) = (0.08, 0.1, 0.92, 0.9),
+                               range: Double = 1.5) -> (angle: Double, sharpness: Double)? {
         let image = Luminance(page)
         let x0 = Int(region.x0 * Double(image.width)), x1 = Int(region.x1 * Double(image.width))
         let y0 = Int(region.y0 * Double(image.height)), y1 = Int(region.y1 * Double(image.height))
@@ -90,15 +101,18 @@ public enum TextSkew {
         }
 
         var best = 0.0, bestScore = -1.0
+        var scores: [Double] = []
         for a in stride(from: -range, through: range, by: 0.05) {
             let s = score(a)
+            scores.append(s)
             if s > bestScore { (best, bestScore) = (a, s) }
         }
+        let median = scores.sorted()[scores.count / 2]
         let coarse = best
         for a in stride(from: coarse - 0.05, through: coarse + 0.05, by: 0.005) {
             let s = score(a)
             if s > bestScore { (best, bestScore) = (a, s) }
         }
-        return best
+        return (best, median > 0 ? bestScore / median : 0)
     }
 }
