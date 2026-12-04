@@ -196,6 +196,7 @@ private func line(_ words: [(String, Int, Int, Int, Int)]) -> TextLine {
         #expect(MathRefiner.references("[5, §ΠA]") == "[5, §IIA]")
         #expect(MathRefiner.references("§ Π") == "§ II")
         #expect(MathRefiner.references("Π_A") == "Π_A")
+        #expect(MathRefiner.references("§ΠΠA") == "§IIIIA")
     }
 
     @Test func bulletsAndMarksAreOrdinaryPrint() {
@@ -217,6 +218,29 @@ private func line(_ words: [(String, Int, Int, Int, Int)]) -> TextLine {
         #expect(MathText.hasWord(parsed(#"\mathrm{Terms} \; \mathrm{apply}^{2}"#)))
         #expect(!MathText.hasWord(parsed(#"\sin \theta_0"#)) && !MathText.hasWord(parsed(#"V_{\mathrm{ring}}"#)))
         #expect(!MathText.hasWord(parsed("ab_1")))
+        // A letter-spaced heading is words, spaces or not.
+        #expect(MathText.hasWord(parsed(#"\mathrm{~T~r~a~d~e~I~n~}^{2}"#)))
+        #expect(MathText.hasWord(parsed(#"T\ r\ a"#)))
+        #expect(!MathText.hasWord(parsed(#"a\ b_1"#)))
+    }
+
+    @Test func fullwidthFormsAreReplacedByAPlainReading() {
+        let run = MathRuns.Run(box: MathRuns.Box(x0: 0, y0: 0, x1: 200, y1: 30), pieces: Array(0..<8), words: [],
+                               kind: .formula, lineHeight: 30)
+        let (written, _) = MathRefiner.accept("(2026).", run: run, vision: ["（2026）."], isWord: isWord)
+        #expect(written == "(2026).")
+        let (kept, reason) = MathRefiner.accept("(2026).", run: run, vision: ["(2026)."], isWord: isWord)
+        #expect(kept == nil && reason.hasPrefix("the same letters and digits"))
+    }
+
+    @Test func aLoneStrokeAndInkAtTheEdgeAreNotRead() {
+        // A rule alone on its line, as flat as a letter is tall; a letter
+        // and its script 20 px from the left edge; and the same well inside.
+        let ink = page([(150, 100, 246, 4), (20, 200, 18, 23), (40, 195, 6, 8), (300, 200, 18, 23), (320, 195, 6, 8)])
+        let runs = MathRuns(page: ink, text: PageText(width: 600, height: 300, resolution: 300, source: "test", lines: []),
+                            isWord: isWord).runs
+        #expect(runs.count == 3)
+        #expect(runs.filter { $0.kind != .plain }.map(\.box.x0) == [300])
     }
 
     @Test func aFormulaReadingKeepsVisionsLongWords() {

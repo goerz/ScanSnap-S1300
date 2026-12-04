@@ -80,25 +80,24 @@ public enum MathText {
 
     /// Whether a reading of ink Vision found no text in is prose: a word
     /// of three Latin letters or more on the base line (not a function
-    /// name). Vision skips small or stylized print too.
+    /// name). Vision skips small or stylized print too. Spaces do not end a
+    /// word, so that a letter-spaced heading (`T r a d e`) is one.
     public static func hasWord(_ parsed: LaTeXToUnicode.Parsed) -> Bool {
-        let atoms = parsed.atoms
-        var run = 0
-        for (k, atom) in atoms.enumerated() {
-            let latin = atom.level.isEmpty && atom.text.count == 1 && atom.text.unicodeScalars.first.map {
+        let atoms = parsed.atoms.filter { !($0.level.isEmpty && !$0.text.isEmpty && $0.text.allSatisfy(\.isWhitespace)) }
+        func isLetter(_ k: Int) -> Bool {
+            k < atoms.count && atoms[k].level.isEmpty && atoms[k].text.count == 1 && atoms[k].text.unicodeScalars.first.map {
                 $0.properties.isAlphabetic && ($0.value < 0x250 || (0x1E00...0x1EFF).contains($0.value))
             } == true
-            if latin {
-                run += 1
-                let next = k + 1 < atoms.count ? atoms[k + 1].text : ""
-                if run >= 3, next != LaTeXToUnicode.functionApplication,
-                   !(k + 1 < atoms.count && atoms[k + 1].level.isEmpty && atoms[k + 1].text.count == 1
-                     && atoms[k + 1].text.unicodeScalars.first!.properties.isAlphabetic) {
-                    return true
-                }
-            } else {
+        }
+        var run = 0
+        for k in atoms.indices {
+            guard isLetter(k) else {
                 run = 0
+                continue
             }
+            run += 1
+            let next = k + 1 < atoms.count ? atoms[k + 1].text : ""
+            if run >= 3, next != LaTeXToUnicode.functionApplication, !isLetter(k + 1) { return true }
         }
         return false
     }

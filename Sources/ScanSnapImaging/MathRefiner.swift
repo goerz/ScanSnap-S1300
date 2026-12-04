@@ -79,7 +79,8 @@ public enum MathRefiner {
             guard MathText.hasLetterEvidence(parsed) else { return (nil, "no letter of a formula where Vision read nothing") }
             if MathText.hasWord(parsed) { return (nil, "words where Vision read nothing") }
         } else {
-            if MathText.sameLettersAndDigits(vision.joined(), parsed) {
+            // Fullwidth forms from Vision are replaced by a plain reading.
+            if MathText.isOrdinaryPrint(vision.joined()), MathText.sameLettersAndDigits(vision.joined(), parsed) {
                 return (nil, "the same letters and digits as Vision's, so Vision's text stays")
             }
             // Vision's text in another script or with mathematical symbols
@@ -100,9 +101,14 @@ public enum MathRefiner {
     }
 
     /// The model reads the II of a reference as Π: after §, and between
-    /// § and capitals ("§ΠA").
+    /// § and capitals ("§ΠA"). Every Π of the numeral is taken as II.
     static func references(_ text: String) -> String {
-        text.replacingOccurrences(of: "§(\\s?)Π", with: "§$1II", options: .regularExpression)
+        var result = text
+        while true {
+            let next = result.replacingOccurrences(of: "§(\\s?)((?:II)*)Π", with: "§$1$2II", options: .regularExpression)
+            if next == result { return result }
+            result = next
+        }
     }
 
     /// A mixed run's reading merged into Vision's words (spec §3): the

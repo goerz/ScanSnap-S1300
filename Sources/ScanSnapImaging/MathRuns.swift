@@ -84,7 +84,7 @@ public struct MathRuns: Sendable {
         paper = Self.paperLevel(gray)
         self.pieces = pieces
         self.labels = labels
-        runs = Self.runs(pieces: pieces, text: text, width: gray.width, isWord: isWord)
+        runs = Self.runs(pieces: pieces, text: text, width: gray.width, height: gray.height, isWord: isWord)
     }
 
     // MARK: Ink
@@ -150,7 +150,7 @@ public struct MathRuns: Sendable {
     /// Lines are found in the ink, since Vision's lines can span two rows
     /// of a table and skip formulas entirely; its words are then placed on
     /// the runs they overlap.
-    static func runs(pieces: [Piece], text: PageText, width: Int, isWord: (String) -> Bool) -> [Run] {
+    static func runs(pieces: [Piece], text: PageText, width: Int, height pageHeight: Int, isWord: (String) -> Bool) -> [Run] {
         guard !pieces.isEmpty else { return [] }
         let heights = text.lines.map { box($0.box).height }.sorted()
         let typical = heights.isEmpty ? max(8, 40 * text.resolution / 300) : max(8, heights[heights.count / 2])
@@ -274,6 +274,11 @@ public struct MathRuns: Sendable {
             runs[r].words.sort { (text.lines[$0.line].words[$0.word].box.topLeft.x) < (text.lines[$1.line].words[$1.word].box.topLeft.x) }
             let words = runs[r].words.map { text.lines[$0.line].words[$0.word] }
             runs[r].kind = classify(words: words, run: runs[r], pieces: pieces, isWord: isWord)
+            // Ink without text at the paper's edge is a form number printed
+            // sideways, a punch hole, or the edge itself, not a formula.
+            if words.isEmpty, nearEdge(runs[r].box, width: width, height: pageHeight, resolution: text.resolution) {
+                runs[r].kind = .plain
+            }
         }
         return runs.sorted { ($0.box.y0, $0.box.x0) < ($1.box.y0, $1.box.x0) }
     }
@@ -336,8 +341,22 @@ public struct MathRuns: Sendable {
         return word.count <= 4
     }
 
+    /// Ink this close to the paper's edge, without text, is not read.
+    static let edgeMillimeters = 6.0
+
+    static func nearEdge(_ b: Box, width: Int, height: Int, resolution: Int) -> Bool {
+        let margin = Int((edgeMillimeters / 25.4 * Double(resolution)).rounded())
+        return b.x0 < margin || b.y0 < margin || b.x1 > width - margin || b.y1 > height - margin
+    }
+
     static func classify(words: [TextWord], run: Run, pieces: [Piece], isWord: (String) -> Bool) -> Kind {
         let tokens = words.map(\.text)
+        // A single stroke far wider than tall is a rule, whatever its
+        // height (the run's line height is the stroke's own when nothing
+        // else is on its line).
+        if run.pieces.count == 1, let p = run.pieces.first.map({ pieces[$0] }), p.width >= 8 * p.height {
+            return .plain
+        }
         // A rule of a table, with whatever touches it, is not text.
         if tokens.isEmpty, run.pieces.contains(where: {
             pieces[$0].width >= 4 * run.lineHeight && 2 * pieces[$0].height <= run.lineHeight
