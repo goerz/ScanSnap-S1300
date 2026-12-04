@@ -56,7 +56,7 @@ public enum BleedThrough {
         // One paper level for the page: the tones are flattened (or on
         // even tinted paper), and with a level per block, a large pale area
         // would read as paper inside and as faint fragments along its rim.
-        let (_, paper) = BlankDetector.paperLevels(image, x0: 0, y0: 0, w: w, h: h)
+        let (_, paper) = BlankDetector.paperLevels(image, x0: 0, y0: 0, w: w, h: h, block: BlankDetector.block(tones.resolution))
         guard paper > 0 else { return (tones, output, none) }
         var faint = [Bool](repeating: false, count: w * h)
         var relative = [Double](repeating: 1, count: w * h)

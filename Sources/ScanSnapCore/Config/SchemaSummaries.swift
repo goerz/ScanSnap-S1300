@@ -33,7 +33,7 @@ extension Schema {
         "image.brightness": "Darker (positive) or lighter (negative) black and white.",
         "image.text_contrast": "Darker text and lines on gray and color pages; paper and pictures stay.",
         "image.bleed_through": "Paint over print showing through from the other side (duplex, pages mostly paper).",
-        "image.despeckle": "Black-and-white specks smaller than this many pixels are removed; 0 keeps them.",
+        "image.despeckle": "Black-and-white specks smaller than this many pixels at 300 dpi (the same area at other resolutions) are removed; 0 keeps them.",
         "image.streaks": "Repair vertical streaks from dust on the scanner's glass.",
         "image.dust": "Find and paint over specks of dust on smooth areas, for photo prints.",
         "image.edge_fill": "Margin within which the shadow of the sheet's edge is painted over; \"0\" keeps it.",

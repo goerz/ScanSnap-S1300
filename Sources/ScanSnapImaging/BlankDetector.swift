@@ -60,7 +60,13 @@ public struct LostMarks: Sendable {
 public enum BlankDetector {
     /// The margin left out on each side, in inches.
     static let inset = 0.3
-    static let block = 64
+    /// The paper's level is measured in blocks of this many pixels at 300
+    /// dpi (5.4 mm), at every resolution the same size on paper.
+    static let blockAt300 = 64
+
+    static func block(_ resolution: Int) -> Int {
+        max(16, Int((Double(blockAt300) * Double(resolution) / 300).rounded()))
+    }
     /// Ink is darker than this share of the local paper.
     static let inkLevel = 0.55
     static let faintLevel = 0.85
@@ -165,11 +171,12 @@ public enum BlankDetector {
         let none = LostMarks(fraction: 0, marks: 0, showThrough: 0)
         guard mono.kind == .mono, mono.width == tones.width, mono.height == tones.height else { return none }
         let image = Luminance(tones)
+        let block = Self.block(tones.resolution)
         let margin = Int(inset * Double(tones.resolution))
         let x0 = margin, y0 = margin, w = image.width - 2 * margin, h = image.height - 2 * margin
         guard w > block, h > block else { return none }
         let scale = Double(tones.resolution) / 300
-        let (paper, pagePaper) = paperLevels(image, x0: x0, y0: y0, w: w, h: h)
+        let (paper, pagePaper) = paperLevels(image, x0: x0, y0: y0, w: w, h: h, block: block)
         let blocksX = (w + block - 1) / block
         let rowBytes = RasterPage.bytesPerRow(.mono, mono.width)
         var black = [Bool](repeating: false, count: w * h)
@@ -380,13 +387,14 @@ public enum BlankDetector {
     /// that scanned `page`, for finding holes.
     public static func measure(_ page: RasterPage, other: RasterPage? = nil, backing: Double? = nil) -> InkMeasure {
         let image = Luminance(page)
+        let block = Self.block(page.resolution)
         let margin = Int(inset * Double(page.resolution))
         let x0 = margin, x1 = image.width - margin, y0 = margin, y1 = image.height - margin
         let empty = InkMeasure(fraction: 0, marks: 0, showThrough: 0, faint: 0)
         guard x1 - x0 > block, y1 - y0 > block else { return empty }
         let w = x1 - x0, h = y1 - y0
 
-        let (paper, pagePaper) = paperLevels(image, x0: x0, y0: y0, w: w, h: h)
+        let (paper, pagePaper) = paperLevels(image, x0: x0, y0: y0, w: w, h: h, block: block)
         let blocksX = (w + block - 1) / block
         var ink = [Bool](repeating: false, count: w * h)
         var faintMask = [Bool](repeating: false, count: w * h)
@@ -563,7 +571,7 @@ public enum BlankDetector {
     /// The paper level per block: the 90th percentile of a sample, but no
     /// lower than 75 percent of the page's paper, so that a large dark area
     /// still counts as ink.
-    static func paperLevels(_ image: Luminance, x0: Int, y0: Int, w: Int, h: Int) -> (levels: [Double], page: Double) {
+    static func paperLevels(_ image: Luminance, x0: Int, y0: Int, w: Int, h: Int, block: Int) -> (levels: [Double], page: Double) {
         let blocksX = (w + block - 1) / block, blocksY = (h + block - 1) / block
         var paper = [Double](repeating: 0, count: blocksX * blocksY)
         var values: [Double] = []
@@ -621,7 +629,8 @@ public enum BlankDetector {
                               radius: Int) -> MirroredSide {
         let image = Luminance(other)
         let W = other.width, H = other.height
-        let paper = paperLevels(image, x0: 0, y0: 0, w: W, h: H).levels
+        let block = Self.block(other.resolution)
+        let paper = paperLevels(image, x0: 0, y0: 0, w: W, h: H, block: block).levels
         let blocksX = (W + block - 1) / block
         var relative = [Float](repeating: 1, count: W * H)
         for y in 0..<H {

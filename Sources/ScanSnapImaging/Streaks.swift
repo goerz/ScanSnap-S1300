@@ -34,16 +34,25 @@ public enum Streaks {
     /// backing's, with at least `minimumConfirmation` counts.
     static let confirmation = 0.4
     static let minimumConfirmation = 3.0
-    static let maxWidth = 3
-    static let neighborhood = 10
-    /// Rows kept clear of the sheet's edge.
-    static let edgeClearance = 15
+    /// The widest defect repaired, the columns on either side it is
+    /// measured against, the rows kept clear of the sheet's edge, and the
+    /// rows of paper left out next to it, all at 300 dpi: a speck of dust
+    /// on the strip covers more columns at a higher resolution.
+    static let maxWidthAt300 = 3
+    static let neighborhoodAt300 = 10
+    static let edgeClearanceAt300 = 15
+    static let paperMarginAt300 = 200
 
     public static func repair(_ frame: RasterPage, outline: SheetOutline, side: Side)
         -> (page: RasterPage, result: Result) {
         let none = Result(columns: [], unconfirmed: 0, wide: 0)
         guard frame.kind != .mono else { return (frame, none) }
         let w = frame.width, h = frame.height, channels = frame.components
+        let scale = Double(frame.resolution) / 300
+        let maxWidth = max(2, Int((Double(maxWidthAt300) * scale).rounded()))
+        let neighborhood = max(5, Int((Double(neighborhoodAt300) * scale).rounded()))
+        let edgeClearance = Int((Double(edgeClearanceAt300) * scale).rounded())
+        let margin = Int((Double(paperMarginAt300) * scale).rounded())
         // The backing rows, and the paper rows.
         let backing: Range<Int>, paper: Range<Int>
         let xs = stride(from: 0.0, through: Double(w - 1), by: 16).map { $0 }
@@ -53,15 +62,15 @@ public enum Streaks {
             let first = Int(xs.map { top.value(at: $0) }.min()!.rounded(.down)) - edgeClearance
             let last = Int(xs.map { top.value(at: $0) }.max()!.rounded(.up))
             backing = 0..<max(0, first)
-            paper = min(h, last + 200)..<h - 200
+            paper = min(h, last + margin)..<max(min(h, last + margin), h - margin)
         case .back:
             guard let bottom = outline.edges[.bottom] else { return (frame, none) }
             let last = Int(xs.map { bottom.value(at: $0) }.max()!.rounded(.up)) + edgeClearance
             let first = Int(xs.map { bottom.value(at: $0) }.min()!.rounded(.down))
             backing = min(h, last + 1)..<h
-            paper = 200..<max(200, first - 200)
+            paper = margin..<max(margin, first - margin)
         }
-        guard backing.count >= 20, paper.count >= 200 else { return (frame, none) }
+        guard Double(backing.count) >= 20 * scale, paper.count >= margin else { return (frame, none) }
         let pixels = frame.pixels
 
         // Per column and channel, the mean over the backing rows.
@@ -77,7 +86,7 @@ public enum Streaks {
         var residuals: [[Double]] = []
         for c in 0..<channels {
             let p = profile[c].map { $0 / n }
-            let r = zip(p, localMedian(p)).map { $0 - $1 }
+            let r = zip(p, localMedian(p, neighborhood: neighborhood)).map { $0 - $1 }
             residuals.append(r)
             mad = max(mad, 1.4826 * median(r.map(abs)))
         }
@@ -155,7 +164,7 @@ public enum Streaks {
     /// The median of the `neighborhood` columns on either side, leaving
     /// out the column and its two next neighbors, so that a defect of up
     /// to three columns does not raise its own reference.
-    static func localMedian(_ values: [Double]) -> [Double] {
+    static func localMedian(_ values: [Double], neighborhood: Int) -> [Double] {
         values.indices.map { x in
             median((max(0, x - neighborhood)...min(values.count - 1, x + neighborhood)).filter { abs($0 - x) > 1 }.map { values[$0] })
         }

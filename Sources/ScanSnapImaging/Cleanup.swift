@@ -58,7 +58,10 @@ public enum Cleanup {
         let margin = max(0, Int((edgeFill.inches * Double(page.resolution)).rounded()))
         var page = fillEdges(page, margin: margin, onSheet: onSheet)
         guard page.kind == .mono else { return (page, Result(specks: 0, borders: 0)) }
-        let (cleaned, specks, borders) = removeComponents(page, minimum: despeckle)
+        // `despeckle` counts pixels at 300 dpi; at other resolutions the
+        // same area on paper, unrounded (6 is 1.5 pixels at 150 dpi).
+        let scale = Double(page.resolution) / 300
+        let (cleaned, specks, borders) = removeComponents(page, minimum: Double(despeckle) * scale * scale)
         page = cleaned
         return (page, Result(specks: specks, borders: borders))
     }
@@ -279,7 +282,7 @@ public enum Cleanup {
 
     /// Removes black components (8-connected) of fewer than `minimum`
     /// pixels, and long thin ones along the border.
-    static func removeComponents(_ page: RasterPage, minimum: Int) -> (RasterPage, Int, Int) {
+    static func removeComponents(_ page: RasterPage, minimum: Double) -> (RasterPage, Int, Int) {
         let w = page.width, h = page.height
         let rowBytes = RasterPage.bytesPerRow(.mono, w)
         let scale = Double(page.resolution) / 300
@@ -315,7 +318,7 @@ public enum Cleanup {
                 }
             }
             let bw = maxX - minX + 1, bh = maxY - minY + 1
-            let speck = component.count < minimum
+            let speck = Double(component.count) < minimum
             // Along the left or right edge: thin across, long down; along
             // the top or bottom: the other way round.
             let border = (minX < reach || maxX >= w - reach) && bw <= thickness && bh >= length

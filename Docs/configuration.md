@@ -351,7 +351,7 @@ bleed_through = true
 
 Default: `6`. An integer from 0.
 
-On black-and-white pages, isolated specks smaller than this many pixels are removed. Raise it for dusty or grainy originals; set `0` to keep every dot, such as for a page of fine punctuation.
+On black-and-white pages, isolated specks smaller than this many pixels at 300 dpi are removed; at other resolutions the limit covers the same area on paper (6 pixels at 300 dpi are 1.5 at 150 dpi and 24 at 600). A period in small print is about 10 pixels at 300 dpi and 2 to 3 at 150, so an unscaled limit would remove punctuation at low resolutions. Raise it for dusty or grainy originals; set `0` to keep every dot, such as for a page of fine punctuation.
 
 ```toml
 despeckle = 10
