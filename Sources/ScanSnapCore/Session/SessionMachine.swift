@@ -64,7 +64,7 @@ public struct SessionMachine: Sendable {
         case end(Outcome)
     }
 
-    public static let savePrompt = "Save as (Enter for the proposed name): "
+    public static let savePrompt = "Save as (Enter for the proposed name, Up to edit it): "
 
     /// `--once`: scan the chute as soon as the scanner is ready, then finish.
     public let once: Bool

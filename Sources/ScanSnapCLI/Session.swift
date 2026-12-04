@@ -94,6 +94,8 @@ final class Session: @unchecked Sendable {
         /// The proposed name for a page count and scan date, shown above the
         /// save prompt whenever it changes.
         var proposal: (@Sendable (_ pages: Int, _ scanDate: Date) -> String?)?
+        /// The proposed name as a name to type, which Up puts on the line.
+        var editableProposal: (@Sendable (_ pages: Int, _ scanDate: Date) -> String?)?
         /// Works out the proposal from the pages' text as it arrives.
         var naming: Naming?
         /// Processes pages in the background as they arrive.
@@ -438,9 +440,12 @@ final class Session: @unchecked Sendable {
         return .endOfInput
     }
 
-    /// Restores the default signal handling, once nothing more will be asked.
+    /// Restores the default signal handling and the terminal's mode, once
+    /// nothing more will be asked.
     func detachTerminal() {
         removeSignalHandlers()
+        console.stopEditing()
+        RawTerminal.restore()
     }
 
     private func installSignalHandlers() {
@@ -469,6 +474,10 @@ final class Session: @unchecked Sendable {
     }
 
     private func startReadingStandardInput() {
+        if console.drawsOnTerminal && isatty(STDIN_FILENO) != 0 && RawTerminal.enter() {
+            startReadingKeys()
+            return
+        }
         let feed = self.feed
         let typed = self.typed
         let thread = Thread {
@@ -480,6 +489,60 @@ final class Session: @unchecked Sendable {
             feed.yield(.event(.endOfInput))
         }
         thread.name = "scansnap.stdin"
+        thread.start()
+    }
+
+    /// Reads the keys from a terminal in raw mode, for the line editor that
+    /// the console draws: Enter gives the line typed, and Ctrl+D on an
+    /// empty line ends the input.
+    private func startReadingKeys() {
+        let feed = self.feed
+        let typed = self.typed
+        let console = self.console
+        let state = self.state
+        let editableProposal = options.editableProposal
+        console.startEditing()
+        let thread = Thread {
+            var decoder = KeyDecoder()
+            var bytes = [UInt8](repeating: 0, count: 1024)
+            reading: while true {
+                var descriptor = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+                // A lone ESC is a key of its own when nothing follows soon.
+                let ready = poll(&descriptor, 1, decoder.isWaiting ? 50 : -1)
+                let keys: [TerminalKey]
+                if ready == 0 {
+                    keys = decoder.flush()
+                } else if ready < 0 {
+                    if errno == EINTR { continue }
+                    break
+                } else {
+                    let count = read(STDIN_FILENO, &bytes, bytes.count)
+                    if count < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+                    if count <= 0 { break }
+                    keys = decoder.decode(Array(bytes[..<count]))
+                }
+                for key in keys {
+                    var recall: String?
+                    if key == .up, state.pageCount > 0 {
+                        recall = editableProposal?(state.pageCount, state.scanDate ?? Date())
+                    }
+                    switch console.type(key, recall: recall) {
+                    case let .submit(line):
+                        typed.received(.line(line))
+                        feed.yield(.event(.line(line)))
+                    case .endOfInput:
+                        break reading
+                    case .changed, .unchanged:
+                        break
+                    }
+                }
+            }
+            console.stopEditing()
+            RawTerminal.restore()
+            typed.received(.endOfInput)
+            feed.yield(.event(.endOfInput))
+        }
+        thread.name = "scansnap.keys"
         thread.start()
     }
 }

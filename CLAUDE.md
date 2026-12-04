@@ -6,7 +6,7 @@ A Swift command-line tool, `scansnap`, that drives the Fujitsu ScanSnap S1300 ov
 
 - `make` builds the release binary; `make install` puts it in `~/.local/bin`.
 - `make check` runs `lint` (a clean build that fails on any compiler warning in `Sources/` or `Tests/`), `reuse` (the REUSE license check), and `make test`. It must pass, judged by its exit status, before a commit goes on `master`.
-- Run single tests through the Makefile, `make test TESTFLAGS="--filter Dewarp"`, or with `swift test -c release --manifest-cache none -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing --filter Dewarp`. Without the plugin path, Swift Testing is not found under the Command Line Tools.
+- Run single tests through the Makefile, `make test SWIFTFLAGS="--filter Dewarp"` (not `TESTFLAGS`, which holds the plugin path), or with `swift test -c release --manifest-cache none -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing --filter Dewarp`. Without the plugin path, Swift Testing is not found under the Command Line Tools.
 - GitHub CI (`.github/workflows/ci.yml`) runs `make lint`, the REUSE check, a syntax check of the Python scripts, and `make test` without any gated test, on the `xcode-27` image with Xcode 27.2. It does not replace `make check` before a commit.
 - Gated tests run only when their variable is set to a non-empty value:
   - `SCANSNAP_FIXTURES`: a folder of kept session folders (set `FIXTURES` in `local.mk`). The tests on recorded scans print numbers only, never page content.

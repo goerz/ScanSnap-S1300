@@ -386,6 +386,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         options.once = once
         options.folderRoot = root
         options.proposal = { [finisher] pages, date in finisher.proposal(pages: pages, scanDate: date) }
+        options.editableProposal = { [finisher] pages, date in finisher.editableProposal(pages: pages, scanDate: date) }
         options.processor = finisher.processor
         options.recognition = finisher.recognition
         options.naming = finisher.naming

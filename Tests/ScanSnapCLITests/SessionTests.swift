@@ -607,6 +607,27 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         try? FileManager.default.removeItem(at: result.root)
     }
 
+    @Test func upRecallsANameThatSavesToTheSameFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "scansnap-recall-\(UUID().uuidString)")
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let single = finisher(dir)
+        let name = try #require(single.editableProposal(pages: 4, scanDate: date))
+        #expect(name.hasSuffix(".pdf") && !name.contains("/"))
+        #expect(single.proposal(pages: 4, scanDate: date) == name)
+        var settings = single.settings
+        settings.output.split = 2
+        let split = Finisher(settings: settings, output: nil, formatIsFixed: false, workingDirectory: dir,
+                             encoder: ImageIOEncoder())
+        let stem = String(name.dropLast(".pdf".count))
+        #expect(split.proposal(pages: 4, scanDate: date) == "\(stem)-001.pdf and 1 more")
+        #expect(split.editableProposal(pages: 4, scanDate: date) == name)
+        // OUTPUT is relative to the working directory, a typed name to
+        // output.directory: the recalled name is the full path.
+        let output = Finisher(settings: finisher(dir).settings, output: "letter", formatIsFixed: false,
+                              workingDirectory: dir, encoder: ImageIOEncoder())
+        #expect(output.editableProposal(pages: 1, scanDate: date) == dir.appending(path: "letter.pdf").path)
+    }
+
     @Test func missingDirectoriesAreFoundAtStartup() throws {
         let gone = finisher(URL(filePath: "/nonexistent-scansnap"))
         #expect(throws: ExitError.self) { try gone.checkDestination() }

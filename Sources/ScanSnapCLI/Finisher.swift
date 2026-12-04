@@ -78,6 +78,26 @@ struct Finisher: Sendable {
         return note.map { "\(name) (\($0))" } ?? name
     }
 
+    /// The proposed name as a name to type at the prompt, which saves to
+    /// the same files: the file name, or for several files their stem and
+    /// extension; with `OUTPUT`, the full path, since a bare typed name
+    /// goes to `output.directory`.
+    func editableProposal(pages: Int, scanDate: Date) -> String? {
+        if output == nil, proposed(pages: pages, scanDate: scanDate) == nil { return nil }
+        let fields = fields(pages: pages, scanDate: scanDate)
+        let plan = target(typed: nil, fields: fields).plan(pageCount: pages, settings: settings, fields: fields)
+        var url = plan.files[0].url
+        if plan.files.count > 1 {
+            // `stem-001.pdf`, the first of several files, is `stem.pdf`.
+            let stem = url.deletingPathExtension().lastPathComponent
+            if let dash = stem.lastIndex(of: "-"), stem[stem.index(after: dash)...].allSatisfy(\.isNumber) {
+                url = url.deletingLastPathComponent()
+                    .appending(path: String(stem[..<dash]) + "." + plan.format.fileExtension)
+            }
+        }
+        return output == nil ? url.lastPathComponent : url.path
+    }
+
     /// What a save wrote, for adding the text afterwards.
     struct Saved: Sendable {
         let files: [URL]

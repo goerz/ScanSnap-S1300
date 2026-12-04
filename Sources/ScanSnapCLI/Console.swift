@@ -6,6 +6,10 @@ import Foundation
 /// Status lines on stderr, prefixed `scansnap:`, and the save prompt. While
 /// the prompt is showing, a status line takes its place and the prompt is
 /// shown again below it.
+///
+/// While the session reads keys itself (`startEditing`), the console also
+/// draws the line being typed, after the prompt, and moves the cursor
+/// within it; a line longer than the terminal is wide wraps.
 public final class Console: @unchecked Sendable {
     public enum Level: Int, Sendable { case quiet, normal, verbose }
     public let level: Level
@@ -24,6 +28,16 @@ public final class Console: @unchecked Sendable {
     }
     private var log = Log.pending([])
     private let started = Date()
+    /// The terminal's width, for a typed line that wraps.
+    private let columns: @Sendable () -> Int
+    /// The line editor, while the session reads keys itself.
+    private var editor: LineEditor?
+    /// How many rows below the first row of the prompt the cursor stands,
+    /// while the prompt or a typed line is drawn.
+    private var cursorRow: Int?
+    private var mouseReporting = false
+    /// A click waiting for the cursor position, which says where the line is.
+    private var click: (column: Int, row: Int)?
     private let timeFormat: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -31,10 +45,23 @@ public final class Console: @unchecked Sendable {
         return formatter
     }()
 
-    public init(level: Level, sink: any TextSink = StandardError.shared, isTerminal: Bool = isatty(2) != 0) {
+    public init(level: Level, sink: any TextSink = StandardError.shared, isTerminal: Bool = isatty(2) != 0,
+                columns: @escaping @Sendable () -> Int = Console.terminalColumns) {
         self.level = level
         self.sink = sink
         self.isTerminal = isTerminal
+        self.columns = columns
+    }
+
+    /// Whether status lines go to a terminal, where the console can draw a
+    /// line being edited.
+    var drawsOnTerminal: Bool { isTerminal }
+
+    /// The width of the terminal on stderr; 80 when it is unknown.
+    public static func terminalColumns() -> Int {
+        var size = winsize()
+        guard ioctl(STDERR_FILENO, TIOCGWINSZ, &size) == 0, size.ws_col > 0 else { return 80 }
+        return Int(size.ws_col)
     }
 
     deinit {
@@ -147,6 +174,13 @@ public final class Console: @unchecked Sendable {
     public func showPrompt(_ text: String) {
         logged("prompt: \(text.trimmingCharacters(in: .whitespaces))")
         lock.withLock {
+            if editor != nil {
+                eraseLine()
+                prompt = text
+                drawLine()
+                setMouseReporting(true)
+                return
+            }
             if prompt != nil { sink.write(isTerminal ? "\r\u{1b}[K" : "\n") }
             prompt = text
             sink.write(text)
@@ -157,6 +191,10 @@ public final class Console: @unchecked Sendable {
     /// to a new line; after Ctrl+D (`endOfInput`) it has not.
     public func promptAnswered(endOfInput: Bool = false) {
         lock.withLock {
+            if editor != nil {
+                if prompt != nil { finishLine() }
+                return
+            }
             if prompt != nil && endOfInput { sink.write("\n") }
             prompt = nil
         }
@@ -166,6 +204,13 @@ public final class Console: @unchecked Sendable {
     /// prompt line goes away, so that nothing is printed after it.
     public func dismissPrompt() {
         lock.withLock {
+            if editor != nil {
+                eraseLine()
+                editor = LineEditor()
+                prompt = nil
+                setMouseReporting(false)
+                return
+            }
             if prompt != nil { sink.write(isTerminal ? "\r\u{1b}[K" : "\n") }
             prompt = nil
         }
@@ -177,10 +222,178 @@ public final class Console: @unchecked Sendable {
                 sink.write("\r\u{1b}[K")
                 progressShown = false
             }
+            if editor != nil {
+                eraseLine()
+                sink.write(text + "\n")
+                drawLine()
+                return
+            }
             if prompt != nil { sink.write(isTerminal ? "\r\u{1b}[K" : "\n") }
             sink.write(text + "\n")
             if let prompt { sink.write(prompt) }
         }
+    }
+
+    // MARK: The line editor
+
+    /// What turns the terminal modes of the line editor off: mouse
+    /// reporting and bracketed paste.
+    static let terminalModesOff = "\u{1b}[?1000l\u{1b}[?1006l\u{1b}[?2004l"
+
+    /// From now on the session reads keys itself, and the console draws
+    /// what is typed. Turns bracketed paste on, so that a pasted line break
+    /// does not save.
+    func startEditing() {
+        lock.withLock {
+            guard editor == nil else { return }
+            editor = LineEditor()
+            sink.write("\u{1b}[?2004h")
+            if prompt != nil {
+                // The prompt was written without the editor: it is the
+                // last line, with the cursor at its end.
+                cursorRow = (DisplayWidth.of(prompt ?? "") - 1) / max(1, columns())
+                eraseLine()
+                drawLine()
+                setMouseReporting(true)
+            }
+        }
+    }
+
+    /// The session no longer reads keys: the typed line goes away, and the
+    /// terminal modes are turned off.
+    func stopEditing() {
+        lock.withLock {
+            guard editor != nil else { return }
+            eraseLine()
+            editor = nil
+            mouseReporting = false
+            sink.write(Self.terminalModesOff)
+            if let prompt { sink.write(prompt) }
+        }
+    }
+
+    /// Applies a key to the typed line and redraws it. `recall` is the
+    /// proposed name, for Up. Enter gives the line as `.submit`, and the
+    /// cursor moves to the next line; Ctrl+D on an empty line gives
+    /// `.endOfInput`.
+    func type(_ key: TerminalKey, recall: String? = nil) -> LineEditor.Outcome {
+        lock.withLock {
+            guard var editor else { return .unchanged }
+            switch key {
+            case let .click(column, row):
+                // Where the line stands on the screen is known from the
+                // cursor position, which the terminal reports next.
+                guard prompt != nil, cursorRow != nil else { return .unchanged }
+                click = (column, row)
+                sink.write("\u{1b}[6n")
+                return .unchanged
+            case let .cursorReport(row, column):
+                guard let click, let index = index(of: click, cursorAt: (row, column)) else { return .unchanged }
+                self.click = nil
+                editor.moveCursor(to: index)
+                self.editor = editor
+                eraseLine()
+                drawLine()
+                return .changed
+            default:
+                break
+            }
+            let outcome = editor.apply(key, recall: recall)
+            switch outcome {
+            case .unchanged:
+                break
+            case .changed:
+                self.editor = editor
+                eraseLine()
+                drawLine()
+            case .submit, .endOfInput:
+                // The line stays on the screen as it was typed; the editor
+                // keeps what Ctrl+Y would insert.
+                finishLine()
+                self.editor = editor
+            }
+            return outcome
+        }
+    }
+
+    /// Called with the lock held: the prompt and the typed line stay as
+    /// they are, with the cursor moved to the line below; the editor
+    /// starts a new line.
+    private func finishLine() {
+        if cursorRow != nil {
+            let typed = editor?.characters ?? []
+            editor?.moveCursor(to: typed.count)
+            eraseLine()
+            drawLine()
+            let end = DisplayWidth.of(prompt ?? "") + DisplayWidth.of(typed)
+            // At the end of a full row the cursor is on the next row already.
+            if end == 0 || end % max(1, columns()) != 0 { sink.write("\n") }
+            cursorRow = nil
+        }
+        editor = LineEditor()
+        prompt = nil
+        setMouseReporting(false)
+    }
+
+    /// Called with the lock held: takes the prompt and the typed line off
+    /// the screen, leaving the cursor where the prompt started.
+    private func eraseLine() {
+        guard let row = cursorRow else { return }
+        if row > 0 { sink.write("\u{1b}[\(row)A") }
+        sink.write("\r\u{1b}[J")
+        cursorRow = nil
+    }
+
+    /// Called with the lock held, after `eraseLine`: draws the prompt and
+    /// the typed line, and puts the cursor where the editor has it.
+    private func drawLine() {
+        guard let editor, prompt != nil || !editor.isEmpty else { return }
+        let promptText = prompt ?? ""
+        sink.write(promptText + editor.text)
+        let width = max(1, columns())
+        let start = DisplayWidth.of(promptText)
+        let end = start + DisplayWidth.of(editor.characters)
+        // After a full row the terminal waits to wrap; a line break moves
+        // the cursor to the next row, as it would for the next character.
+        if end > 0 && end % width == 0 { sink.write("\n") }
+        let at = start + DisplayWidth.of(editor.characters[..<editor.cursor])
+        let (row, column) = (at / width, at % width)
+        if at != end {
+            if end / width > row { sink.write("\u{1b}[\(end / width - row)A") }
+            sink.write("\r")
+            if column > 0 { sink.write("\u{1b}[\(column)C") }
+        }
+        cursorRow = row
+    }
+
+    /// Called with the lock held: the index in the typed line that a click
+    /// at `click` points to, from where the cursor stands on the screen
+    /// (1-based); nil for a click outside the line.
+    private func index(of click: (column: Int, row: Int), cursorAt cursor: (row: Int, column: Int)) -> Int? {
+        guard let editor, let cursorRow else { return nil }
+        let width = max(1, columns())
+        let start = DisplayWidth.of(prompt ?? "")
+        let rows = (start + DisplayWidth.of(editor.characters)) / width + 1
+        let offset = click.row - (cursor.row - cursorRow)
+        guard (0..<rows).contains(offset) else { return nil }
+        let target = offset * width + click.column - 1
+        var at = start
+        for (i, c) in editor.characters.enumerated() {
+            let w = DisplayWidth.of(c)
+            if target < at + w { return i }
+            at += w
+        }
+        return editor.characters.count
+    }
+
+    /// Called with the lock held. Mouse reporting is on only while the
+    /// prompt shows: it lets a click move the cursor, and takes text
+    /// selection and the scroll wheel from the terminal (Shift gives them
+    /// back in most terminals).
+    private func setMouseReporting(_ on: Bool) {
+        guard on != mouseReporting else { return }
+        mouseReporting = on
+        sink.write(on ? "\u{1b}[?1000h\u{1b}[?1006h" : "\u{1b}[?1000l\u{1b}[?1006l")
     }
 }
 
