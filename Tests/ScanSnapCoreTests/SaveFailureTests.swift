@@ -338,3 +338,97 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(try Data(contentsOf: folder.appending(path: "inside.txt")) == Data("inside".utf8))
     }
 }
+
+/// Cancels at the `at`-th question, counting from 1.
+private func cancelling(at: Int, also action: @escaping @Sendable () -> Void = {}) -> @Sendable () -> Bool {
+    let count = Locked(0)
+    return {
+        count.value += 1
+        guard count.value == at else { return false }
+        action()
+        return true
+    }
+}
+
+/// Case 6: Ctrl+C while the files are written, at every point the saver
+/// asks.
+@Suite struct ACancelledSave {
+    /// The plans, and how often the saver asks: before each of the three
+    /// pages and before each file is moved.
+    static let plans: [(Settings.Format, Int)] = [(.pdf, 0), (.pdf, 1), (.png, 0), (.tiff, 0), (.tiff, 2)]
+
+    @Test(arguments: plans, [false, true])
+    func leavesNoFileAtAnyPoint(plan: (format: Settings.Format, split: Int), overwrite: Bool) throws {
+        let w = try Workspace()
+        defer { w.remove() }
+        let plan = w.plan(plan.format, split: plan.split)
+        let other = w.output.appending(path: "other.txt")
+        try Data("other".utf8).write(to: other)
+        // With output.overwrite, the first file exists and is replaced.
+        let first = plan.files[0].url
+        if overwrite { try Data("old".utf8).write(to: first) }
+        let before = w.names
+        let settings = try defaults(["output.overwrite": .bool(overwrite)])
+        let questions = w.pages.count + plan.files.count
+        for at in 1...questions {
+            let saver = Saver(settings: settings, encoder: HookedEncoder(), cancelled: cancelling(at: at))
+            let error = #expect(throws: Saver.SaveError.self, "cancelled at \(at)") {
+                try saver.save(w.pages, plan: plan, metadata: nil)
+            }
+            #expect(error?.kind == .cancelled)
+            #expect(error?.message == "cancelled")
+            #expect(w.names == before, "cancelled at \(at)")
+            #expect(try Data(contentsOf: other) == Data("other".utf8))
+            if overwrite { #expect(try Data(contentsOf: first) == Data("old".utf8), "cancelled at \(at)") }
+            #expect(w.rawPagesAreIntact)
+        }
+        // Asked no more than that: past the last question, the save is done.
+        let saver = Saver(settings: settings, encoder: HookedEncoder(), cancelled: cancelling(at: questions + 1))
+        #expect(try saver.save(w.pages, plan: plan, metadata: nil) == plan.files.map(\.url))
+    }
+
+    /// A file it cannot take back (the folder turned read-only) is named.
+    @Test func namesAFileItCannotRemove() throws {
+        let w = try Workspace()
+        defer { w.remove() }
+        let plan = w.plan(.png)
+        let output = w.output
+        // Three pages, then the moves: cancelled before the third.
+        let saver = Saver(settings: try defaults(), encoder: HookedEncoder(),
+                          cancelled: cancelling(at: 6) { chmod(output.path, 0o555) })
+        let error = #expect(throws: Saver.SaveError.self) { try saver.save(w.pages, plan: plan, metadata: nil) }
+        let urls = plan.files.map(\.url)
+        let left = [urls[1], urls[0], Saver.temporary(for: urls[2])]
+        #expect(error?.kind == .cancelled)
+        #expect(error?.leftovers == left)
+        #expect(error?.message == "cancelled; could not remove " + left.map(\.path).joined(separator: ", "))
+        #expect(w.names == left.map(\.lastPathComponent).sorted())
+    }
+
+    /// The text pass of a split PDF with sidecars: cancelled at any point,
+    /// the saved files stay as they were, without the new text.
+    @Test func ofTheTextLeavesTheSavedFilesAsTheyWere() throws {
+        let w = try Workspace()
+        defer { w.remove() }
+        let settings = try defaults(["ocr.sidecar": .string("txt")])
+        let plan = w.plan(.pdf, split: 1)
+        let saved = try Saver(settings: settings, encoder: HookedEncoder()).save(w.pages, plan: plan, metadata: nil)
+        let before = Dictionary(uniqueKeysWithValues: try saved.map { ($0, try Data(contentsOf: $0)) })
+        let names = w.names
+        // Before each page, before each sidecar, and before each of the six
+        // moves.
+        let questions = 3 + 3 + 6
+        for at in 1...questions {
+            let saver = Saver(settings: settings, encoder: HookedEncoder(), cancelled: cancelling(at: at))
+            let error = #expect(throws: Saver.SaveError.self, "cancelled at \(at)") {
+                try saver.addText(texts(3), pages: w.pages, plan: plan, metadata: nil)
+            }
+            #expect(error?.kind == .cancelled)
+            #expect(w.names == names, "cancelled at \(at)")
+            for (url, data) in before { #expect(try Data(contentsOf: url) == data, "cancelled at \(at)") }
+        }
+        let saver = Saver(settings: settings, encoder: HookedEncoder(), cancelled: cancelling(at: questions + 1))
+        #expect(try saver.addText(texts(3), pages: w.pages, plan: plan, metadata: nil).count == 3)
+        #expect(try saved.allSatisfy { String(decoding: try Data(contentsOf: $0), as: UTF8.self).contains("/Font << /F0") })
+    }
+}

@@ -87,9 +87,11 @@ struct Finisher: Sendable {
 
     /// Saves the pages; returns the files written. When another file takes
     /// the planned name first, the next free counter is used, unless the
-    /// failed attempt left a file behind.
+    /// failed attempt left a file behind. `cancelled` is the saver's
+    /// (`Saver.cancelled`): true stops the save, which leaves no file and
+    /// throws a `SaveError` of kind `.cancelled`.
     func save(_ pages: [(url: URL, resolution: Int)], scanDate: Date, typed: String?,
-              session: String? = nil) throws(Saver.SaveError) -> Saved {
+              session: String? = nil, cancelled: @escaping @Sendable () -> Bool = { false }) throws(Saver.SaveError) -> Saved {
         var fields = fields(pages: pages.count, scanDate: scanDate)
         if typed == nil, output == nil, let proposal = proposed(pages: pages.count, scanDate: scanDate) {
             fields = proposal.fields
@@ -98,7 +100,7 @@ struct Finisher: Sendable {
         let metadata: PDFMetadata? = settings.output.pdf.metadata
             ? PDFMetadata(title: fields.title, keywords: [fields.sender, fields.kind].compactMap { $0 }, created: scanDate)
             : nil
-        let saver = Saver(settings: settings, encoder: encoder)
+        let saver = Saver(settings: settings, encoder: encoder, cancelled: cancelled)
         var attempts = 0
         while true {
             let plan = target.plan(pageCount: pages.count, settings: settings, fields: fields)
@@ -112,10 +114,13 @@ struct Finisher: Sendable {
     }
 
     /// Adds the recognized text to what `save` wrote: the PDF text layer
-    /// and the sidecar files. Returns the sidecar files.
+    /// and the sidecar files. Returns the sidecar files. `cancelled` true
+    /// stops it, which leaves the saved files as they were and throws a
+    /// `SaveError` of kind `.cancelled`.
     func addText(_ texts: [PageText?], pages: [(url: URL, resolution: Int)], to saved: Saved,
-                 session: String? = nil, lock: NSLock = NSLock()) throws(Saver.SaveError) -> [URL] {
-        try Saver(settings: settings, encoder: encoder).addText(texts, pages: pages, plan: saved.plan,
+                 session: String? = nil, lock: NSLock = NSLock(),
+                 cancelled: @escaping @Sendable () -> Bool = { false }) throws(Saver.SaveError) -> [URL] {
+        try Saver(settings: settings, encoder: encoder, cancelled: cancelled).addText(texts, pages: pages, plan: saved.plan,
                                                                metadata: saved.metadata, session: session, lock: lock)
     }
 

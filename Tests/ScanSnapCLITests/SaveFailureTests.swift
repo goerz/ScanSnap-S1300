@@ -275,3 +275,68 @@ private final class TriggeringSink: TextSink, @unchecked Sendable {
         #expect(try Data(contentsOf: theirs) == Data("theirs".utf8))
     }
 }
+
+/// Case 6: the cancellation of the saver reaches through the finisher.
+@Suite struct CancellingThroughTheFinisher {
+    @Test func theSaveLeavesNoFileAndTheSessionAsItWas() throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let before = s.contents(s.folder)
+        let finisher = s.finisher(try s.settings(), name: "p.png")
+        let pages = try s.pages
+        // Cancelled once the files are written, before the last is moved.
+        let asked = Locked(0)
+        let error = #expect(throws: Saver.SaveError.self) {
+            try finisher.save(pages.files, scanDate: Date(), typed: nil, cancelled: {
+                asked.value += 1
+                return asked.value == pages.count * 2
+            })
+        }
+        #expect(error?.kind == .cancelled)
+        #expect(asked.value == pages.count * 2)
+        #expect(s.outputNames.isEmpty)
+        #expect(s.contents(s.folder) == before)
+    }
+
+    @Test func theTextPassLeavesTheSavedFileAsItWas() throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let settings = try s.settings(["ocr.sidecar": .string("md")])
+        let finisher = s.finisher(settings)
+        let pages = try s.pages
+        let saved = try finisher.save(pages.files, scanDate: Date(), typed: nil)
+        let bytes = try Data(contentsOf: saved.files[0])
+        let box = TextQuad(x: 10, y: 10, width: 100, height: 20)
+        let text = PageText(width: 200, height: 150, resolution: 150, source: "test",
+                            lines: [TextLine(text: "Quartz", confidence: 1, box: box, words: [TextWord(text: "Quartz", box: box)])])
+        let error = #expect(throws: Saver.SaveError.self) {
+            // Asked before each of the four pages, before the sidecar, and then
+            // before the first move, which is cancelled.
+            try finisher.addText(Array(repeating: text, count: pages.count), pages: pages.files, to: saved,
+                                 cancelled: cancelling(at: pages.count + 2))
+        }
+        #expect(error?.kind == .cancelled)
+        #expect(try Data(contentsOf: saved.files[0]) == bytes)
+        #expect(s.outputNames == ["doc.pdf"])
+    }
+}
+
+/// Cancels at the `at`-th question, counting from 1.
+private func cancelling(at: Int) -> @Sendable () -> Bool {
+    let count = Locked(0)
+    return {
+        count.value += 1
+        return count.value == at
+    }
+}
+
+/// A value that hooks set and tests read.
+private final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+    init(_ value: Value) { stored = value }
+    var value: Value {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}

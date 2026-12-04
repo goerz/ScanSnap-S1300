@@ -79,13 +79,20 @@ public struct SaveTarget: Equatable, Sendable {
 public struct Saver: Sendable {
     public let settings: Settings
     public let encoder: any ImageEncoder
+    /// Asked before each page is encoded and before each file is moved
+    /// into place: true cancels the save or the text pass, which then
+    /// leaves no file of its own behind (see `save` and `addText`) and
+    /// throws a `SaveError` of kind `.cancelled`. Called on the saving
+    /// thread, so it must be quick and safe to call from any thread.
+    public let cancelled: @Sendable () -> Bool
     /// For tests: the bytes a PDF takes before writing it fails as on a
     /// full volume.
     var volumeCapacity: Int?
 
-    public init(settings: Settings, encoder: any ImageEncoder) {
+    public init(settings: Settings, encoder: any ImageEncoder, cancelled: @escaping @Sendable () -> Bool = { false }) {
         self.settings = settings
         self.encoder = encoder
+        self.cancelled = cancelled
     }
 
     public struct SaveError: Error, CustomStringConvertible, Sendable {
@@ -97,6 +104,8 @@ public struct Saver: Sendable {
             case destination
             /// A file took the name between planning and saving.
             case exists
+            /// `Saver.cancelled` said so.
+            case cancelled
         }
 
         public let message: String
@@ -140,10 +149,10 @@ public struct Saver: Sendable {
     /// Saves `pages` (raw page files with their resolution) to `plan`.
     /// Returns the files written.
     /// `session` is recorded in every file, for `--reprocess`.
-    /// On failure, the files this save moved into place are removed again,
-    /// a file it replaced (`output.overwrite`) gets its previous version
-    /// back, and the temporary files are removed; the error names any of
-    /// them it could not remove.
+    /// On failure or when cancelled, the files this save moved into place
+    /// are removed again, a file it replaced (`output.overwrite`) gets its
+    /// previous version back, and the temporary files are removed; the
+    /// error names any of them it could not remove.
     public func save(_ pages: [(url: URL, resolution: Int)], plan: OutputPlan,
                      metadata: PDFMetadata?, session: String? = nil) throws(SaveError) -> [URL] {
         guard !pages.isEmpty else { throw SaveError(message: "no pages to save") }
@@ -168,6 +177,7 @@ public struct Saver: Sendable {
                 }
             }
             for (file, temporary) in zip(plan.files, temporaries) {
+                try checkCancelled()
                 try placement.place(temporary, at: file.url, replacing: settings.output.overwrite)
             }
         } catch {
@@ -186,7 +196,8 @@ public struct Saver: Sendable {
     /// Every file is written under its temporary name first; then all are
     /// moved into place while holding `lock`, so that whoever else holds it
     /// (an interrupt) sees the files either all before or all after. A
-    /// failure leaves the files as they were.
+    /// failure or a cancellation leaves the files as they were, without
+    /// the new text, and no temporary file.
     public func addText(_ texts: [PageText?], pages: [(url: URL, resolution: Int)], plan: OutputPlan,
                         metadata: PDFMetadata?, session: String? = nil, lock: NSLock = NSLock()) throws(SaveError) -> [URL] {
         guard texts.count == pages.count else {
@@ -211,6 +222,7 @@ public struct Saver: Sendable {
                 case .md: ("md", TextSidecar.markdown(slice))
                 }
                 if let sidecar {
+                    try checkCancelled()
                     let url = file.url.deletingPathExtension().appendingPathExtension(sidecar.ext)
                     let temporary = Self.temporary(for: url)
                     moves.append((temporary, url, settings.output.overwrite))
@@ -226,6 +238,7 @@ public struct Saver: Sendable {
             defer { lock.unlock() }
             do throws(SaveError) {
                 for move in moves {
+                    try checkCancelled()
                     try placement.place(move.temporary, at: move.final, replacing: move.replacing)
                 }
             } catch {
@@ -257,6 +270,7 @@ public struct Saver: Sendable {
         do {
             let writer = try PDFWriter(url: url, capacity: volumeCapacity)
             for (index, source) in pages.enumerated() {
+                try checkCancelled()
                 // The page keeps its size in points, which the text layer
                 // is placed in, whatever resolution its image is stored at.
                 let page = try load(source)
@@ -311,6 +325,7 @@ public struct Saver: Sendable {
                                                         tiffCompression: settings.output.tiffCompression, session: session)) {
                 (index: Int) throws(EncodeError) -> RasterPage in
                 do throws(SaveError) {
+                    try checkCancelled()
                     let page = stored(try load(pages[index]))
                     // JPEG has no 1-bit form: mono pages are written as gray.
                     return format == .jpeg && page.kind == .mono ? page.expandedToGray() : page
@@ -325,6 +340,10 @@ public struct Saver: Sendable {
             // almost always the destination.
             throw SaveError(message: "\(url.deletingLastPathComponent().path): \(error.message)", kind: .destination)
         }
+    }
+
+    private func checkCancelled() throws(SaveError) {
+        if cancelled() { throw SaveError(message: "cancelled", kind: .cancelled) }
     }
 
     /// Removes the files that exist of `urls`; returns those it could not.
