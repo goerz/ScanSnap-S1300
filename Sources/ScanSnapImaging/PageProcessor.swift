@@ -379,13 +379,28 @@ public struct PageProcessor: Sendable {
             faintMarks = (lost ?? BlankDetector.lostMarks(tones: tones, mono: mono, other: other, backing: prepared.backing,
                                                           unflattened: prepared.unflattened)).fraction
         }
+        // A fixed size, last: the analysis above saw the page as "auto"
+        // makes it.
+        var canvas = false
+        if case let .fixed(size) = page.size {
+            let target = PageCanvas.size(size, width: final.width, height: final.height, resolution: final.resolution,
+                                         tolerance: page.snapTolerance)
+            if target.width != final.width || target.height != final.height {
+                let verb = final.width <= target.width && final.height <= target.height ? "placed in the middle of"
+                    : final.width >= target.width && final.height >= target.height ? "cut to" : "placed in the middle of and cut to"
+                details.append("\(verb) \(size)\(target.turned ? " turned" : "") (\(target.width) x \(target.height))")
+                final = PageCanvas.place(final, width: target.width, height: target.height)
+                tones = PageCanvas.place(tones, width: target.width, height: target.height)
+                canvas = true
+            }
+        }
         var side = ProcessedSide(page: final, tones: tones, mode: mode, cleanup: cleanup, lost: lost,
                              geometry: prepared.geometry, rotation: prepared.rotation,
                              inkFraction: measure.fraction, ink: measure,
                              blank: blank, multifeed: prepared.multifeed,
                              band: prepared.band, background: prepared.background,
                              notes: prepared.notes, details: details, streaks: prepared.streaks,
-                             unchanged: prepared.identity && final.kind == original.kind && final.pixels == original.pixels)
+                             unchanged: !canvas && prepared.identity && final.kind == original.kind && final.pixels == original.pixels)
         side.faintMarks = faintMarks
         side.textContrast = textContrast
         side.bleedThrough = bleedThrough

@@ -128,7 +128,7 @@ finish_on_close = false
 
 Default: `"auto"`. `"auto"`, a size name, or a custom size.
 
-With `"auto"`, each sheet is found against the scanner's gray backing and cropped to its own outline, so a letter and a check can share one document, each at its size. Tinted and dark paper are found as well as white, and nothing of the sheet is cut away, including print at its very edge. A fixed size crops or pads every page to exactly that size, centered on the sheet found. Use a fixed size when every page must come out the same, such as cards on a template. The option `--paper` sets this key.
+With `"auto"`, each sheet is found against the scanner's gray backing and cropped to its own outline, so a letter and a check can share one document, each at its size. Tinted and dark paper are found as well as white, and nothing of the sheet is cut away, including print at its very edge. A fixed size gives every page exactly that size: the sheet is found, straightened, cropped, turned upright, and cleaned as with `"auto"`, and only then placed in the middle of a white page of the fixed size, or cut to it around its middle where it is larger. Both sides of a sheet are placed alike. The size is upright as named (letter is 8.5 × 11 in) wherever the page fits that way, so a check or a receipt comes out upright in the middle of an upright letter page; it is turned only for a page that fits turned and not as written, such as a letter sheet lying sideways. A page within `page.snap_tolerance` of the size is that size. The padding is white in every mode. Use a fixed size when every page must come out the same, such as a document of letter pages from a stack of letters, checks, and receipts. The option `--paper` sets this key.
 
 ```toml
 size = "a4"

@@ -289,11 +289,9 @@ public enum GeometryPlanner {
             measuredLength = Double(front.height) * feedScale
             anchorBottom = true
         } else {
-            switch settings.size {
-            case let .fixed(size):
-                outWidth = Int((size.width.millimeters * pixelsPerMM).rounded())
-                outHeight = Int((size.height.millimeters * pixelsPerMM).rounded())
-            case .auto:
+            // A fixed page.size is the last step (PageCanvas), after the
+            // page is analyzed: the geometry is that of "auto".
+            do {
                 let widthMM = measuredWidth / pixelsPerMM
                 let lengthMM = measuredLength / pixelsPerMM
                 // Each size either way round: a sheet fed sideways snaps

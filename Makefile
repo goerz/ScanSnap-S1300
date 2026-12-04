@@ -82,8 +82,10 @@ no-firmware: ## Build without the firmware embedded (it is still loaded from CON
 
 ##@ Test
 
+# Release: the imaging tests process whole pages, about 100 times faster
+# than in a debug build. No test relies on assert.
 test: ## Unit tests (no scanner needed)
-	SCANSNAP_FIXTURES="$(FIXTURES)" $(SWIFT) test $(MANIFEST_CACHE) $(TESTFLAGS) $(SWIFTFLAGS)
+	SCANSNAP_FIXTURES="$(FIXTURES)" $(SWIFT) test -c release $(MANIFEST_CACHE) $(TESTFLAGS) $(SWIFTFLAGS)
 
 hardware-test: ## Tests that drive the scanner; needs it connected, the chute open, and you at it
 	SCANSNAP_HARDWARE=1 SCANSNAP_FIXTURES="$(FIXTURES)" $(SWIFT) test -c release $(MANIFEST_CACHE) $(TESTFLAGS) $(SWIFTFLAGS) --no-parallel --filter Hardware
