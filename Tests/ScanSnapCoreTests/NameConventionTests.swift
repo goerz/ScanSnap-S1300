@@ -159,3 +159,42 @@ extension NameFields {
         return copy
     }
 }
+
+@Suite struct ShoutedWords {
+    /// A stand-in for the word list: ordinary words, and no acronyms.
+    private let words: Set<String> = ["summary", "benefits", "renewal", "for", "of", "plan", "notice", "tax", "annual", "statement",
+                                      "it", "us", "self", "service", "cobra"]
+    private func unshouted(_ text: String) -> String {
+        NameBuilder.unshouted(text, isWord: words.contains)
+    }
+
+    @Test func wordsInCapitalsBecomeTitleCase() {
+        #expect(unshouted("SUMMARY OF BENEFITS FOR Northwind 403(b) Plan") == "Summary of Benefits for Northwind 403(b) Plan")
+        #expect(unshouted("FOR THE PLAN") == "For the Plan")
+        #expect(unshouted("ANNUAL STATEMENT: SELF-SERVICE") == "Annual Statement: Self-Service")
+        #expect(unshouted("TAX Notice") == "Tax Notice")
+    }
+
+    @Test func acronymsAndShortWordsStay() {
+        #expect(unshouted("IRS NOTICE") == "IRS Notice")
+        #expect(unshouted("USPS Change of Address") == "USPS Change of Address")
+        #expect(unshouted("IT Department") == "IT Department")
+        #expect(unshouted("US TAX") == "US Tax")
+        #expect(unshouted("Plan FOR Retirement") == "Plan for Retirement")
+        // A two-letter function word changes only next to another shouted one.
+        #expect(unshouted("Portland OR") == "Portland OR")
+        #expect(unshouted("NOTICE OF Change") == "Notice of Change")
+        #expect(unshouted("W2 401K FORM 1099") == "W2 401K FORM 1099")
+        #expect(unshouted("Already Fine") == "Already Fine")
+    }
+
+    @Test func theAnswerIsResolvedWithTheWordList() {
+        let request = NamingRequest(text: NamingText(text: "RENEWAL NOTICE", pages: [1]), dates: [], families: [],
+                                    names: 0, examples: [], guidance: "", maxWords: 6)
+        let answer = NameAnswer(["title": "RENEWAL NOTICE", "sender": "IRS"])
+        let resolved = request.resolve(answer, scanDate: Date(), calendar: .current, isWord: words.contains)
+        #expect(resolved.title == "Renewal Notice")
+        #expect(resolved.sender == "IRS")
+        #expect(request.resolve(answer, scanDate: Date(), calendar: .current).title == "RENEWAL NOTICE")
+    }
+}

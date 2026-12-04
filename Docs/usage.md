@@ -16,7 +16,7 @@ scansnap: ready. Load paper and press Scan. Enter saves, Ctrl+C cancels.
 scansnap: scanning, sheet 3 (6 pages)
 scansnap: chute empty, 6 pages so far. Load more and press Scan, or save.
 scansnap: proposed name: 2026-10-20_Request_for_Information.pdf
-Save as (Enter for the proposed name, Up to edit it):
+Save as: 2026-10-20_Request_for_Information.pdf
 scansnap: single-sided: dropped 3 blank backs
 scansnap: saved 3 pages
 /Users/alex/Documents/Inbox/2026-10-20_Request_for_Information.pdf
@@ -27,7 +27,7 @@ scansnap: saved 3 pages
 3. **Scan.** Load the paper face down, top edge first, and press the Scan button. The light flashes while the paper feeds. Pages are written to the session folder as they arrive and processed in the background: cropped, straightened, turned upright, cleaned, and read for their text.
 4. **Add pages.** When the chute is empty, load more paper and press Scan again. Every batch is added to the same document.
 5. **See the proposed name.** A few seconds after the first sheet, the proposed file name appears above the prompt, worked out from the document's text and the names already in the destination folder (see [naming.md](naming.md)). It is printed again whenever it changes. When the document's date could not be found, the line says so, for example `(date: today, none found in the document)`.
-6. **Save.** Press Enter to save under the proposed name, or type a name first. A bare name goes into `output.directory`; a name with `/` or starting with `~` is a path; a missing extension comes from `output.format`, and another extension selects that format (`letter.jpg` saves JPEG). Pressing Enter before the proposal is ready waits for it and uses it. Ctrl+D saves like Enter. To change the proposal rather than type a name from scratch, press Up: the proposed name appears on the line for editing, and Down brings back what was typed before.
+6. **Save.** The prompt holds the proposed name, and follows it while it changes, until you edit the line. Press Enter to save under it, or edit it or type another name first. A bare name goes into `output.directory`; a name with `/` or starting with `~` is a path; a missing extension comes from `output.format`, and another extension selects that format (`letter.jpg` saves JPEG). Enter on an empty line, or before the proposal is ready, waits for it and uses it. Ctrl+D on an empty line saves like Enter. Where stdin or stderr is not a terminal, the prompt reads `Save as (Enter for the proposed name):` and the line starts empty.
 7. **After the save.** The file is written first, and the text layer is added as soon as the text recognition is done, usually within seconds. The session folder stays for `output.keep_raw` (30 days by default).
 
 ### Keys and signals
@@ -45,11 +45,11 @@ Nothing is lost by cancelling: the raw pages are already in the session folder, 
 
 ### Editing the name
 
-On a terminal, the line after the prompt is edited with the keys of a shell. Left and Right (Ctrl+B, Ctrl+F) move the cursor, Home and End (Ctrl+A, Ctrl+E) go to the start and the end, and Alt+Left and Alt+Right (Alt+B, Alt+F, or Ctrl with the arrows) move by words, where `-`, `_`, and `.` separate words. Backspace and Delete remove a character; Ctrl+W and Alt+D remove a word, Ctrl+U everything before the cursor, Ctrl+K everything after it, and Ctrl+Y puts back what was removed last. Up puts the proposed name on the line, Down what was typed before. A pasted line break does not save.
+On a terminal, the line after the prompt is edited with the keys of a shell. Left and Right (Ctrl+B, Ctrl+F) move the cursor, Home and End (Ctrl+A, Ctrl+E) go to the start and the end, and Alt+Left and Alt+Right (Alt+B, Alt+F, or Ctrl with the arrows) move by words, where `-`, `_`, and `.` separate words. Backspace and Delete remove a character; Ctrl+W and Alt+D remove a word, Ctrl+U everything before the cursor, Ctrl+K everything after it, and Ctrl+Y puts back what was removed last. Up puts the proposed name back on the line, Down what was typed before. A pasted line break does not save.
 
 While the prompt shows, a click on the line moves the cursor there. For that the tool takes the mouse from the terminal, so until the prompt is answered, selecting text and scrolling with the wheel need a modifier held down: Shift in WezTerm, kitty, and Ghostty, Option in iTerm2. Ctrl+Z does nothing while the tool reads keys, since a stopped session would leave the terminal in this mode.
 
-If the save fails for a reason another name could fix (the folder of a typed path does not exist, say), the tool says so and asks again. There, Enter retries, Ctrl+C cancels, and Ctrl+D gives up and prints the `--reprocess` command.
+If the save fails for a reason another name could fix (the folder of a typed path does not exist, say), the tool says so and asks again. There, the line holds the name that failed, Enter retries, Ctrl+C cancels, and Ctrl+D gives up and prints the `--reprocess` command.
 
 Ctrl+C while the pages are being saved cancels the save: no file is left, under its final name or a temporary one, and the message prints the `--reprocess` command, with exit status 130. The same holds for a save by `--reprocess`. SIGTERM and SIGHUP (closing the terminal window) do not interrupt a save, which runs to its end. Ctrl+C while the text layer is being added after the save keeps the saved file without its text layer and prints the command that adds it.
 

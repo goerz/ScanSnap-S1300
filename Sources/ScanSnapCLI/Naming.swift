@@ -48,6 +48,8 @@ final class Naming: @unchecked Sendable {
     let rules: [NameRule]
     /// `{folder_year}`: the year the destination's path names.
     let folderYear: Int?
+    /// The word list, for telling words printed in capitals from acronyms.
+    let isWord: (@Sendable (String) -> Bool)?
 
     /// The rule that names the document, with the date its name takes and
     /// the phrases found.
@@ -80,7 +82,8 @@ final class Naming: @unchecked Sendable {
     /// `extractor` nil: no model (recognition off, `name.extract` off, or
     /// the model unavailable, which `unavailable` says).
     init(settings: Settings, directory: URL, extractor: (any NameExtractor)?, unavailable: String? = nil,
-         rules: NameRules = NameRules(), console: Console) {
+         rules: NameRules = NameRules(), isWord: (@Sendable (String) -> Bool)? = nil, console: Console) {
+        self.isWord = isWord
         self.settings = settings
         self.directory = directory
         self.rules = settings.name.rules ? rules.applicable(to: directory) : []
@@ -327,7 +330,7 @@ final class Naming: @unchecked Sendable {
         fields.documentDate = match.date?.date(calendar: calendar)
         fields.folderYear = folderYear
         if match.needsModel, let answered, let answer = answered.result.answer {
-            let resolved = answered.request.resolve(answer, scanDate: scanDate, calendar: calendar)
+            let resolved = answered.request.resolve(answer, scanDate: scanDate, calendar: calendar, isWord: isWord)
             fields.title = resolved.title
             fields.sender = resolved.sender
             fields.kind = resolved.kind
@@ -365,7 +368,7 @@ final class Naming: @unchecked Sendable {
         guard settled else { return nil }
         var resolved: NamingRequest.Resolved?
         if let answered, let answer = answered.result.answer {
-            resolved = answered.request.resolve(answer, scanDate: scanDate, calendar: calendar)
+            resolved = answered.request.resolve(answer, scanDate: scanDate, calendar: calendar, isWord: isWord)
             fields.title = resolved?.title
             fields.sender = resolved?.sender
             fields.kind = resolved?.kind

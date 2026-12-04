@@ -100,7 +100,9 @@ When no family applies, the folder's names may still agree on a general form: wh
 ...
 ```
 
-a new document gets the date first as `2026-12-03`, joined by `_`, words joined by `_` and capitalized: `2026-12-03_Lease_Renewal_Offer.pdf`. The words come from the document's title. Where the folder capitalizes its words, a title printed all in capitals is capitalized the same way (`Spring_Sale`, not `SPRING_SALE`), while a single word in capitals among others is taken for an acronym and stays (`IRS_Notice`). Names in the fallback's form (scans named by date and time) do not count. The folder's form is used only when it settles where the date stands; otherwise the template applies.
+a new document gets the date first as `2026-12-03`, joined by `_`, words joined by `_` and capitalized: `2026-12-03_Lease_Renewal_Offer.pdf`. The words come from the document's title. Where the folder capitalizes its words, a title printed all in capitals is capitalized the same way (`Spring_Sale`, not `SPRING_SALE`), while a single word in capitals among others is taken for an acronym and stays (`IRS_Notice`).
+
+Whatever the folder does, a title, sender, or kind from the document is first freed of capitals used for emphasis: a word in capitals that is in macOS's English word list, with three letters or more, is put in title case, and a function word such as `FOR` or `THE` in lowercase. `SUMMARY OF BENEFITS FOR Northwind 403(b) Plan` becomes `Summary of Benefits for Northwind 403(b) Plan`. Acronyms are not in the word list and stay (`IRS`, `USPS`, `HOA`), as do two-letter words such as `IT` and `US`, and letters next to digits (`W2`). Names in the fallback's form (scans named by date and time) do not count. The folder's form is used only when it settles where the date stands; otherwise the template applies.
 
 ## The template and the fallback
 

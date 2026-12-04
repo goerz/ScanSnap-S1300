@@ -322,7 +322,8 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             var naming = settings
             if templateGiven { naming.name.follow = false }
             finisher.naming = Naming(settings: naming, directory: SaveTarget.outputDirectory(settings, workingDirectory: cwd),
-                                     extractor: extractor, unavailable: unavailable, rules: rules, console: console)
+                                     extractor: extractor, unavailable: unavailable, rules: rules,
+                                     isWord: { WordList.english.contains($0) }, console: console)
         }
 
         if let reprocess {
@@ -444,7 +445,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                     // Another name may work: ask again, with the pages safe in
                     // the session folder.
                     console.warning(error.message)
-                    switch await session.ask(SessionMachine.savePrompt) {
+                    switch await session.ask(SessionMachine.savePrompt, fill: typed) {
                     case let .line(text):
                         let trimmed = text.trimmingCharacters(in: .whitespaces)
                         typed = trimmed.isEmpty ? name : trimmed

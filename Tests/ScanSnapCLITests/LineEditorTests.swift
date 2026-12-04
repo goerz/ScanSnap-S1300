@@ -106,8 +106,8 @@ private func decode(_ text: String) -> [TerminalKey] {
 
     @Test func upRecallsTheProposalAndDownTheTypedText() {
         var e = editor("mine")
-        #expect(e.apply(.up, recall: nil) == .unchanged)
-        _ = e.apply(.up, recall: "2026-12-04_Letter.pdf")
+        #expect(e.apply(.up, proposal: nil) == .unchanged)
+        _ = e.apply(.up, proposal: "2026-12-04_Letter.pdf")
         #expect(e.text == "2026-12-04_Letter.pdf")
         #expect(e.cursor == e.characters.count)
         _ = e.apply(.down)
@@ -123,6 +123,28 @@ private func decode(_ text: String) -> [TerminalKey] {
         _ = e.apply(.text("name"))
         #expect(e.apply(.enter) == .submit("name"))
         #expect(e.text.isEmpty)
+    }
+
+    @Test func theProposalFillsTheLineUntilAKeyChangesIt() {
+        var e = LineEditor()
+        e.fill("2026-12-04_Letter.pdf")
+        _ = e.apply(.left)
+        #expect(!e.edited)
+        e.fill("2026-12-03_Letter.pdf")
+        #expect(e.text == "2026-12-03_Letter.pdf")
+        // Enter on the proposal gives an empty line, which saves under the
+        // proposal as it stands then.
+        #expect(e.apply(.enter, proposal: "2026-12-03_Letter.pdf") == .submit(""))
+        e.fill("2026-12-03_Letter.pdf")
+        _ = e.apply(.backspace)
+        #expect(e.edited)
+        e.fill("2026-12-05_Letter.pdf")
+        #expect(e.text == "2026-12-03_Letter.pd")
+        #expect(e.apply(.enter, proposal: "2026-12-05_Letter.pdf") == .submit("2026-12-03_Letter.pd"))
+        // A cleared line saves under the proposal, too.
+        e.fill("x.pdf")
+        _ = e.apply(.killToStart)
+        #expect(e.apply(.enter, proposal: "x.pdf") == .submit(""))
     }
 
     @Test func aPastedLineBreakDoesNotSubmit() {
@@ -204,6 +226,28 @@ private func decode(_ text: String) -> [TerminalKey] {
         _ = console.type(.click(column: 1, row: 3))
         #expect(console.type(.cursorReport(row: 5, column: 1)) == .unchanged)
         #expect(console.type(.enter) == .submit(">ab<"))
+    }
+
+    @Test func theProposedNameIsOnTheLine() {
+        let (console, out) = console()
+        console.propose("a.pdf")
+        // Not drawn before the prompt shows.
+        #expect(out.snapshot == "\u{1b}[?2004h")
+        console.showPrompt(Console.editingPrompt)
+        #expect(out.snapshot.hasSuffix("Save as: a.pdf\u{1b}[?1000h\u{1b}[?1006h"))
+        console.propose("b.pdf")
+        #expect(out.snapshot.hasSuffix("\r\u{1b}[JSave as: b.pdf"))
+        _ = console.type(.text("x"))
+        console.propose("c.pdf")
+        #expect(out.snapshot.hasSuffix("Save as: b.pdfx"))
+        #expect(console.type(.enter) == .submit("b.pdfx"))
+        // Untouched, the line answers with the proposal: an empty line.
+        console.showPrompt(Console.editingPrompt)
+        #expect(out.snapshot.hasSuffix("Save as: c.pdf\u{1b}[?1000h\u{1b}[?1006h"))
+        #expect(console.type(.enter) == .submit(""))
+        // A retry shows the name that failed.
+        console.showPrompt(Console.editingPrompt, fill: "missing/d.pdf")
+        #expect(console.type(.enter) == .submit("missing/d.pdf"))
     }
 
     @Test func clicksWithoutAPromptAreIgnored() {

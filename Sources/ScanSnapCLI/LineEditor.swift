@@ -181,6 +181,8 @@ struct LineEditor: Equatable, Sendable {
     private var stash: [Character]?
     /// Inside a bracketed paste: line breaks are dropped, not Enter.
     private var pasting = false
+    /// A key has changed the line since it was filled or last cleared.
+    private(set) var edited = false
 
     enum Outcome: Equatable {
         case unchanged, changed
@@ -191,8 +193,28 @@ struct LineEditor: Equatable, Sendable {
     var text: String { String(characters) }
     var isEmpty: Bool { characters.isEmpty }
 
-    /// Applies a key. `recall` is the proposed name, for Up.
-    mutating func apply(_ key: TerminalKey, recall: String? = nil) -> Outcome {
+    /// Puts `text` on the line, with the cursor at its end, unless a key
+    /// has changed the line.
+    mutating func fill(_ text: String?) {
+        guard !edited else { return }
+        characters = Array(text ?? "")
+        cursor = characters.count
+        stash = nil
+    }
+
+    /// Empties the line; what Ctrl+Y inserts stays.
+    mutating func clear() {
+        characters = []
+        cursor = 0
+        stash = nil
+        pasting = false
+        edited = false
+    }
+
+    /// Applies a key. `proposal` is the proposed name: Up puts it on the
+    /// line, and Enter on a line that holds it gives an empty line, which
+    /// saves under the proposal as it stands when the pages are saved.
+    mutating func apply(_ key: TerminalKey, proposal: String? = nil) -> Outcome {
         let before = self
         switch key {
         case let .text(text):
@@ -201,10 +223,8 @@ struct LineEditor: Equatable, Sendable {
             cursor += typed.count
         case .enter:
             if pasting { return .unchanged }
-            let line = text
-            characters = []
-            cursor = 0
-            stash = nil
+            let line = text == proposal ? "" : text
+            clear()
             return .submit(line)
         case .controlD:
             if characters.isEmpty { return .endOfInput }
@@ -242,9 +262,9 @@ struct LineEditor: Equatable, Sendable {
             characters.swapAt(at - 1, at)
             cursor = at + 1
         case .up:
-            guard let recall, Array(recall) != characters else { break }
+            guard let proposal, Array(proposal) != characters else { break }
             if stash == nil { stash = characters }
-            characters = Array(recall)
+            characters = Array(proposal)
             cursor = characters.count
         case .down:
             guard let typed = stash else { break }
@@ -256,6 +276,7 @@ struct LineEditor: Equatable, Sendable {
         case .click, .cursorReport, .ignored:
             break
         }
+        if characters != before.characters { edited = true }
         return self == before ? .unchanged : .changed
     }
 

@@ -94,7 +94,8 @@ final class Session: @unchecked Sendable {
         /// The proposed name for a page count and scan date, shown above the
         /// save prompt whenever it changes.
         var proposal: (@Sendable (_ pages: Int, _ scanDate: Date) -> String?)?
-        /// The proposed name as a name to type, which Up puts on the line.
+        /// The proposed name as a name to type, which fills the line after
+        /// the prompt.
         var editableProposal: (@Sendable (_ pages: Int, _ scanDate: Date) -> String?)?
         /// Works out the proposal from the pages' text as it arrives.
         var naming: Naming?
@@ -269,7 +270,7 @@ final class Session: @unchecked Sendable {
                 case let .warning(message): console.warning(message)
                 case let .prompt(text):
                     showProposal()
-                    console.showPrompt(text)
+                    console.showPrompt(promptText(text))
                 case .startDevice: break
                 case .requestScan: monitor?.requestScan()
                 case .stopFeed: monitor?.stopFeed()
@@ -288,8 +289,10 @@ final class Session: @unchecked Sendable {
     /// Prints the proposed name when it is known and differs from the one
     /// shown last.
     private func showProposal() {
-        guard state.pageCount > 0, let proposal = options.proposal?(state.pageCount, state.scanDate ?? Date()),
-              proposal != shownProposal else { return }
+        guard state.pageCount > 0 else { return }
+        let date = state.scanDate ?? Date()
+        if let editable = options.editableProposal { console.propose(editable(state.pageCount, date)) }
+        guard let proposal = options.proposal?(state.pageCount, date), proposal != shownProposal else { return }
         shownProposal = proposal
         console.status("proposed name: \(proposal)")
     }
@@ -412,10 +415,10 @@ final class Session: @unchecked Sendable {
     /// for Ctrl+D or a signal. Whatever was typed or signaled before the
     /// prompt appeared is discarded, and once stdin has ended nothing is
     /// asked: the answer is `.endOfInput` at once.
-    func ask(_ prompt: String) async -> Answer {
+    func ask(_ prompt: String, fill: String? = nil) async -> Answer {
         if typed.hasEnded { return .endOfInput }
         var stale = typed.pending
-        console.showPrompt(prompt)
+        console.showPrompt(promptText(prompt), fill: fill)
         for await input in inputs {
             guard case let .event(event) = input else { continue }
             typed.taken(event)
@@ -438,6 +441,12 @@ final class Session: @unchecked Sendable {
             }
         }
         return .endOfInput
+    }
+
+    /// The save prompt: short while the line is edited, since the proposed
+    /// name is on the line.
+    private func promptText(_ text: String) -> String {
+        console.isEditing ? Console.editingPrompt : text
     }
 
     /// Restores the default signal handling and the terminal's mode, once
@@ -499,8 +508,6 @@ final class Session: @unchecked Sendable {
         let feed = self.feed
         let typed = self.typed
         let console = self.console
-        let state = self.state
-        let editableProposal = options.editableProposal
         console.startEditing()
         let thread = Thread {
             var decoder = KeyDecoder()
@@ -522,11 +529,7 @@ final class Session: @unchecked Sendable {
                     keys = decoder.decode(Array(bytes[..<count]))
                 }
                 for key in keys {
-                    var recall: String?
-                    if key == .up, state.pageCount > 0 {
-                        recall = editableProposal?(state.pageCount, state.scanDate ?? Date())
-                    }
-                    switch console.type(key, recall: recall) {
+                    switch console.type(key) {
                     case let .submit(line):
                         typed.received(.line(line))
                         feed.yield(.event(.line(line)))

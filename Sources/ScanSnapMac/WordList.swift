@@ -10,6 +10,9 @@ public final class WordList: @unchecked Sendable {
     private let embedding: NLEmbedding?
     private let lock = NSLock()
 
+    /// The English list, loaded on first use.
+    public static let english = WordList()
+
     public init(language: NLLanguage = .english) {
         embedding = NLEmbedding.wordEmbedding(for: language)
     }

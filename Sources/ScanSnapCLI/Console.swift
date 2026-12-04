@@ -38,6 +38,8 @@ public final class Console: @unchecked Sendable {
     private var mouseReporting = false
     /// A click waiting for the cursor position, which says where the line is.
     private var click: (column: Int, row: Int)?
+    /// The proposed name, which fills the line after the prompt.
+    private var proposal: String?
     private let timeFormat: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -170,13 +172,20 @@ public final class Console: @unchecked Sendable {
         }
     }
 
+    /// The save prompt while the line is edited: the proposed name is on
+    /// the line already.
+    static let editingPrompt = "Save as: "
+
     /// Shows the save prompt, which stays the last line until answered.
-    public func showPrompt(_ text: String) {
+    /// While the line is edited, `fill`, or else the proposed name, is put
+    /// on it, unless something was typed.
+    public func showPrompt(_ text: String, fill: String? = nil) {
         logged("prompt: \(text.trimmingCharacters(in: .whitespaces))")
         lock.withLock {
             if editor != nil {
                 eraseLine()
                 prompt = text
+                editor?.fill(fill ?? proposal)
                 drawLine()
                 setMouseReporting(true)
                 return
@@ -206,7 +215,7 @@ public final class Console: @unchecked Sendable {
         lock.withLock {
             if editor != nil {
                 eraseLine()
-                editor = LineEditor()
+                editor?.clear()
                 prompt = nil
                 setMouseReporting(false)
                 return
@@ -235,6 +244,22 @@ public final class Console: @unchecked Sendable {
     }
 
     // MARK: The line editor
+
+    /// Whether the session reads keys and the console draws the line.
+    var isEditing: Bool { lock.withLock { editor != nil } }
+
+    /// The proposed name changed: while the prompt shows and nothing was
+    /// typed, the line shows the new one.
+    func propose(_ name: String?) {
+        lock.withLock {
+            proposal = name
+            guard var editor, prompt != nil, !editor.edited, editor.text != (name ?? "") else { return }
+            editor.fill(name)
+            self.editor = editor
+            eraseLine()
+            drawLine()
+        }
+    }
 
     /// What turns the terminal modes of the line editor off: mouse
     /// reporting and bracketed paste.
@@ -272,11 +297,10 @@ public final class Console: @unchecked Sendable {
         }
     }
 
-    /// Applies a key to the typed line and redraws it. `recall` is the
-    /// proposed name, for Up. Enter gives the line as `.submit`, and the
-    /// cursor moves to the next line; Ctrl+D on an empty line gives
-    /// `.endOfInput`.
-    func type(_ key: TerminalKey, recall: String? = nil) -> LineEditor.Outcome {
+    /// Applies a key to the typed line and redraws it. Enter gives the line
+    /// as `.submit` (empty for the proposed name), and the cursor moves to
+    /// the next line; Ctrl+D on an empty line gives `.endOfInput`.
+    func type(_ key: TerminalKey) -> LineEditor.Outcome {
         lock.withLock {
             guard var editor else { return .unchanged }
             switch key {
@@ -298,7 +322,7 @@ public final class Console: @unchecked Sendable {
             default:
                 break
             }
-            let outcome = editor.apply(key, recall: recall)
+            let outcome = editor.apply(key, proposal: proposal)
             switch outcome {
             case .unchanged:
                 break
@@ -330,7 +354,7 @@ public final class Console: @unchecked Sendable {
             if end == 0 || end % max(1, columns()) != 0 { sink.write("\n") }
             cursorRow = nil
         }
-        editor = LineEditor()
+        editor?.clear()
         prompt = nil
         setMouseReporting(false)
     }

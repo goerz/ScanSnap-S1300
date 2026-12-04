@@ -121,6 +121,47 @@ public struct NameBuilder: Sendable {
         return String(repeating: "0", count: max(0, settings.counterDigits - digits.count)) + digits
     }
 
+    /// `text` with the words printed in capitals for emphasis in title
+    /// case: "SUMMARY OF BENEFITS FOR Northwind 403(b) Plan"
+    /// becomes "Summary of Benefits for Northwind 403(b) Plan". A word in capitals is an
+    /// ordinary one, and changes, when it has three letters or more and
+    /// `isWord` knows it in lowercase, so that acronyms (IRS, USPS, HOA),
+    /// which a word list does not have, stay. A function word (FOR, THE,
+    /// AND) changes to lowercase, or is capitalized at the start; one of
+    /// two letters (OF, OR, IN) only next to another word in capitals, so
+    /// that "Portland OR" stays. Other two-letter words stay (IT, US).
+    /// Letters next to a digit, as in W2 or 401K, are left alone.
+    public static func unshouted(_ text: String, isWord: (String) -> Bool) -> String {
+        // The runs of letters, with the characters between them.
+        var runs: [(text: String, letters: Bool)] = []
+        for c in text {
+            let letter = c.isLetter
+            if let last = runs.last, last.letters == letter {
+                runs[runs.count - 1].text.append(c)
+            } else {
+                runs.append((String(c), letter))
+            }
+        }
+        func touchesDigit(_ i: Int) -> Bool {
+            (i > 0 && runs[i - 1].text.last!.isNumber) || (i + 1 < runs.count && runs[i + 1].text.first!.isNumber)
+        }
+        let shouted = runs.indices.map { i in
+            runs[i].letters && runs[i].text.count >= 2 && !runs[i].text.contains(where: \.isLowercase) && !touchesDigit(i)
+        }
+        let words = runs.indices.filter { runs[$0].letters }
+        var result = runs.map(\.text)
+        for (n, i) in words.enumerated() where shouted[i] {
+            let lower = runs[i].text.lowercased()
+            let neighbors = [n > 0 ? words[n - 1] : nil, n + 1 < words.count ? words[n + 1] : nil].compactMap { $0 }
+            if NameConvention.minorWords.contains(lower), lower.count >= 3 || neighbors.contains(where: { shouted[$0] }) {
+                result[i] = n == 0 ? lower.prefix(1).uppercased() + lower.dropFirst() : lower
+            } else if lower.count >= 3, isWord(lower) {
+                result[i] = lower.prefix(1).uppercased() + lower.dropFirst()
+            }
+        }
+        return result.joined()
+    }
+
     /// An extracted field: at most `max_words` words, capitalized and
     /// joined as the folder does, or by the profile's separator. Nil when
     /// nothing usable is left.

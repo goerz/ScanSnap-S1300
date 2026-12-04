@@ -272,11 +272,15 @@ public struct NamingRequest: Sendable {
         public var familySetAside: String?
     }
 
-    public func resolve(_ answer: NameAnswer, scanDate: Date, calendar: Calendar) -> Resolved {
+    /// The answer's fields. With `isWord`, words printed in capitals for
+    /// emphasis are put in title case (`NameBuilder.unshouted`).
+    public func resolve(_ answer: NameAnswer, scanDate: Date, calendar: Calendar,
+                        isWord: ((String) -> Bool)? = nil) -> Resolved {
         func field(_ value: String?) -> String? {
             guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
                   !["none", "unknown", "n/a", "-", "null", "<none>"].contains(value.lowercased()) else { return nil }
-            return value
+            guard let isWord else { return value }
+            return NameBuilder.unshouted(value, isWord: isWord)
         }
         /// A list position written as 2, 2., #2, (2), or [2].
         func position(_ value: String?, count: Int) -> Int? {
