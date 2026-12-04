@@ -421,7 +421,10 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
     }
 
     @Test func aRawPageThatCannotBeWrittenStopsTheScan() async throws {
-        let sim = try simulator(sheets: 4)
+        // Pages are written in the background, and the simulator feeds
+        // without pause: a short stack can run out on a busy machine before
+        // the failed write is known.
+        let sim = try simulator(sheets: 40)
         let bus = SimulatedBus(sim)
         let result = try await runSession(bus) { session, out in
             try await until(out, prints: "ready. Load paper")
