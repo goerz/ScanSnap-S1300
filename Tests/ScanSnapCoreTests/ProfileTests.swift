@@ -261,10 +261,10 @@ template = "{date}_Receipt_{sender}"
         #expect(fromLine.origin == "--set" && fromLine.key == "image.dust")
         #expect(fromLine.problem.message.contains("not implemented yet"))
         let fromProfile = try #require(throws: SettingsError.self) {
-            try ResolvedSettings.resolve(profile: Profile(name: "p", path: "/x/p.toml", values: ["image.depth": .integer(1)]),
+            try ResolvedSettings.resolve(profile: Profile(name: "p", path: "/x/p.toml", values: ["image.dust": .bool(true)]),
                                          overrides: [])
         }
-        #expect(fromProfile.origin == "/x/p.toml" && fromProfile.key == "image.depth")
+        #expect(fromProfile.origin == "/x/p.toml" && fromProfile.key == "image.dust")
         #expect(throws: SettingsError.self) {
             try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["page.dewarp": .bool(true)]),
                                          overrides: [])
@@ -273,7 +273,7 @@ template = "{date}_Receipt_{sender}"
         let r = try ResolvedSettings.resolve(profile: Profile(name: "p", path: nil, values: ["image.dust": .bool(false)]),
                                              overrides: [])
         let text = r.renderTOML()
-        for key in ["dewarp = false", "depth = 8", "dust = false"] {
+        for key in ["dewarp = false", "dust = false"] {
             #expect(text.split(separator: "\n").first { $0.hasPrefix(key) }?.hasSuffix("Not implemented yet") == true)
         }
     }

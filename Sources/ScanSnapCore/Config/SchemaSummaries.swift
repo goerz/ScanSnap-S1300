@@ -26,7 +26,7 @@ extension Schema {
         "page.blank": "Which blank pages to leave out: auto decides single- or double-sided for the document.",
         "page.blank_threshold": "Share of ink below which a page counts as blank.",
         "image.mode": "Color, gray, or black and white, per page with auto.",
-        "image.depth": "Bits per channel of gray pages. Not built yet.",
+        "image.depth": "Bits per pixel of gray pages: 4 (16 shades) or 2 (4 shades) for smaller files.",
         "image.background": "Flatten the paper to white: auto for neutral paper, white always, keep never.",
         "image.binarize": "How black and white is decided: a local adaptive threshold, or a fixed one.",
         "image.threshold": "The fixed threshold, for binarize = \"fixed\".",

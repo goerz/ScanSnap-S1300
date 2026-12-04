@@ -46,7 +46,7 @@ Paper sizes are names or custom sizes. The names are those of ScanSnap Manager: 
 
 ### Keys that are not built yet
 
-A few keys describe features that are planned but not built: `page.dewarp`, `image.depth`, and `image.dust`. They accept only their default, so a profile can state them, but any other value is refused with "not implemented yet". `--show-config` marks them.
+Two keys describe features that are planned but not built: `page.dewarp` and `image.dust`. They accept only their default, so a profile can state them, but any other value is refused with "not implemented yet". `--show-config` marks them.
 
 ## Top level
 
@@ -235,9 +235,13 @@ mode = "gray"
 
 ### `image.depth`
 
-Default: `8`. Not built yet: only `8` is accepted.
+Default: `8`. One of `8`, `4`, `2`.
 
-Will store gray pages with 4 or 2 bits per pixel, for smaller files. Color is always 8 bits per channel, and black and white always 1.
+The bits per pixel of gray pages: 4 bits give 16 shades of gray, 2 bits give 4. Fewer shades make smaller files for pages that need some gray but no smooth tones, such as forms with shaded boxes or pencil notes. In a PDF, such pages are stored with 4 or 2 bits per pixel and compressed with Flate, since JPEG has no form with fewer than 8 bits, so `output.pdf.color_compression` and `output.pdf.quality` do not apply to them. PNG and TIFF files keep the 16 or 4 shades in 8-bit samples (macOS's image writer stores gray with 8 bits), and JPEG files get the shades with JPEG's usual artifacts. Color pages always have 8 bits per channel, and black-and-white pages 1 bit.
+
+```toml
+depth = 4
+```
 
 ### `image.background`
 

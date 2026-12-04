@@ -341,6 +341,10 @@ public struct PageProcessor: Sendable {
                                         onSheet: geometry.boundary == nil ? nil : { geometry.onSheet(x: $0, y: $1) })
             final = cleaned.page
             cleanup = cleaned.result
+            if image.depth < 8 && final.kind == .gray {
+                final = final.quantized(bits: image.depth)
+                details.append("gray with \(image.depth) bits (\(1 << image.depth) levels)")
+            }
         }
         let original = prepared.original
         let blank = measure.fraction < page.blankThreshold

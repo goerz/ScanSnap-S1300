@@ -240,6 +240,13 @@ public struct Saver: Sendable {
     /// pages, Group 4 or Flate for mono pages.
     func pdfImage(_ page: RasterPage) throws(SaveError) -> PDFImage {
         let gray = page.kind != .rgb
+        // Fewer bits than 8 rule out JPEG: Flate on the packed samples.
+        let depth = settings.image.depth
+        if page.kind == .gray && depth < 8 {
+            let packed = page.packedGray(bits: depth)
+            return PDFImage(width: page.width, height: page.height, gray: true, bitsPerComponent: depth,
+                            filter: .flate, data: Zlib.compress(packed.data))
+        }
         if page.kind != .mono && settings.output.pdf.colorCompression == .jpeg {
             do {
                 let data = try encoder.jpeg(page, quality: settings.output.pdf.quality)

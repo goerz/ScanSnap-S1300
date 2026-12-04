@@ -50,7 +50,7 @@ Each page's ink is measured: marks of a dozen pixels or more, clearly darker tha
 
 With `image.mode = "auto"`, each page is stored in the smallest form that keeps what is on it: color when it has colored content away from its edges, gray when it has shades between ink and paper (photographs, shaded boxes), and black and white otherwise. A page also stays gray when black and white would lose faint marks of its own, such as pencil notes; a fold's crease and marks showing through from the other side do not count.
 
-Black and white is decided by comparing each pixel with its surroundings (`image.binarize = "adaptive"`), which keeps faint print on uneven paper; `image.brightness` makes the result darker or lighter. With `image.text_contrast`, strokes on gray and color pages are darkened relative to the paper around them: wherever a closing of the page (its local maximum, then the local minimum of that, over a window of 2.5 mm) is at the paper's level, the pixel is part of a thin mark, and its brightness is set to the square of its share of that local paper. Large areas such as shaded boxes and photographs close to their own tone and are left alone. Gray and color pages then get `image.gamma`.
+Black and white is decided by comparing each pixel with its surroundings (`image.binarize = "adaptive"`), which keeps faint print on uneven paper; `image.brightness` makes the result darker or lighter. With `image.text_contrast`, strokes on gray and color pages are darkened relative to the paper around them: wherever a closing of the page (its local maximum, then the local minimum of that, over a window of 2.5 mm) is at the paper's level, the pixel is part of a thin mark, and its brightness is set to the square of its share of that local paper. Large areas such as shaded boxes and photographs close to their own tone and are left alone. Gray and color pages then get `image.gamma`, and gray pages are rounded to 16 or 4 shades when `image.depth` is 4 or 2.
 
 ## 11. Cleanup
 
@@ -62,7 +62,7 @@ Each kept page is read with Apple's Vision framework (`ocr.enabled`, `ocr.langua
 
 ## 13. The file
 
-The pages are written in page order: in a PDF, black-and-white pages compressed with CCITT Group 4 (about 50 KB per letter page at 300 dpi) and gray and color pages as JPEG (`output.pdf.quality`), each page at its own size and resolution. JPEG, PNG, and TIFF files are written with the settings of their sections. The file is written under a temporary name and moved into place, so an interrupted save never leaves a partial file under the final name.
+The pages are written in page order: in a PDF, black-and-white pages compressed with CCITT Group 4 (about 50 KB per letter page at 300 dpi) and gray and color pages as JPEG (`output.pdf.quality`), each page at its own size and resolution; gray pages with `image.depth` below 8 are stored with 4 or 2 bits per pixel and Flate. JPEG, PNG, and TIFF files are written with the settings of their sections. The file is written under a temporary name and moved into place, so an interrupted save never leaves a partial file under the final name.
 
 The PDF is saved before its text is ready. When the text recognition is done, the text layer is added and the file replaced in one step: an invisible layer of the recognized words, each word placed over its image on the page, so that search, selection, and copying work in Preview and other readers. `ocr.sidecar` also writes the text next to the file. If recognition fails, the file stays as saved, without a text layer, and a warning says so.
 
