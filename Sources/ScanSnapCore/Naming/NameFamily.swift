@@ -239,6 +239,10 @@ public struct NameFamily: Equatable, Sendable {
         /// digits all begin with, and the newest member's.
         public var lengths: Set<Int> = []
         public var prefix: String = ""
+        /// The prefix's leading zeros and its first significant digit.
+        public var seriesLead: Substring {
+            prefix.prefix(min(prefix.prefix { $0 == "0" }.count + 1, prefix.count))
+        }
         public var newest: String = ""
         /// Month: its style; quarter: the letter as written.
         public var language: DateSlot.Language = .english
@@ -707,7 +711,11 @@ public struct NameFamily: Equatable, Sendable {
     /// those sharing the most leading digits with the newest member's
     /// first). Numbers have a length the members show, or are shorter
     /// where members pad with zeros; a year is not taken for a number
-    /// unless it begins like the members'.
+    /// unless it begins like the members', and where they share
+    /// `seriesPrefix` or more digits, a number must begin with their
+    /// leading zeros and first significant digit.
+    public static let seriesPrefix = 3
+
     public static func candidates(for part: Part, in text: String) -> [Candidate] {
         var found: [(candidate: Candidate, rank: Int, order: Int)] = []
         func add(_ value: String, _ line: Substring, rank: Int = 0, sharesPrefix: Bool = false) {
@@ -734,6 +742,12 @@ public struct NameFamily: Equatable, Sendable {
                     }
                     guard part.lengths.contains(digits.count) else { continue }
                     if isYear, part.prefix.isEmpty || !digits.hasPrefix(part.prefix) { continue }
+                    // Members that share `seriesPrefix` or more leading
+                    // digits are a series (invoice or account numbers): a
+                    // number with other leading zeros or another first
+                    // significant digit is not one of them. The rest of
+                    // the shared digits may change as the series grows.
+                    if part.prefix.count >= Self.seriesPrefix, !digits.hasPrefix(part.seriesLead) { continue }
                     add(digits, line, rank: zip(digits, part.newest).prefix { $0 == $1 }.count,
                         sharesPrefix: !part.prefix.isEmpty && digits.hasPrefix(part.prefix))
                 }

@@ -179,7 +179,11 @@ private extension NameFamily {
         let invoice = NameFamily.detect(["2026-03-15_ACME_Invoice_0031570130", "2026-04-15_ACME_Invoice_0031570977"])[0]
         let text = "ACME Supply\nInvoice No. 31570555\nCustomer 4471029\nPO 0099887766, total 1234.50"
         let numbers = NameFamily.candidates(for: invoice.part(.number)!, in: text)
-        #expect(numbers.map(\.value) == ["0031570555", "0099887766"])
+        // The members share "0031570": a number not beginning "003" is not one of them,
+        // while the series may grow.
+        #expect(numbers.map(\.value) == ["0031570555"])
+        #expect(NameFamily.candidates(for: invoice.part(.number)!, in: "Invoice No. 77120458").isEmpty)
+        #expect(NameFamily.candidates(for: invoice.part(.number)!, in: "Invoice No. 32501001").map(\.value) == ["0032501001"])
         #expect(numbers.first?.line == "Invoice No. 31570555")
         #expect(invoice.evidentNumber(in: numbers) == "0031570555")
         let check = NameFamily.detect(["2026-09-01_Check_1051_Rent_Sep", "2026-10-01_Check_1052_Rent_Oct"])[0]
