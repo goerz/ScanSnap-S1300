@@ -257,3 +257,21 @@ private final class TriggeringSink: TextSink, @unchecked Sendable {
         #expect(FileManager.default.fileExists(atPath: folder.appending(path: "sheet-001-front.ppm").path))
     }
 }
+
+/// Case 5: a save into several files that fails partway takes back the
+/// files it moved, so the retry with a counter leaves one complete set.
+@Suite struct ASaveIntoSeveralFilesThatFailsPartwayFirst {
+    @Test func leavesOneCompleteSetAfterTheRetry() throws {
+        let s = try Scratch()
+        defer { s.remove() }
+        let theirs = s.output.appending(path: "p-003.png")
+        let encoder = HookedImageIO(beforeFile: { _ in
+            if !FileManager.default.fileExists(atPath: theirs.path) { try? Data("theirs".utf8).write(to: theirs) }
+        })
+        let saved = try s.finisher(try s.settings(), name: "p.png", encoder: encoder).save(try s.pages.files, scanDate: Date(),
+                                                                                         typed: nil)
+        #expect(saved.files.map(\.lastPathComponent) == ["p_002-001.png", "p_002-002.png", "p_002-003.png", "p_002-004.png"])
+        #expect(s.outputNames == ["p-003.png", "p_002-001.png", "p_002-002.png", "p_002-003.png", "p_002-004.png"])
+        #expect(try Data(contentsOf: theirs) == Data("theirs".utf8))
+    }
+}

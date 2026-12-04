@@ -86,7 +86,8 @@ struct Finisher: Sendable {
     }
 
     /// Saves the pages; returns the files written. When another file takes
-    /// the planned name first, the next free counter is used.
+    /// the planned name first, the next free counter is used, unless the
+    /// failed attempt left a file behind.
     func save(_ pages: [(url: URL, resolution: Int)], scanDate: Date, typed: String?,
               session: String? = nil) throws(Saver.SaveError) -> Saved {
         var fields = fields(pages: pages.count, scanDate: scanDate)
@@ -104,7 +105,7 @@ struct Finisher: Sendable {
             do {
                 let files = try saver.save(pages, plan: plan, metadata: metadata, session: session)
                 return Saved(files: files, plan: plan, metadata: metadata)
-            } catch where error.kind == .exists && attempts < 5 {
+            } catch where error.kind == .exists && error.leftovers.isEmpty && attempts < 5 {
                 attempts += 1
             }
         }

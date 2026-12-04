@@ -73,7 +73,9 @@ public struct SaveTarget: Equatable, Sendable {
 /// Writes the pages of a session as a document or as image files. Pages
 /// are read, converted, and encoded one at a time, and each file is written
 /// under a temporary name and moved into place, so an interrupted save
-/// leaves no partial file under the final name.
+/// leaves no partial file under the final name. The files are moved once
+/// all are written, and a save that fails while moving them takes back the
+/// ones it moved: no partial set of files is left.
 public struct Saver: Sendable {
     public let settings: Settings
     public let encoder: any ImageEncoder
@@ -99,7 +101,17 @@ public struct Saver: Sendable {
 
         public let message: String
         public var kind: Kind = .source
+        /// Files the failed save could not remove again: its own files under
+        /// a final or a temporary name. The message names them.
+        public var leftovers: [URL] = []
         public var description: String { message }
+
+        /// The error with `leftovers` added and named in the message.
+        func leaving(_ files: [URL]) -> SaveError {
+            guard !files.isEmpty else { return self }
+            let names = files.map(\.path).joined(separator: ", ")
+            return SaveError(message: "\(message); could not remove \(names)", kind: kind, leftovers: leftovers + files)
+        }
     }
 
     /// The page as the output mode wants it. Processed pages arrive in
@@ -128,6 +140,10 @@ public struct Saver: Sendable {
     /// Saves `pages` (raw page files with their resolution) to `plan`.
     /// Returns the files written.
     /// `session` is recorded in every file, for `--reprocess`.
+    /// On failure, the files this save moved into place are removed again,
+    /// a file it replaced (`output.overwrite`) gets its previous version
+    /// back, and the temporary files are removed; the error names any of
+    /// them it could not remove.
     public func save(_ pages: [(url: URL, resolution: Int)], plan: OutputPlan,
                      metadata: PDFMetadata?, session: String? = nil) throws(SaveError) -> [URL] {
         guard !pages.isEmpty else { throw SaveError(message: "no pages to save") }
@@ -139,80 +155,85 @@ public struct Saver: Sendable {
         guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw SaveError(message: "the directory \(directory.path) does not exist", kind: .destination)
         }
-        var written: [(temporary: URL, final: URL)] = []
+        var temporaries: [URL] = []
+        var placement = Placement()
         do throws(SaveError) {
             for file in plan.files {
                 let temporary = Self.temporary(for: file.url)
-                written.append((temporary, file.url))
+                temporaries.append(temporary)
                 let slice = Array(pages[file.pages])
                 switch plan.format {
                 case .pdf: try writePDF(slice, to: temporary, metadata: metadata, session: session)
                 case .jpeg, .png, .tiff: try writeImages(slice, to: temporary, format: plan.format, session: session)
                 }
             }
-            for (temporary, final) in written {
-                try move(temporary, to: final)
+            for (file, temporary) in zip(plan.files, temporaries) {
+                try placement.place(temporary, at: file.url, replacing: settings.output.overwrite)
             }
         } catch {
-            for (temporary, _) in written { try? FileManager.default.removeItem(at: temporary) }
-            throw error
+            let left = placement.undo()
+            throw error.leaving(left + Self.remove(temporaries.filter { !placement.previousVersions.contains($0) }))
         }
-        return written.map(\.final)
+        placement.commit()
+        return plan.files.map(\.url)
     }
 
     /// Adds the text of the pages to files `save` wrote from `plan`: each
     /// PDF is written again with its text layer and replaces the file
-    /// without text in one step, and with `ocr.sidecar`, the text goes to a
-    /// file of the same name next to it. `texts` holds one entry per page,
-    /// nil where a page has no text. Returns the sidecar files written.
-    /// Each replacement happens while holding `lock`, so that whoever else
-    /// holds it (an interrupt) sees every file either before or after.
+    /// without text, and with `ocr.sidecar`, the text goes to a file of the
+    /// same name next to it. `texts` holds one entry per page, nil where a
+    /// page has no text. Returns the sidecar files written.
+    /// Every file is written under its temporary name first; then all are
+    /// moved into place while holding `lock`, so that whoever else holds it
+    /// (an interrupt) sees the files either all before or all after. A
+    /// failure leaves the files as they were.
     public func addText(_ texts: [PageText?], pages: [(url: URL, resolution: Int)], plan: OutputPlan,
                         metadata: PDFMetadata?, session: String? = nil, lock: NSLock = NSLock()) throws(SaveError) -> [URL] {
         guard texts.count == pages.count else {
             throw SaveError(message: "text for \(texts.count) pages, not \(pages.count)")
         }
+        // Each file, and whether it replaces what is there whatever
+        // `output.overwrite` says: a PDF is this tool's own, just written.
+        var moves: [(temporary: URL, final: URL, replacing: Bool)] = []
         var sidecars: [URL] = []
-        for file in plan.files {
-            let slice = Array(texts[file.pages])
-            if plan.format == .pdf, slice.contains(where: { $0.map { !$0.isEmpty } ?? false }) {
-                let temporary = Self.temporary(for: file.url)
-                do throws(SaveError) {
+        var placement = Placement()
+        do throws(SaveError) {
+            for file in plan.files {
+                let slice = Array(texts[file.pages])
+                if plan.format == .pdf, slice.contains(where: { $0.map { !$0.isEmpty } ?? false }) {
+                    let temporary = Self.temporary(for: file.url)
+                    moves.append((temporary, file.url, true))
                     try writePDF(Array(pages[file.pages]), to: temporary, metadata: metadata, session: session, texts: slice)
-                    // The file is this tool's own, just written: it is replaced
-                    // whatever `output.overwrite` says.
-                    guard lock.withLock({ rename(temporary.path, file.url.path) }) == 0 else {
-                        throw SaveError(message: "cannot replace \(file.url.path): \(String(cString: strerror(errno)))",
-                                        kind: .destination)
+                }
+                let sidecar: (ext: String, text: String)? = switch settings.ocr.sidecar {
+                case .off: nil
+                case .txt: ("txt", TextSidecar.plain(slice))
+                case .md: ("md", TextSidecar.markdown(slice))
+                }
+                if let sidecar {
+                    let url = file.url.deletingPathExtension().appendingPathExtension(sidecar.ext)
+                    let temporary = Self.temporary(for: url)
+                    moves.append((temporary, url, settings.output.overwrite))
+                    do {
+                        try Data(sidecar.text.utf8).write(to: temporary)
+                    } catch {
+                        throw SaveError(message: "cannot write \(url.path): \(error.localizedDescription)", kind: .destination)
                     }
-                } catch {
-                    try? FileManager.default.removeItem(at: temporary)
-                    throw error
+                    sidecars.append(url)
                 }
             }
-            let sidecar: (ext: String, text: String)? = switch settings.ocr.sidecar {
-            case .off: nil
-            case .txt: ("txt", TextSidecar.plain(slice))
-            case .md: ("md", TextSidecar.markdown(slice))
-            }
-            if let sidecar {
-                let url = file.url.deletingPathExtension().appendingPathExtension(sidecar.ext)
-                let temporary = Self.temporary(for: url)
-                do {
-                    try Data(sidecar.text.utf8).write(to: temporary)
-                } catch {
-                    throw SaveError(message: "cannot write \(url.path): \(error.localizedDescription)", kind: .destination)
+            lock.lock()
+            defer { lock.unlock() }
+            do throws(SaveError) {
+                for move in moves {
+                    try placement.place(move.temporary, at: move.final, replacing: move.replacing)
                 }
-                do throws(SaveError) {
-                    lock.lock()
-                    defer { lock.unlock() }
-                    try move(temporary, to: url)
-                } catch {
-                    try? FileManager.default.removeItem(at: temporary)
-                    throw error
-                }
-                sidecars.append(url)
+            } catch {
+                throw error.leaving(placement.undo())
             }
+            placement.commit()
+        } catch {
+            throw error.leaving(Self.remove(moves.map(\.temporary).filter { !placement.previousVersions.contains($0) }))
         }
         return sidecars
     }
@@ -306,17 +327,99 @@ public struct Saver: Sendable {
         }
     }
 
-    /// Moves a finished file into place: without overwriting unless
-    /// `output.overwrite` is on.
-    private func move(_ temporary: URL, to final: URL) throws(SaveError) {
-        let result: Int32 = settings.output.overwrite
-            ? rename(temporary.path, final.path)
-            : renamex_np(temporary.path, final.path, UInt32(RENAME_EXCL))
-        guard result == 0 else {
-            let exists = errno == EEXIST
-            throw SaveError(message: "cannot save \(final.path): \(exists ? "it exists" : String(cString: strerror(errno)))",
-                            kind: exists ? .exists : .destination)
+    /// Removes the files that exist of `urls`; returns those it could not.
+    private static func remove(_ urls: [URL]) -> [URL] {
+        urls.filter { unlink($0.path) != 0 && errno != ENOENT }
+    }
+}
+
+/// The files one save or text pass moved into place, so that a failure can
+/// take them back: a file that was not there is removed again, and a file
+/// that was replaced gets its previous version back. The previous version
+/// waits under the temporary name until `commit`.
+struct Placement {
+    enum Move {
+        /// The name was free.
+        case created(URL)
+        /// The file there was exchanged for the new one in one step; its
+        /// previous version is under the temporary name.
+        case exchanged(URL, previous: URL)
+        /// The file there was replaced without keeping its previous
+        /// version, on a volume that cannot exchange files.
+        case replaced(URL)
+    }
+
+    private(set) var moves: [Move] = []
+
+    /// Moves a finished file into place: where a file of the name exists,
+    /// only when `replacing`, and then in one step.
+    mutating func place(_ temporary: URL, at final: URL, replacing: Bool) throws(Saver.SaveError) {
+        // A file that vanishes between the attempts is tried again, a few
+        // times.
+        for _ in 0..<3 {
+            if renamex_np(temporary.path, final.path, UInt32(RENAME_EXCL)) == 0 {
+                moves.append(.created(final))
+                return
+            }
+            let error = errno
+            guard error == EEXIST, replacing else {
+                if replacing && (error == ENOTSUP || error == EINVAL) { break }
+                throw Self.failure(final, error)
+            }
+            // Only a file or a link is exchanged: a folder of the name fails
+            // as `rename` would have it.
+            var info = stat()
+            if lstat(final.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG || info.st_mode & S_IFMT == S_IFLNK {
+                if renamex_np(temporary.path, final.path, UInt32(RENAME_SWAP)) == 0 {
+                    moves.append(.exchanged(final, previous: temporary))
+                    return
+                }
+                if errno == ENOENT { continue }
+                if errno != ENOTSUP && errno != EINVAL { throw Self.failure(final, errno) }
+            }
+            break
         }
+        let existed = access(final.path, F_OK) == 0
+        guard rename(temporary.path, final.path) == 0 else { throw Self.failure(final, errno) }
+        moves.append(existed ? .replaced(final) : .created(final))
+    }
+
+    private static func failure(_ final: URL, _ error: Int32) -> Saver.SaveError {
+        let exists = error == EEXIST
+        return Saver.SaveError(message: "cannot save \(final.path): \(exists ? "it exists" : String(cString: strerror(error)))",
+                               kind: exists ? .exists : .destination)
+    }
+
+    /// Takes the moves back, the last first. Returns the files it could not
+    /// remove or restore: a file replaced without its previous version
+    /// stays, since removing it would leave neither.
+    func undo() -> [URL] {
+        var left: [URL] = []
+        for move in moves.reversed() {
+            switch move {
+            case let .created(url):
+                if unlink(url.path) != 0 && errno != ENOENT { left.append(url) }
+            case let .exchanged(url, previous):
+                if renamex_np(previous.path, url.path, UInt32(RENAME_SWAP)) == 0 {
+                    if unlink(previous.path) != 0 && errno != ENOENT { left.append(previous) }
+                } else {
+                    left += [url, previous]
+                }
+            case let .replaced(url):
+                left.append(url)
+            }
+        }
+        return left
+    }
+
+    /// Where the previous versions of the files exchanged wait.
+    var previousVersions: [URL] {
+        moves.compactMap { if case let .exchanged(_, previous) = $0 { previous } else { nil } }
+    }
+
+    /// Removes the previous versions of the files exchanged.
+    func commit() {
+        for previous in previousVersions { unlink(previous.path) }
     }
 }
 

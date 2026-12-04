@@ -160,6 +160,28 @@ private func size(_ url: URL) -> Int {
     }
 }
 
+extension ADestinationThatGoesAway {
+    /// The directory turns read-only while the PDF is written: the move
+    /// fails, and the temporary file cannot be removed, which the error
+    /// says.
+    @Test func aDestinationMadeReadOnlyDuringTheSaveNamesTheFileLeft() throws {
+        let w = try Workspace()
+        defer { w.remove() }
+        let output = w.output
+        let encoder = HookedEncoder(beforeJPEG: { number in
+            if number == 2 { chmod(output.path, 0o555) }
+        })
+        let saver = Saver(settings: try defaults(), encoder: encoder)
+        let error = #expect(throws: Saver.SaveError.self) { try saver.save(w.pages, plan: w.plan(.pdf), metadata: nil) }
+        let temporary = Saver.temporary(for: w.output.appending(path: "doc.pdf"))
+        #expect(error?.kind == .destination)
+        #expect(error?.message == "cannot save \(w.output.path)/doc.pdf: Permission denied; could not remove \(temporary.path)")
+        #expect(error?.leftovers == [temporary])
+        #expect(w.names == [temporary.lastPathComponent])
+        #expect(w.rawPagesAreIntact)
+    }
+}
+
 /// Case 2: the volume fills up while a file is half written.
 @Suite struct AFullVolume {
     @Test func halfwayThroughAPDF() throws {
@@ -269,5 +291,50 @@ private final class Locked<Value>: @unchecked Sendable {
     var value: Value {
         get { lock.withLock { stored } }
         set { lock.withLock { stored = newValue } }
+    }
+}
+
+/// Case 5: a save into several files fails partway.
+@Suite struct ASaveIntoSeveralFilesThatFailsPartway {
+    @Test(arguments: [(Settings.Format.png, 0), (.pdf, 1), (.tiff, 1)])
+    func takesBackTheFilesItMoved(format: Settings.Format, split: Int) throws {
+        let w = try Workspace()
+        defer { w.remove() }
+        let plan = w.plan(format, split: split)
+        let other = w.output.appending(path: "other.txt")
+        try Data("other".utf8).write(to: other)
+        // The third name is taken while the files are written.
+        let theirs = plan.files[2].url
+        let encoder = HookedEncoder(beforeJPEG: { _ in try? Data("theirs".utf8).write(to: theirs) },
+                                    afterPage: { _, _ in try? Data("theirs".utf8).write(to: theirs) })
+        let saver = Saver(settings: try defaults(), encoder: encoder)
+        let error = #expect(throws: Saver.SaveError.self) { try saver.save(w.pages, plan: plan, metadata: nil) }
+        #expect(error?.kind == .exists)
+        #expect(error?.leftovers == [])
+        #expect(w.names == [theirs.lastPathComponent, "other.txt"].sorted())
+        #expect(try Data(contentsOf: theirs) == Data("theirs".utf8))
+        #expect(try Data(contentsOf: other) == Data("other".utf8))
+        #expect(w.rawPagesAreIntact)
+    }
+
+    /// With `output.overwrite`, a file the save replaced before it failed
+    /// gets its previous version back.
+    @Test func givesBackWhatItReplaced() throws {
+        let w = try Workspace()
+        defer { w.remove() }
+        let plan = w.plan(.png)
+        let first = plan.files[0].url
+        try Data("old 1".utf8).write(to: first)
+        // A folder of the third name: the move fails.
+        let folder = plan.files[2].url
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data("inside".utf8).write(to: folder.appending(path: "inside.txt"))
+        let saver = Saver(settings: try defaults(["output.overwrite": .bool(true)]), encoder: HookedEncoder())
+        let error = #expect(throws: Saver.SaveError.self) { try saver.save(w.pages, plan: plan, metadata: nil) }
+        #expect(error?.kind == .destination)
+        #expect(error?.leftovers == [])
+        #expect(w.names == ["doc-001.png", "doc-003.png"])
+        #expect(try Data(contentsOf: first) == Data("old 1".utf8))
+        #expect(try Data(contentsOf: folder.appending(path: "inside.txt")) == Data("inside".utf8))
     }
 }
