@@ -10,7 +10,8 @@ import Testing
 @testable import ScanSnapCore
 @testable import ScanSnapImaging
 
-private let fixtures = ProcessInfo.processInfo.environment["SCANSNAP_FIXTURES"]
+// Empty, as `make test` passes it when FIXTURES is not set, means unset.
+private let fixtures = ProcessInfo.processInfo.environment["SCANSNAP_FIXTURES"].flatMap { $0.isEmpty ? nil : $0 }
 
 private func sessions() throws -> [SessionRecord] {
     guard let fixtures else { return [] }

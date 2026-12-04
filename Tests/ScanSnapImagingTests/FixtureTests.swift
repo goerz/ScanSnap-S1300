@@ -12,7 +12,8 @@ import Testing
 @testable import ScanSnapCore
 @testable import ScanSnapImaging
 
-private let fixtures = ProcessInfo.processInfo.environment["SCANSNAP_FIXTURES"]
+// Empty, as `make test` passes it when FIXTURES is not set, means unset.
+private let fixtures = ProcessInfo.processInfo.environment["SCANSNAP_FIXTURES"].flatMap { $0.isEmpty ? nil : $0 }
 private let outputFolder = ProcessInfo.processInfo.environment["SCANSNAP_FIXTURE_OUT"].map { URL(filePath: $0) }
 
 /// The shear constants of the first estimate, made before the grid

@@ -14,7 +14,8 @@ import Testing
 @testable import ScanSnapImaging
 import ScanSnapMac
 
-private let fixtures = ProcessInfo.processInfo.environment["SCANSNAP_FIXTURES"]
+// Empty, as `make test` passes it when FIXTURES is not set, means unset.
+private let fixtures = ProcessInfo.processInfo.environment["SCANSNAP_FIXTURES"].flatMap { $0.isEmpty ? nil : $0 }
 
 /// The session of the math scan, which is the repository's fixture.
 private let mathSession = "2026-12-03-211530"

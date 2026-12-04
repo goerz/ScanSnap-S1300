@@ -583,7 +583,7 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         // runSession has closed the folder, as conclude does first.
         #expect(SessionFolder.isInUse(folder.url))
         result.session.releaseFolder()
-        #expect(!SessionFolder.isInUse(folder.url))
+        #expect(eventually { !SessionFolder.isInUse(folder.url) })
         try? FileManager.default.removeItem(at: result.root)
     }
 

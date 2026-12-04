@@ -4,6 +4,7 @@
 import Foundation
 import Testing
 @testable import ScanSnapCore
+import ScanSnapTestSupport
 
 @Suite struct SessionFolders {
     @Test func writesPagesAndRecord() throws {
@@ -126,12 +127,16 @@ import Testing
         let now = Date()
         let old = try SessionFolder.create(root: root, date: now - 40 * 86400, settingsTOML: "")
         old.unlock()
-        var hold = SessionFolder.Hold(old.url)
+        var hold = eventually { SessionFolder.Hold(old.url) }
         #expect(hold != nil)
         #expect(SessionFolder.Hold(old.url) == nil, "one hold at a time")
         #expect(SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now).isEmpty)
         hold = nil
-        #expect(SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now).count == 1)
+        let removed = eventually {
+            let removed = SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now)
+            return removed.isEmpty ? nil : removed
+        }
+        #expect(removed?.count == 1)
     }
 
     @Test func aPageThatCannotBeWrittenIsNotRecorded() throws {
@@ -174,18 +179,15 @@ import Testing
         let foreign = root.appending(path: "notes")
         try FileManager.default.createDirectory(at: foreign, withIntermediateDirectories: true)
 
-        // A process that another test starts meanwhile shares every
-        // descriptor of this one until its exec, the locks' included, so a
-        // folder released a moment ago can still read as held: the cleanup
-        // passes it by then, and a later one removes it.
+        // A folder released a moment ago can still read as held (see
+        // `eventually`): the cleanup passes it by then, and a later one
+        // removes it.
         func sweep() -> [String] {
-            var removed: [URL] = []
-            let end = Date().addingTimeInterval(5)
-            while removed.isEmpty, Date() < end {
-                removed = SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now, keeping: kept.url)
-                if removed.isEmpty { Thread.sleep(forTimeInterval: 0.01) }
+            let removed = eventually {
+                let removed = SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now, keeping: kept.url)
+                return removed.isEmpty ? nil : removed
             }
-            return removed.map(\.lastPathComponent)
+            return (removed ?? []).map(\.lastPathComponent)
         }
         #expect(sweep() == [old.url.lastPathComponent])
         let left = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
