@@ -16,6 +16,6 @@ SPDX-FileCopyrightText = "2026 Michael Goerz"
 SPDX-License-Identifier = "MIT OR CC-BY-4.0"
 
 [[annotations]]
-path = ["Calibration/grid/*.pdf"]
+path = ["Calibration/grid/*.pdf", "Calibration/grid/analysis.txt"]
 SPDX-FileCopyrightText = "2026 Michael Goerz"
 SPDX-License-Identifier = "MIT OR CC-BY-4.0"

@@ -28,10 +28,19 @@ A laser print is not a length standard. Printers are often 0.5 to 1 percent off 
 
 ## Scanning
 
-Scan at 300 dpi with the raw pages kept (`output.keep_raw = "always"`), duplex, blank pages kept, without recognition. Feed the sheet short edge first in all four ways: side A up with the top edge leading, side A up with the bottom edge leading, and the same twice with side B up. Each feed is one press of the Scan button, and all four can go into one session. Write down which feed was which.
+Scan at 300 dpi with the raw pages kept (`output.keep_raw = "always"`), duplex, blank pages kept, without recognition. Feed the sheet short edge first in all four ways: side A up with the top edge leading, side A up with the bottom edge leading, and the same twice with side B up. Each feed is one press of the Scan button, and all four can go into one session. Write down which feed was which. The session folder's `log.txt` keeps every message of the scan, so there is no need to capture the terminal's output with `tee`.
 
 Cut to a square (along the marks on side A), the sheet can also be fed turned by 90 degrees, so that the 190 mm lines run across the feed instead of along it. That measures each axis of the print once across the feed, where the scanner's pixel pitch is its own ruler.
 
 ## Analysis
 
-The analysis script is not in the repository yet. It will find the grid lines in the raw pages, fit the two line families per head and feed, and write `geometry.toml`.
+Two scripts turn the raw pages of a grid session into the numbers for `geometry.toml`:
+
+```sh
+uv run extract.py ~/Library/Caches/scansnap/sessions/SESSION LINES
+uv run analyze.py LINES A:top,A:top,A:bottom,B:top,B:bottom
+```
+
+`extract.py` finds the grid lines and the sheet's four edges in every raw page and writes one `.npz` file per page into `LINES`. `analyze.py` takes the feeds in order, each as the side that faced you (the side the back head saw) and the edge of the print that went in first. It prints a table per feed and head (scale across and along the feed, shear plus the print's own squareness, the ripple of the feed, the rows lost near the trailing edge, sideways wander, and turn) and then the constants: `shear_front_deg`, `shear_back_deg`, the scales, and the bow of each head's line. With `--fixture FILE`, it also writes the line positions every 10 mm and the edges of every page as JSON, for tests.
+
+`analysis.txt` is the output for the first scan of this unit (2026-12-04, five feeds), and `geometry.toml` the file made from it, as an example of `~/.config/scansnap/calibration/geometry.toml`.

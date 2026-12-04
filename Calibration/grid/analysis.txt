@@ -1,0 +1,23 @@
+feed head  side first | px/mm across  rows/mm mid-sheet | shear+print deg | ripple: period mm, px | rows lost at the end, from mm before the edge | wander px  turn deg | first row of the sheet
+1    front B    top   |  11.7256       11.9668         | +0.2435         |  29.3  0.56           |   7.0    42.6                              | 0.32       0.169   |  156.5
+1    back  A    top   |  11.7705       11.9704         | -0.0649         |  29.4  0.61           |   7.9    32.3                              | 0.32       0.217   |    3.5
+2    front B    top   |  11.7255       11.9653         | +0.2235         |  30.4  0.41           |   5.8    44.5                              | 0.21       0.129   |  156.5
+2    back  A    top   |  11.7704       11.9710         | -0.0451         |  30.1  0.48           |   7.7    33.2                              | 0.18       0.170   |    2.4
+3    front B    bottom|  11.7258       11.9761         | +0.2321         |  29.7  0.50           |  10.8    55.6                              | 0.24       0.112   |  155.6
+3    back  A    bottom|  11.7708       11.9784         | -0.0559         |  29.6  0.60           |   6.9    33.9                              | 0.23       0.205   |    2.4
+4    front A    top   |  11.7742       11.9878         | +0.1971         |  29.2  0.57           |   8.9    45.2                              | 0.22       0.136   |  157.2
+4    back  B    top   |  11.7227       11.9864         | -0.0245         |  29.0  0.64           |   5.8    32.5                              | 0.13       0.094   |    3.6
+5    front A    bottom|  11.7743       11.9790         | +0.2023         |  29.6  0.28           |   8.3    50.1                              | 0.21       0.149   |  156.2
+5    back  B    bottom|  11.7228       11.9760         | -0.0237         |  30.2  0.36           |   9.3    45.6                              | 0.18       0.092   |    2.1
+
+shear plus print, per head and side: front A +0.1997, front B +0.2330, back A -0.0553, back B -0.0241
+front minus back: +0.2561 deg (by side A +0.2550, by side B +0.2571)
+print B minus print A: +0.0323 deg (by the front +0.0333, by the back +0.0312)
+squareness of the prints from the sheet's outline seen from both faces: A +0.007, B +0.040 deg (good to about 0.03)
+shear_front_deg = 0.19
+shear_back_deg = -0.06
+scale across, front over back: 1.00028; print A over print B: 1.00412
+px per printed mm across, over nominal: side A 0.99673, side B 0.99265
+rows per printed mm in mid-sheet, over nominal: 1.01395 (feeds differ by 0.00161)
+bow of the front head's line, px, left to right: [-0.3  -0.24 -0.1   0.13  0.21  0.13  0.01 -0.03  0.05 -0.03 -0.11 -0.35] (feeds agree within 0.08)
+bow of the back head's line, px, left to right: [ 0.22  0.19  0.16  0.17  0.03 -0.33 -0.4  -0.25 -0.19  0.12  0.4   0.44] (feeds agree within 0.08)

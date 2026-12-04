@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Michael Goerz
+# SPDX-License-Identifier: MIT OR CC-BY-4.0
+#
+# Geometry of this ScanSnap S1300 unit, measured on 2026-12-04 from a printed
+# millimeter grid (Calibration/grid in the scansnap repository): one sheet,
+# five feeds, both heads, 300 dpi.
+
+# The angle between the lines across a page and the perpendicular to its side
+# edges, as each head records it. The difference between the heads (0.256) is
+# good to 0.005 degrees; the two values together are good to 0.03 degrees,
+# because the print's own squareness is known only that well.
+shear_front_deg = 0.19
+shear_back_deg = -0.06
+
+# Rows scanned per row expected at 300 dpi, averaged over a letter sheet. It is
+# used only for sheets that do not snap to a standard size. In mid-sheet the
+# feed gives 1.012; near the end of every sheet it loses 6 to 11 rows.
+feed_scale = 1.009
+
+note = "Grid scan of 2026-12-04, session 2026-12-04-084956. The scale across the feed measured 0.997 to 1.001 against a plastic ruler, so cross_scale stays at 1."
