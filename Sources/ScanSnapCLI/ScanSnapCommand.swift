@@ -317,7 +317,11 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             // run (--name) outranks them.
             let templateGiven = if case .commandLine = resolved.entries["name.template"]?.source { true } else { false }
             let rules = settings.ocr.enabled && !templateGiven ? try Self.loadRules(store: store) : NameRules()
-            finisher.naming = Naming(settings: settings, directory: SaveTarget.outputDirectory(settings, workingDirectory: cwd),
+            // So does it over the names in the folder: a folder's series or
+            // its form would otherwise come first.
+            var naming = settings
+            if templateGiven { naming.name.follow = false }
+            finisher.naming = Naming(settings: naming, directory: SaveTarget.outputDirectory(settings, workingDirectory: cwd),
                                      extractor: extractor, unavailable: unavailable, rules: rules, console: console)
         }
 

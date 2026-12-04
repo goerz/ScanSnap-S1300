@@ -66,7 +66,7 @@ Settings come from the built-in defaults, then the profile, then the command lin
 | `--lang TAG[,TAG]` | Recognition languages, such as `en-US,de-DE` | `ocr.languages` |
 | `-f`, `--format FORMAT` | `pdf`, `jpeg`, `tiff`, or `png` | `output.format` |
 | `-d`, `--directory DIR` | Where files are saved | `output.directory` |
-| `-n`, `--name TEMPLATE` | The name template, such as `"{date}_{sender}"` | `name.template` |
+| `-n`, `--name TEMPLATE` | The name template, such as `"{date}_{sender}"`; it outranks the folder's names and the naming rules | `name.template` |
 | `--open` | Open the result after saving | `output.open` |
 | `-s`, `--set SECTION.KEY=VALUE` | Set any key for this run; the value is TOML. Repeatable | any |
 | `--once` | Scan what is in the chute now, without the button, save, and exit. For scripts; needs no terminal | |

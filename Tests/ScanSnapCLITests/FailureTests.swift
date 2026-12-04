@@ -74,6 +74,18 @@ import Testing
         #expect(processing.contains("\nscansnap = \"\(ScanSnapCommand.version)\"\n"))
     }
 
+    /// A name given with -n wins over the folder's form and its series,
+    /// which would otherwise come first.
+    @Test func aNameGivenOnTheCommandLineWinsOverTheFolder() async throws {
+        let s = try session()
+        defer { try? FileManager.default.removeItem(at: s.base) }
+        let existing = (1...10).map { String(format: "grid-%03d.pdf", $0) }
+        for name in existing { try Data().write(to: s.output.appending(path: name)) }
+        #expect(await reprocess(s) == 0)
+        let names = try FileManager.default.contentsOfDirectory(atPath: s.output.path)
+        #expect(Set(names).subtracting(existing) == ["doc.pdf"])
+    }
+
     @Test func anIntactSessionIsSaved() async throws {
         let s = try session()
         defer { try? FileManager.default.removeItem(at: s.base) }

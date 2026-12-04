@@ -626,7 +626,7 @@ A date field may carry its own strftime format after a colon, in every template:
 
 Default: `"{date}_{title}"`. A template with any of the fields.
 
-The form of the name where the destination folder has no form of its own, or with `name.follow = false`. A field that cannot be filled (no title found, for example) makes the whole template fail, and `name.fallback` names the file instead. An unknown field is an error at start. The extension comes from `output.format`. The option `--name` sets this key.
+The form of the name where the destination folder has no form of its own, or with `name.follow = false`. A field that cannot be filled (no title found, for example) makes the whole template fail, and `name.fallback` names the file instead. An unknown field is an error at start. The extension comes from `output.format`. The option `--name` sets this key, and a template given that way is used whatever the destination folder holds: the folder's form and series and the naming rules do not apply to that run.
 
 ```toml
 template = "{date}_{sender}_{title}"
