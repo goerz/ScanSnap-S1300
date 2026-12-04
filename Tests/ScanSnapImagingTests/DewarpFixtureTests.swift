@@ -117,11 +117,10 @@ func residualBend(_ page: RasterPage, side: Side, stretchMM: Double = 8.5) -> [S
         #expect(worstIncrease <= 0.5)
     }
 
-    /// The check of `Dewarp.turnFromSides`: with the full change of the side
-    /// edges' slope taken as a turn, the angle of the text lines in strips
-    /// along the feed (less the page's median) on the page deskewed only,
-    /// against the predicted turn, and how level the strips are with and
-    /// without it.
+    /// The check of the pivot model on documents: the angle of the text
+    /// lines in strips along the feed (less the page's median) on the page
+    /// deskewed only, against the turn the side edges predict, and how
+    /// level the strips are with and without it.
     @Test func textStripsAgainstTheTurn() throws {
         let plainSettings = try uncropped(dewarp: false)
         var strips: [(predicted: Double, before: Double, after: Double)] = []
@@ -132,7 +131,7 @@ func residualBend(_ page: RasterPage, side: Side, stretchMM: Double = 8.5) -> [S
                 let plain = GeometryPlanner.plan(outline: outline, frameWidth: raw.width, frameHeight: raw.height, side: entry.side,
                                                  settings: plainSettings, resolution: raw.resolution, calibration: calibration)
                 let (rows, _) = Dewarp.plan(outline: outline, ends: nil, frameWidth: raw.width, frameHeight: raw.height,
-                                            resolution: raw.resolution, feedScale: 1, turnShare: 1)
+                                            resolution: raw.resolution, feedScale: 1, side: entry.side, level: true)
                 guard let rows, !rows.tilt.isEmpty else { continue }
                 var turned = plain
                 turned.rows = rows

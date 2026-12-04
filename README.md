@@ -113,6 +113,8 @@ shear_back_deg = -0.07   # the same for the back head
 # cross_scale = 0.995    # scanned over true width, if a ruler says the scan is narrow
 ```
 
+For `page.dewarp`, the file can also override where the feed turns the sheet, which belongs to the mechanism, so the S1300's values are built in: `pivot_distance_mm = 9.8` (from the pivot to the back head along the feed), `head_distance_mm = 12.8` (from the back head to the front head), and `pivot_offset_mm = 11` (the pivot's column, right of the sensor's middle as the front head sees it). [Calibration/grid](Calibration/grid/README.md) describes how they were measured.
+
 Each session folder gets a `processing.toml` with what was measured on every page (angle, feed scale, size, ink), which is where such values come from.
 
 ## Acknowledgments

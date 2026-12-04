@@ -12,20 +12,35 @@
 // cubic B-spline (Eilers and Marx, "Flexible smoothing with B-splines and
 // penalties", Statistical Science 11, 1996), fitted by iteratively
 // reweighted least squares with Tukey's biweight, so that a torn corner or
-// a punched hole does not pull it. The part of their departure from the
-// straight lines the deskew uses that both edges share is the lateral shift
-// of each row. A change of the edges' slope may also be a turn of the sheet,
-// which tilts the content of the row; on the recorded sheets the text
-// followed it too loosely to use (`turnFromSides`). Where no side edge
-// shows, the angles of the top and bottom edges give the sheet's turn
-// between the start and the end of the feed, taken as linear along it.
+// a punched hole does not pull it. Their departure from their straight
+// lines is the sideways path of the sheet at the head, and each row is
+// shifted back by it.
+//
+// The sheet does not slide sideways without turning: it turns about a pivot
+// upstream of the heads (where the rollers grip it), so its angle θ at a
+// head and the slope of its sideways path there obey θ - l θ' = -(slope),
+// with l the distance from the pivot to the head along the feed and θ'
+// the change of θ per row (measured on a grid fed crooked on purpose: one
+// pivot, 9.8 mm upstream of the back head, 22.6 mm upstream of the front
+// head). So the traced edge also gives the turn of every row, θ found by
+// integrating that equation from the sheet's end toward its start, and
+// each row's content is tilted back about the pivot's column, the column
+// whose row spacing the turn does not change. One side edge is enough when
+// it is traced well over the sheet's length. On documents fed straight, the
+// turn the edges predict is small and mostly noise (their text lines follow
+// it only loosely), and taking it out leaves them as level as before. Where no side edge shows, the
+// angles of the top and bottom edges give the sheet's turn between the
+// start and the end of the feed, taken as linear along it.
 
 import Foundation
 import ScanSnapCore
 
 public enum Dewarp {
-    /// Knots of the smoothing spline are this far apart along the feed.
-    static let knotSpacingMM = 25.0
+    /// Knots of the smoothing spline are this far apart along the feed at
+    /// 300 dpi and above, further below (and at most 16 intervals). On the
+    /// grid fed crooked, 25 mm smoothed away a third of the turn; 15 mm
+    /// follows it, and changes nothing on sheets fed straight.
+    static let knotSpacingMM = 15.0
     /// The weight of the spline's roughness penalty, per point in a knot
     /// interval.
     static let smoothing = 0.5
@@ -51,17 +66,13 @@ public enum Dewarp {
     /// end; their top and bottom edges differ by up to 0.3° on most
     /// sheets, and by 0.8° on one, more than its side edges turned.
     static let maximumEndTurn = 0.3
-    /// A correction that moves no pixel by more than this is not applied.
+    /// A correction that moves no pixel by more than this is not applied
+    /// (in pixels at 300 dpi and below, where the edge points' rounding to
+    /// whole pixels sets the noise; proportionally more above).
     static let negligible = 0.3
-    /// How much of the change in the side edges' slope is taken as a turn
-    /// of the sheet, which tilts the rows' content, rather than a sideways
-    /// slide, which only shifts it. Both bend the edges alike. On the
-    /// recorded sheets the text lines, in strips along the feed, followed
-    /// the turn the edges predict only in part and loosely (a regression
-    /// slope of 0.28 ± 0.06, correlation 0.25), and tilting the rows
-    /// changed how level the strips are by less than 0.005°. So the side
-    /// edges shift the rows only, which cannot tilt a line of text.
-    static let turnFromSides = 0.0
+    /// A side edge must be traced over this share of the sheet's length to
+    /// be used.
+    static let minimumCoverage = 0.8
 
     /// What the dewarp found and did, for the -v details.
     public struct Result: Sendable {
@@ -89,8 +100,9 @@ public enum Dewarp {
 
     /// The correction of each frame row, applied to the affine map's source
     /// position `p`: the row's content is tilted by `tilt` about the
-    /// sheet's middle line (the sheet's angle there, less the deskew's), and
-    /// shifted sideways by `shift`.
+    /// middle line (the pivot's column, or the sheet's middle; the tilt is
+    /// the sheet's angle there less the deskew's), and shifted sideways by
+    /// `shift`.
     public struct RowMap: Sendable {
         /// Per frame row `i` (the row's center at `i + 0.5`, as in the
         /// edge points); `tilt` is empty when no row is tilted.
@@ -125,24 +137,137 @@ public enum Dewarp {
         }
     }
 
+    /// The side edges that the dewarp traced well enough to use, combined.
+    struct SideTrace: Sendable {
+        /// The edges used: both, or the one that was traced well.
+        let edges: [SheetOutline.Edge]
+        /// Per frame row: the mean of the used edges' smoothed curves, less
+        /// the mean of their straight lines (`column`), each the curve's
+        /// least-squares line over the rows it was traced on.
+        let departure: [Double]
+        /// Per frame row: the mean column of the used edges' straight lines,
+        /// and the slope of that line.
+        let column: [Double]
+        let slope: Double
+        /// The rows the used edges were traced over.
+        let rows: ClosedRange<Double>
+        /// Why an edge was set aside, for the details.
+        let notes: [String]
+
+        /// The side edges' angle in degrees, as `SheetOutline.angle` gives
+        /// it; the deskew takes it in place of the straight lines' median.
+        var angle: Double { -atan(slope) * 180 / .pi }
+        var source: String { edges.count == 2 ? "side edges" : "\(edges[0].rawValue) edge" }
+    }
+
+    /// Traces the outline's own side edges: the trace from those that pass
+    /// the checks, or why none can be used; both nil without a side edge of
+    /// its own.
+    static func traceSides(_ outline: SheetOutline?, frameHeight: Int, scale: Double) -> (trace: SideTrace?, refusal: String?) {
+        guard let outline else { return (nil, nil) }
+        let sides = [SheetOutline.Edge.left, .right].filter { outline.edges[$0] != nil && !outline.borrowed.contains($0) }
+        guard !sides.isEmpty else { return (nil, nil) }
+        // Below 300 dpi the points' rounding to whole pixels is the noise,
+        // and knots as close as at 300 dpi would follow it (26 mm at 100
+        // dpi).
+        let spacing = knotSpacingMM / 25.4 * 300 * scale / min(1, scale).squareRoot()
+        var usable: [(edge: SheetOutline.Edge, line: EdgeLine, departure: [Double], rows: ClosedRange<Double>)] = []
+        var reasons: [String] = []
+        for edge in sides {
+            let line = outline.edges[edge]!
+            let points = outline.traces[edge] ?? []
+            guard points.count >= minimumPoints,
+                  let fit = EdgeCurve.fit(points, near: line, spacing: spacing, scale: scale) else {
+                reasons.append("too few points along the \(edge.rawValue) edge (\(points.count))")
+                continue
+            }
+            if fit.inliers < minimumPoints || Double(fit.inliers) < minimumShare * Double(points.count) {
+                reasons.append("only \(fit.inliers) of \(points.count) points along the \(edge.rawValue) edge follow a smooth curve")
+                continue
+            }
+            // Below 300 dpi the points' rounding to whole pixels sets the
+            // scatter, not the edge.
+            if fit.scatter > maximumScatter * max(1, scale) {
+                reasons.append(String(format: "the %@ edge's points scatter by %.1f px about its curve", edge.rawValue, fit.scatter))
+                continue
+            }
+            if fit.gap > max(spacing, 0.2 * fit.span) {
+                reasons.append(String(format: "the %@ edge was not found over %.0f mm of its length", edge.rawValue,
+                                      fit.gap / scale / 300 * 25.4))
+                continue
+            }
+            // The sheet's length where this edge runs: between the top and
+            // bottom edges, or the frame where it has none.
+            let x = line.value(at: Double(frameHeight) / 2)
+            let top = outline.edges[.top]?.value(at: x) ?? 0
+            let bottom = outline.edges[.bottom]?.value(at: x) ?? Double(frameHeight)
+            let coverage = fit.span / max(1, bottom - top)
+            if coverage < minimumCoverage {
+                reasons.append(String(format: "the %@ edge was traced over only %.0f%% of the sheet's length", edge.rawValue,
+                                      100 * min(1, coverage)))
+                continue
+            }
+            // The straight line is the curve's least-squares line over the
+            // traced rows: the detector's line follows the straightest
+            // part of an edge, which on a sheet that turned is not the
+            // mean. Edge points are in row indices; the tables are too.
+            let curve = (0..<frameHeight).map { fit.value(at: Double($0)) }
+            let lo = max(0, Int(fit.t0.rounded(.up))), hi = min(frameHeight - 1, Int(fit.t0 + fit.span))
+            guard lo < hi else {
+                reasons.append("the \(edge.rawValue) edge lies outside the frame")
+                continue
+            }
+            let count = Double(hi - lo + 1)
+            let mt = Double(lo + hi) / 2, mc = curve[lo...hi].reduce(0, +) / count
+            var stc = 0.0, stt = 0.0
+            for i in lo...hi {
+                stc += (Double(i) - mt) * (curve[i] - mc)
+                stt += (Double(i) - mt) * (Double(i) - mt)
+            }
+            let slope = stc / stt
+            let straight = EdgeLine(offset: mc - slope * mt, slope: slope, inliers: fit.inliers, candidates: fit.points)
+            usable.append((edge, straight, (0..<frameHeight).map { curve[$0] - straight.value(at: Double($0)) },
+                           fit.t0...(fit.t0 + fit.span)))
+        }
+        guard !usable.isEmpty else { return (nil, reasons.first) }
+        if usable.count == 2 {
+            // Compared where both edges were traced.
+            let lo = max(0, Int(max(usable[0].rows.lowerBound, usable[1].rows.lowerBound)))
+            let hi = min(frameHeight, Int(min(usable[0].rows.upperBound, usable[1].rows.upperBound)))
+            let disagreement = lo < hi ? (lo..<hi).map { abs(usable[0].departure[$0] - usable[1].departure[$0]) }.max() ?? 0 : 0
+            if disagreement > maximumDisagreement * scale {
+                return (nil, String(format: "the two side edges bend differently, by up to %.1f px", disagreement))
+            }
+        }
+        let n = Double(usable.count)
+        let departure = (0..<frameHeight).map { i in usable.reduce(0) { $0 + $1.departure[i] } / n }
+        let column = (0..<frameHeight).map { i in usable.reduce(0) { $0 + $1.line.value(at: Double(i)) } / n }
+        let rows = usable.map(\.rows.lowerBound).min()!...usable.map(\.rows.upperBound).max()!
+        let notes = reasons.map { "\($0), so it is not used" }
+        return (SideTrace(edges: usable.map(\.edge), departure: departure, column: column,
+                          slope: usable.reduce(0) { $0 + $1.line.slope } / n, rows: rows, notes: notes), nil)
+    }
+
     /// Plans the correction of one side. `outline` is the side's outline
     /// (with its traces), `ends` the top and bottom edges of a sheet as wide
     /// as the frame (when `outline` has no edges of its own), `feedScale` the
-    /// scanned over the true length along the feed. `turnShare` replaces
-    /// `turnFromSides`, for the tests.
+    /// scanned over the true length along the feed. `level` takes out the
+    /// side edges' mean turn, for a page whose deskew did not come from
+    /// them; `traced` is `traceSides` when already done.
     static func plan(outline: SheetOutline?, ends: SheetOutline?, frameWidth: Int, frameHeight: Int,
-                     resolution: Int, feedScale: Double, turnShare: Double = turnFromSides) -> (rows: RowMap?, result: Result) {
+                     resolution: Int, feedScale: Double, side: Side = .front, pivot: FeedPivot = .s1300,
+                     level: Bool = false, traced: (trace: SideTrace?, refusal: String?)? = nil) -> (rows: RowMap?, result: Result) {
         let scale = Double(resolution) / 300
+        let sides = traced ?? traceSides(outline, frameHeight: frameHeight, scale: scale)
+        if let trace = sides.trace {
+            return fromSides(trace, frameWidth: frameWidth, frameHeight: frameHeight, resolution: resolution,
+                             feedScale: feedScale, side: side, pivot: pivot, level: level)
+        }
+        if let refusal = sides.refusal {
+            return (nil, Result(outcome: .refused, source: "side edges", shift: 0, turn: 0,
+                                detail: "dewarp: \(refusal), so the page is only deskewed"))
+        }
         let own = outline.map { o in SheetOutline.Edge.allCases.filter { o.edges[$0] != nil && !o.borrowed.contains($0) } } ?? []
-        let sides = own.filter { $0 == .left || $0 == .right }
-        if let outline, sides.count == 2 {
-            return fromSides(outline, frameHeight: frameHeight, scale: scale, feedScale: feedScale, turnShare: turnShare)
-        }
-        if sides.count == 1 {
-            return (nil, Result(outcome: .refused, source: "\(sides[0].rawValue) edge", shift: 0, turn: 0,
-                                detail: "dewarp: only the \(sides[0].rawValue) edge was found, and the bend of one edge "
-                                    + "cannot be told from a worn edge, so the page is only deskewed"))
-        }
         let source = outline.flatMap { o in own.contains(.top) && own.contains(.bottom) ? o : nil } ?? ends
         if let source, let top = source.edges[.top], let bottom = source.edges[.bottom] {
             return fromEnds(top: top, bottom: bottom, frameWidth: frameWidth, frameHeight: frameHeight, scale: scale,
@@ -152,67 +277,49 @@ public enum Dewarp {
                             detail: "dewarp: no side edges, and no top and bottom edges of this side, so the page is only deskewed"))
     }
 
-    /// From the traced side edges: each row is shifted by the part of the
-    /// bend that both edges share (the smaller of the two departures from
-    /// their straight lines where they bend the same way, none where they
-    /// bend apart), so that a worn edge, or a sheet that reads narrower
-    /// near its ends, moves nothing.
-    static func fromSides(_ outline: SheetOutline, frameHeight: Int, scale: Double, feedScale k: Double,
-                          turnShare: Double) -> (rows: RowMap?, result: Result) {
-        let source = "side edges"
+    /// From the traced side edges: each row is shifted back by the sheet's
+    /// sideways path, and tilted back by the turn that the path gives
+    /// through the pivot model, about the pivot's column.
+    static func fromSides(_ trace: SideTrace, frameWidth: Int, frameHeight: Int, resolution: Int, feedScale k: Double,
+                          side: Side, pivot: FeedPivot, level: Bool) -> (rows: RowMap?, result: Result) {
+        let scale = Double(resolution) / 300
+        let n = frameHeight
+        let d = trace.departure
+        // The path's slope less the straight line's, as an angle (radians,
+        // in the deskew's convention): the right-hand side of the model.
+        let path = (0..<n).map { i in
+            let a = max(0, i - 1), b = min(n - 1, i + 1)
+            return -(d[b] - d[a]) / Double(max(1, b - a))
+        }
+        // θ - l θ' = path, from the end toward the start; beyond the
+        // traced rows the path's slope is constant, and so is θ.
+        let l = pivot.distance(side) * Double(resolution) / 25.4 * k
+        var turn = path
+        if l > 0 {
+            let a = 1 - exp(-1 / l)
+            for i in stride(from: n - 2, through: 0, by: -1) { turn[i] = a * path[i] + (1 - a) * turn[i + 1] }
+        }
+        if level {
+            let lo = max(0, Int(trace.rows.lowerBound)), hi = min(n, Int(trace.rows.upperBound) + 1)
+            if lo < hi {
+                let mean = turn[lo..<hi].reduce(0, +) / Double(hi - lo)
+                turn = turn.map { $0 - mean }
+            }
+        }
+        // A turn of the sheet by Δθ tilts a row by k tan(k Δθ) in frame rows
+        // per column (the deskew's angle leaves out the feed scale).
+        let tilt = turn.map { k * k * $0 }
+        let middle = pivot.column(side, frameWidth: frameWidth, resolution: resolution)
+        // The affine map puts the edge on its straight line at the row the
+        // tilt moves it from: the shift makes up the difference.
+        let shift = (0..<n).map { i in d[i] + trace.slope * tilt[i] * (trace.column[i] - middle) }
         func refuse(_ why: String) -> (RowMap?, Result) {
-            (nil, Result(outcome: .refused, source: source, shift: 0, turn: 0, detail: "dewarp: \(why), so the page is only deskewed"))
+            (nil, Result(outcome: .refused, source: trace.source, shift: 0, turn: 0, detail: "dewarp: \(why), so the page is only deskewed"))
         }
-        let spacing = knotSpacingMM / 25.4 * 300 * scale
-        // Each edge's departure from its straight line, per frame row.
-        var departures: [[Double]] = []
-        var traced: [ClosedRange<Double>] = []
-        for edge in [SheetOutline.Edge.left, .right] {
-            let line = outline.edges[edge]!
-            let points = outline.traces[edge] ?? []
-            guard points.count >= minimumPoints,
-                  let fit = EdgeCurve.fit(points, near: line, spacing: spacing, scale: scale) else {
-                return refuse("too few points along the \(edge.rawValue) edge (\(points.count))")
-            }
-            if fit.inliers < minimumPoints || Double(fit.inliers) < minimumShare * Double(points.count) {
-                return refuse("only \(fit.inliers) of \(points.count) points along the \(edge.rawValue) edge follow a smooth curve")
-            }
-            // Below 300 dpi the points' rounding to whole pixels sets the
-            // scatter, not the edge.
-            if fit.scatter > maximumScatter * max(1, scale) {
-                return refuse(String(format: "the %@ edge's points scatter by %.1f px about its curve", edge.rawValue, fit.scatter))
-            }
-            if fit.gap > max(spacing, 0.2 * fit.span) {
-                return refuse(String(format: "the %@ edge was not found over %.0f mm of its length", edge.rawValue,
-                                     fit.gap / scale / 300 * 25.4))
-            }
-            // Edge points are in row indices; the tables are too.
-            departures.append((0..<frameHeight).map { i in fit.value(at: Double(i)) - line.value(at: Double(i)) })
-            traced.append(fit.t0...(fit.t0 + fit.span))
-        }
-        // Compared where both edges were traced.
-        let lo = max(0, Int(max(traced[0].lowerBound, traced[1].lowerBound)))
-        let hi = min(frameHeight, Int(min(traced[0].upperBound, traced[1].upperBound)))
-        let disagreement = lo < hi ? (lo..<hi).map { abs(departures[0][$0] - departures[1][$0]) }.max() ?? 0 : 0
-        if disagreement > maximumDisagreement * scale {
-            return refuse(String(format: "the two side edges bend differently, by up to %.1f px", disagreement))
-        }
-        let shift = zip(departures[0], departures[1]).map { a, b in a * b <= 0 ? 0 : (abs(a) < abs(b) ? a : b) }
-        // A turn changes both edges' slope alike: from their mean.
-        var tilt: [Double] = []
-        if turnShare != 0 {
-            let mean = zip(departures[0], departures[1]).map { ($0 + $1) / 2 }
-            tilt = (0..<frameHeight).map { i in
-                let a = max(0, i - 1), b = min(frameHeight - 1, i + 1)
-                return -turnShare * k * k * (mean[b] - mean[a]) / Double(max(1, b - a))
-            }
-        }
-        let lines = [outline.edges[.left]!, outline.edges[.right]!]
-        let middleRow = Double(frameHeight) / 2
-        return finish(shift: shift, tilt: tilt, feedScale: k, middle: (lines[0].offset + lines[1].offset) / 2,
-                      middleSlope: (lines[0].slope + lines[1].slope) / 2,
-                      halfWidth: abs(lines[1].value(at: middleRow) - lines[0].value(at: middleRow)) / 2,
-                      scale: scale, source: source, refuse: refuse)
+        let halfWidth = max(abs(middle), abs(Double(frameWidth) - middle))
+        return finish(shift: shift, tilt: tilt, feedScale: k, middle: middle, middleSlope: 0, halfWidth: halfWidth,
+                      scale: scale, source: trace.source, notes: trace.notes,
+                      measured: max(0, Int(trace.rows.lowerBound))..<min(n, Int(trace.rows.upperBound) + 1), refuse: refuse)
     }
 
     /// From the angles of the top and bottom edges: the sheet's angle runs
@@ -242,16 +349,20 @@ public enum Dewarp {
         let tilt = (0..<frameHeight).map { i in k * rate * (Double(i) - middleRow) }
         return finish(shift: [Double](repeating: 0, count: frameHeight), tilt: tilt, feedScale: k, middle: center,
                       middleSlope: 0, halfWidth: Double(frameWidth) / 2, scale: scale,
-                      source: String(format: "%@, %.2f° apart", source, apart), refuse: refuse)
+                      source: String(format: "%@, %.2f° apart", source, apart), notes: [], refuse: refuse)
     }
 
     /// The row map, unless it is implausible or moves nothing.
     static func finish(shift: [Double], tilt: [Double], feedScale k: Double, middle: Double, middleSlope: Double,
-                       halfWidth: Double, scale: Double, source: String,
+                       halfWidth: Double, scale: Double, source: String, notes: [String], measured: Range<Int>? = nil,
                        refuse: (String) -> (RowMap?, Result)) -> (rows: RowMap?, result: Result) {
+        let notes = notes.map { "; " + $0 }.joined()
         guard shift.count >= 2 else { return refuse("the frame is too short") }
-        let largestShift = shift.map(abs).max() ?? 0
-        let largestTilt = tilt.map(abs).max() ?? 0
+        // Judged where the edges were measured: beyond, the tables only
+        // continue them.
+        let rows = measured.flatMap { $0.isEmpty ? nil : $0 } ?? 0..<shift.count
+        let largestShift = shift[rows].map(abs).max() ?? 0
+        let largestTilt = tilt.isEmpty ? 0 : tilt[rows].map(abs).max() ?? 0
         let turn = atan(largestTilt / k) * 180 / .pi
         if largestShift > maximumShift * scale {
             return refuse(String(format: "the %@ bend by %.1f px, more than a feed plausibly gives", source, largestShift))
@@ -260,15 +371,15 @@ public enum Dewarp {
             return refuse(String(format: "the %@ turn by %.2f°, more than a feed plausibly gives", source, turn))
         }
         let moved = max(largestShift, largestTilt * halfWidth)
-        if moved < negligible * scale {
+        if moved < negligible * max(1, scale) {
             return (nil, Result(outcome: .straight, source: source, shift: largestShift, turn: turn,
                                 detail: String(format: "dewarp: by the %@, no row moves by more than %.2f px, so nothing is corrected",
-                                               source, moved)))
+                                               source, moved) + notes))
         }
         var parts: [String] = []
-        if largestShift >= negligible * scale { parts.append(String(format: "shifted by up to %.1f px", largestShift)) }
-        if largestTilt * halfWidth >= negligible * scale { parts.append(String(format: "turned by up to %.2f°", turn)) }
-        let detail = "dewarp: by the \(source), rows " + parts.joined(separator: " and ")
+        if largestShift >= negligible * max(1, scale) { parts.append(String(format: "shifted by up to %.1f px", largestShift)) }
+        if largestTilt * halfWidth >= negligible * max(1, scale) { parts.append(String(format: "turned by up to %.2f°", turn)) }
+        let detail = "dewarp: by the \(source), rows " + parts.joined(separator: " and ") + notes
         let anyTilt = tilt.contains { $0 != 0 }
         return (RowMap(shift: shift, tilt: anyTilt ? tilt : [], middle: middle, middleSlope: middleSlope),
                 Result(outcome: .corrected, source: source, shift: largestShift, turn: turn, detail: detail))
@@ -398,5 +509,35 @@ struct EdgeCurve {
             x[i] = sum / l[i * m + i]
         }
         return x
+    }
+}
+
+/// Where the feed turns the sheet: a pivot upstream of the heads, at a
+/// column off the sensor's middle. Built-in values for the S1300, measured
+/// on a grid fed crooked on purpose; `geometry.toml` can override them.
+public struct FeedPivot: Equatable, Sendable {
+    /// From the pivot to the back head along the feed, and from the back
+    /// head to the front head (the front head scans each row later), in
+    /// millimeters.
+    public var distanceMM: Double
+    public var headDistanceMM: Double
+    /// The pivot's column, in millimeters right of the sensor's middle as
+    /// the front head sees it (the back head's frame is mirrored).
+    public var offsetMM: Double
+
+    public init(distanceMM: Double = 9.8, headDistanceMM: Double = 12.8, offsetMM: Double = 11) {
+        self.distanceMM = distanceMM
+        self.headDistanceMM = headDistanceMM
+        self.offsetMM = offsetMM
+    }
+
+    public static let s1300 = FeedPivot()
+
+    /// From the pivot to the head that scans `side`, in millimeters.
+    public func distance(_ side: Side) -> Double { side == .back ? distanceMM : distanceMM + headDistanceMM }
+
+    /// The pivot's column on `side`'s frame.
+    public func column(_ side: Side, frameWidth: Int, resolution: Int) -> Double {
+        Double(frameWidth) / 2 + (side == .front ? 1 : -1) * offsetMM * Double(resolution) / 25.4
     }
 }

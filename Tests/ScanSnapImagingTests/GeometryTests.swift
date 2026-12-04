@@ -254,6 +254,22 @@ private func pageSettings(_ changes: (inout Settings.Page) -> Void = { _ in }) t
         #expect(throws: GeometryCalibration.LoadError.self) { try GeometryCalibration.load(url) }
         #expect(try GeometryCalibration.load(url.appending(path: "missing")) == .none)
     }
+
+    /// The feed's pivot is built in, and the file can override each value.
+    @Test func thePivotIsBuiltInAndCanBeOverridden() throws {
+        #expect(GeometryCalibration.none.pivot == FeedPivot(distanceMM: 9.8, headDistanceMM: 12.8, offsetMM: 11))
+        #expect(abs(FeedPivot.s1300.distance(.front) - 22.6) < 1e-9 && FeedPivot.s1300.distance(.back) == 9.8)
+        // The back head's frame is mirrored.
+        let column = (FeedPivot.s1300.column(.front, frameWidth: 2592, resolution: 300),
+                      FeedPivot.s1300.column(.back, frameWidth: 2592, resolution: 300))
+        #expect(abs(column.0 - 1425.9) < 0.1 && abs(column.0 + column.1 - 2592) < 1e-9)
+        let url = FileManager.default.temporaryDirectory.appending(path: "scansnap-geometry-\(UUID().uuidString).toml")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("pivot_distance_mm = 8\npivot_offset_mm = -2.5\n".utf8).write(to: url)
+        #expect(try GeometryCalibration.load(url).pivot == FeedPivot(distanceMM: 8, headDistanceMM: 12.8, offsetMM: -2.5))
+        try Data("head_distance_mm = 60\n".utf8).write(to: url)
+        #expect(throws: GeometryCalibration.LoadError.self) { try GeometryCalibration.load(url) }
+    }
 }
 
 @Suite struct BlankPages {

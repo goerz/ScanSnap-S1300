@@ -28,12 +28,17 @@ public struct GeometryCalibration: Equatable, Sendable {
     /// pitch against its nominal 300 dpi. It applies to every sheet, in the
     /// same affine map; snapping never changes the width.
     public var crossScale: Double
+    /// Where the feed turns the sheet, for the dewarp: a property of the
+    /// mechanism, so the S1300's values are built in.
+    public var pivot: FeedPivot
 
-    public init(shearFront: Double = 0, shearBack: Double = 0, feedScale: Double? = nil, crossScale: Double = 1) {
+    public init(shearFront: Double = 0, shearBack: Double = 0, feedScale: Double? = nil, crossScale: Double = 1,
+                pivot: FeedPivot = .s1300) {
         self.shearFront = shearFront
         self.shearBack = shearBack
         self.feedScale = feedScale
         self.crossScale = crossScale
+        self.pivot = pivot
     }
 
     public static let none = GeometryCalibration()
@@ -51,8 +56,10 @@ public struct GeometryCalibration: Equatable, Sendable {
     }
 
     /// Reads `geometry.toml`: `shear_front_deg`, `shear_back_deg`,
-    /// `feed_scale`, `cross_scale` (all optional), and `note`, a free-text account of how
-    /// and when the values were measured. A missing file gives zeros.
+    /// `feed_scale`, `cross_scale`, `pivot_distance_mm`,
+    /// `head_distance_mm`, `pivot_offset_mm` (all optional), and `note`, a
+    /// free-text account of how and when the values were measured. A
+    /// missing file gives zeros, and the built-in pivot.
     public static func load(_ url: URL) throws(LoadError) -> GeometryCalibration {
         guard FileManager.default.fileExists(atPath: url.path) else { return .none }
         let values: [String: TOMLValue]
@@ -69,14 +76,19 @@ public struct GeometryCalibration: Equatable, Sendable {
             default: throw LoadError(message: "\(url.path): \(key) must be a number from \(range.lowerBound) to \(range.upperBound)")
             }
         }
-        let known: Set = ["shear_front_deg", "shear_back_deg", "feed_scale", "cross_scale", "note"]
+        let known: Set = ["shear_front_deg", "shear_back_deg", "feed_scale", "cross_scale",
+                          "pivot_distance_mm", "head_distance_mm", "pivot_offset_mm", "note"]
         if let unknown = values.keys.sorted().first(where: { !known.contains($0) }) {
             throw LoadError(message: "\(url.path): unknown key \(unknown)")
         }
         return GeometryCalibration(shearFront: try number("shear_front_deg", in: -2...2) ?? 0,
                                    shearBack: try number("shear_back_deg", in: -2...2) ?? 0,
                                    feedScale: try number("feed_scale", in: 0.9...1.1),
-                                   crossScale: try number("cross_scale", in: 0.9...1.1) ?? 1)
+                                   crossScale: try number("cross_scale", in: 0.9...1.1) ?? 1,
+                                   pivot: FeedPivot(distanceMM: try number("pivot_distance_mm", in: 0...100) ?? FeedPivot.s1300.distanceMM,
+                                                    headDistanceMM: try number("head_distance_mm", in: 0...50)
+                                                        ?? FeedPivot.s1300.headDistanceMM,
+                                                    offsetMM: try number("pivot_offset_mm", in: -100...100) ?? FeedPivot.s1300.offsetMM))
     }
 }
 
@@ -184,9 +196,14 @@ public enum GeometryPlanner {
                             settings: Settings.Page, resolution: Int, calibration: GeometryCalibration,
                             front: SheetSize? = nil, rotation: Int = 0, textAngle: Double? = nil,
                             ends: SheetOutline? = nil) -> PageGeometry {
+        // The dewarp's side edges, traced first: when it uses them, the
+        // deskew takes its angle from the same edges, so that an edge it
+        // set aside (one traced over part of the sheet) does not turn the
+        // page either.
+        let traced = settings.dewarp ? Dewarp.traceSides(outline, frameHeight: frameHeight, scale: Double(resolution) / 300) : nil
         var geometry = affine(outline: outline, frameWidth: frameWidth, frameHeight: frameHeight, side: side,
                               settings: settings, resolution: resolution, calibration: calibration, front: front,
-                              rotation: rotation, textAngle: textAngle)
+                              rotation: rotation, textAngle: textAngle, sideTrace: traced?.trace)
         guard settings.dewarp else { return geometry }
         if geometry.angleSource == "none" && geometry.notes.contains(where: { $0.contains("too large to trust") }) {
             geometry.dewarp = Dewarp.Result(outcome: .refused, source: "", shift: 0, turn: 0,
@@ -196,8 +213,18 @@ public enum GeometryPlanner {
         // The feed scale only enters to second order; without a crop the
         // map has none, and the calibrated one is the best guess.
         let feedScale = geometry.sheetSize == nil ? calibration.feedScale ?? 1 : geometry.feedScale
+        // The turn is taken relative to the deskew's angle when that came
+        // from the same edges; otherwise only its change along the sheet.
+        let level = geometry.angleSource != "side edges" && geometry.angleSource != "one side edge"
         let (rows, result) = Dewarp.plan(outline: outline, ends: ends, frameWidth: frameWidth, frameHeight: frameHeight,
-                                         resolution: resolution, feedScale: feedScale)
+                                         resolution: resolution, feedScale: feedScale, side: side, pivot: calibration.pivot,
+                                         level: level, traced: traced)
+        // A page the dewarp leaves alone comes out as without it.
+        if rows == nil, traced?.trace != nil {
+            geometry = affine(outline: outline, frameWidth: frameWidth, frameHeight: frameHeight, side: side,
+                              settings: settings, resolution: resolution, calibration: calibration, front: front,
+                              rotation: rotation, textAngle: textAngle)
+        }
         geometry.rows = rows
         geometry.dewarp = result
         return geometry
@@ -207,7 +234,7 @@ public enum GeometryPlanner {
     /// orientation.
     static func affine(outline: SheetOutline?, frameWidth: Int, frameHeight: Int, side: Side,
                        settings: Settings.Page, resolution: Int, calibration: GeometryCalibration,
-                       front: SheetSize?, rotation: Int, textAngle: Double?) -> PageGeometry {
+                       front: SheetSize?, rotation: Int, textAngle: Double?, sideTrace: Dewarp.SideTrace? = nil) -> PageGeometry {
         var notes: [String] = []
         let w = Double(frameWidth), h = Double(frameHeight)
         let pixelsPerMM = Double(resolution) / 25.4
@@ -223,6 +250,9 @@ public enum GeometryPlanner {
             if settings.deskew == .text, let textAngle {
                 theta = textAngle
                 source = "text lines"
+            } else if let sideTrace {
+                theta = sideTrace.angle + shear
+                source = sideTrace.edges.count == 2 ? "side edges" : "one side edge"
             } else if !sides.isEmpty {
                 // The side edges show θ + φ, where φ = -shear.
                 theta = median(sides) + shear
