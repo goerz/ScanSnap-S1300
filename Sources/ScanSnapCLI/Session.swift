@@ -339,10 +339,12 @@ final class Session: @unchecked Sendable {
                         })
                     })
             } catch {
-                if error.isDisconnect { throw error }
+                // The acquisition has read what the failed exchange left
+                // and asked for the status: a scanner that did not answer
+                // ends the session, one that did is asked for the sheet
+                // again.
+                if error.isDisconnect || error.isUnresponsive { throw error }
                 feed.yield(.event(.feedError(sheet: state.sheetCount + 1, message: error.description)))
-                // Whatever the failed exchange left in the pipe.
-                _ = scanner.drainStaleInput()
             }
             feed.yield(.event(.batchFinished(sheets: state.sheetCount - sheetsBefore, pages: state.pageCount)))
         }

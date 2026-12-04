@@ -12,6 +12,9 @@ public enum DeviceError: Error, Equatable, Sendable, CustomStringConvertible {
     case transport(TransportError)
     /// The scanner answered, but not as the protocol says.
     case unexpectedReply(command: String, reply: [UInt8])
+    /// The scanner did not answer the status poll after a failed sheet:
+    /// the session cannot go on with it.
+    case unresponsive(after: String)
     case firmware(String)
 
     public var description: String {
@@ -20,10 +23,15 @@ public enum DeviceError: Error, Equatable, Sendable, CustomStringConvertible {
         case let .unexpectedReply(command, reply):
             "unexpected reply to \(command): " + (reply.isEmpty ? "nothing" : hex(reply))
         case let .firmware(why): why
+        case let .unresponsive(after): "the scanner stopped answering (\(after))"
         }
     }
 
     public var isDisconnect: Bool { self == .transport(.disconnected) }
+
+    public var isUnresponsive: Bool {
+        if case .unresponsive = self { true } else { false }
+    }
 }
 
 /// The answer to `1b 03`: firmware and power state.
@@ -69,10 +77,15 @@ public final class Scanner {
     /// Timeouts, as epjitsu's `USB_COMMAND_TIME` and `USB_DATA_TIME`. Right
     /// after the firmware upload the scanner runs its feed motor and leaves
     /// the next command waiting for more than 2 s (seen on 2026-12-03).
-    public var commandTimeout: TimeInterval = 10
-    public var dataTimeout: TimeInterval = 10
+    public static let defaultTimeout: TimeInterval = 10
+    public var commandTimeout: TimeInterval = defaultTimeout
+    public var dataTimeout: TimeInterval = defaultTimeout
     /// Trace every `1b 33` exchange, not only the changes.
     public var tracePolls = false
+    /// Whether a read that times out is tried once more. Off on the way out
+    /// after a scanner stopped answering, so that the closing commands each
+    /// wait once and briefly.
+    public var retriesTimeouts = true
 
     public init(transport: any USBTransport) {
         self.transport = transport
@@ -91,13 +104,14 @@ public final class Scanner {
     }
 
     /// Reads one transfer. A timeout is retried once with the same timeout
-    /// rather than abandoning the command between write and read.
+    /// rather than abandoning the command between write and read, unless
+    /// `retriesTimeouts` is off.
     func read(length: Int, timeout: TimeInterval? = nil) throws(DeviceError) -> [UInt8] {
         let t = timeout ?? commandTimeout
         var reply: [UInt8]
         do {
             reply = try transport.read(length: length, timeout: t)
-        } catch .timeout {
+        } catch .timeout where retriesTimeouts {
             trace?("<< timeout, reading again")
             do {
                 reply = try transport.read(length: length, timeout: t)
@@ -132,11 +146,16 @@ public final class Scanner {
 
     /// Reads and discards whatever a previous program left queued: short
     /// reads until one returns nothing or times out.
+    /// Ends when the device has been quiet for `quiet` seconds, or after
+    /// `limit` seconds in all, whichever comes first: after a failed
+    /// exchange the rest of a sheet may still be on its way, and one short
+    /// read would leave it to be taken for the reply to the next command.
     @discardableResult
-    public func drainStaleInput(maxReads: Int = 8) -> Int {
+    public func drainStaleInput(quiet: TimeInterval = 0.1, limit: TimeInterval = 2) -> Int {
         var discarded = 0
-        for _ in 0..<maxReads {
-            guard let chunk = try? transport.read(length: 0x10000, timeout: 0.1), !chunk.isEmpty else { break }
+        let deadline = Date() + limit
+        while Date() < deadline {
+            guard let chunk = try? transport.read(length: 0x10000, timeout: quiet), !chunk.isEmpty else { break }
             discarded += chunk.count
         }
         if discarded > 0 { trace?("discarded \(discarded) stale byte(s)") }

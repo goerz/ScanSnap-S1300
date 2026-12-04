@@ -141,7 +141,7 @@ private func ends(_ effects: [SessionMachine.Effect]) -> SessionMachine.Outcome?
 
     @Test func interruptWhileFeedingStopsTheFeedAndGoesBackToWaiting() {
         var m = feeding()
-        #expect(m.handle(.interrupt) == [.status("stopping the feed after this sheet"), .stopFeed])
+        #expect(m.handle(.interrupt) == [.status("stopping the feed after this sheet (if the scanner stops answering, at most 36 s)"), .stopFeed])
         #expect(m.handle(.batchFinished(sheets: 2, pages: 4)) == [
             .status("feed stopped, 4 pages so far. Press Scan to continue, or save."),
             .prompt(SessionMachine.savePrompt),
@@ -149,13 +149,13 @@ private func ends(_ effects: [SessionMachine.Effect]) -> SessionMachine.Outcome?
         #expect(m.pending == nil && !m.feeding)
         // The next feed starts with a clean count.
         _ = m.handle(.batchStarted)
-        #expect(m.handle(.interrupt) == [.status("stopping the feed after this sheet"), .stopFeed])
+        #expect(m.handle(.interrupt) == [.status("stopping the feed after this sheet (if the scanner stops answering, at most 36 s)"), .stopFeed])
     }
 
     @Test func secondInterruptDuringAFeedCancelsAfterTheSheet() {
         var m = feeding()
         _ = m.handle(.interrupt)
-        #expect(m.handle(.interrupt) == [.status("cancelling after this sheet"), .stopFeed])
+        #expect(m.handle(.interrupt) == [.status("cancelling after this sheet (if the scanner stops answering, at most 36 s)"), .stopFeed])
         #expect(m.handle(.batchFinished(sheets: 2, pages: 4)) == [.stopDevice])
         #expect(m.handle(.released) == [.end(.cancelled)])
     }

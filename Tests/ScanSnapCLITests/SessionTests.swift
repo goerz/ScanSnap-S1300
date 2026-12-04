@@ -194,6 +194,58 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         try? FileManager.default.removeItem(at: result.root)
     }
 
+    @Test func aBlockThatComesLateIsReadAwayBeforeTheLampGoesOff() async throws {
+        let sim = try simulator(sheets: 2, lines: 200)
+        sim.fail(atBlock: 2, .late)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+            try await until(out, prints: "reload the stack from sheet 1 and press Scan")
+            try await until(out, prints: "0 pages so far.")
+            sim.load(sheets: 1)
+            sim.pressButton()
+            try await until(out, prints: "chute empty, 2 pages so far")
+            session.send(.line("statement"))
+        }
+        // Before, lamp off took the first late byte for its ACK, left the
+        // command half done, and the session failed.
+        #expect(result.outcome == .finished(name: "statement"))
+        #expect(result.session.pageFiles.map(\.lastPathComponent) == ["sheet-001-front.ppm", "sheet-002-front.ppm"])
+        // After the late block: lamp off, then the status poll.
+        let commands = sim.commands
+        let failed = try #require(commands.firstIndex(of: 0xd3).flatMap { first in
+            commands[(first + 1)...].firstIndex(of: 0xd3)
+        })
+        #expect(Array(commands[(failed + 1)...].prefix(2)) == [0xd0, 0x33])
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
+    @Test func aScannerThatStopsAnsweringEndsTheSessionWithShortWaits() async throws {
+        let sim = try simulator(sheets: 1, lines: 200)
+        sim.fail(atBlock: 2, .dead)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { _, out in
+            try await until(out, prints: "ready. Load paper")
+            sim.pressButton()
+        }
+        guard case let .failed(reason) = result.outcome else {
+            Issue.record("expected a failure, got \(result.outcome)")
+            return
+        }
+        #expect(reason.hasPrefix("the scanner stopped answering"))
+        // The block read and its retry wait the data timeout; the drain
+        // waits once for quiet; lamp off and the poll each wait briefly,
+        // once, with no second try.
+        let waits = sim.waitsSinceFault
+        #expect(waits.prefix(2) == [Scanner.defaultTimeout, Scanner.defaultTimeout])
+        #expect(waits.dropFirst(2).first == Acquisition.drainQuiet)
+        #expect(waits.dropFirst(3).allSatisfy { $0 == Acquisition.closingTimeout })
+        #expect(waits.dropFirst(3).count == 2, "lamp off and the poll fail at their first write")
+        #expect(waits.reduce(0, +) <= Acquisition.longestStop())
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
     @Test func closingTheChuteWithoutFinishOnCloseKeepsWaiting() async throws {
         let sim = try simulator(sheets: 1)
         let bus = SimulatedBus(sim)

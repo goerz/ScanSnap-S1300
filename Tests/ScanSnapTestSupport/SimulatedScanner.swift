@@ -26,13 +26,25 @@ public final class SimulatedScanner: USBTransport, @unchecked Sendable {
     private var unplugged = false
     private var blocksThisSheet = 0
     private var fault: (block: Int, kind: Fault)?
+    /// A late block: reads that time out before it comes, then its bytes in
+    /// pieces, ahead of anything answered later.
+    private var lateTimeouts = 0
+    private var late: [[UInt8]] = []
+    private var dead = false
+    private var waits: [TimeInterval] = []
 
-    public enum Fault: Sendable { case jam, unplug }
+    /// `jam`: the block never comes and the sheet is lost. `unplug`: the
+    /// chute closes. `late`: the block comes after both reads for it timed
+    /// out, in three pieces. `dead`: the scanner stops answering; every
+    /// later transfer times out.
+    public enum Fault: Sendable { case jam, unplug, late, dead }
 
     /// Sheets waiting in the chute.
     public var sheetsInChute: Int { lock.withLock { chute } }
     /// Every command written, for checking the order.
     public var commands: [UInt8] { lock.withLock { log } }
+    /// The timeout of every transfer since a `late` or `dead` fault.
+    public var waitsSinceFault: [TimeInterval] { lock.withLock { waits } }
 
     public func load(sheets: Int) { lock.withLock { chute += sheets } }
     /// The next `1b 33` reports the button.
@@ -68,6 +80,8 @@ public final class SimulatedScanner: USBTransport, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if unplugged { throw .disconnected }
+        if dead || !late.isEmpty || lateTimeouts > 0 { waits.append(timeout) }
+        if dead { throw .timeout }
         if let waiting = awaiting {
             awaiting = nil
             switch waiting {
@@ -135,15 +149,25 @@ public final class SimulatedScanner: USBTransport, @unchecked Sendable {
                 case .jam:
                     ack()
                     return
+                case .dead:
+                    ack()
+                    dead = true
+                    return
+                case .late:
+                    ack()
+                    let before = output
+                    output = []
+                    blockData()
+                    let block = output
+                    output = before
+                    let third = max(1, block.count / 3)
+                    late = [Array(block[..<third]), Array(block[third..<(2 * third)]), Array(block[(2 * third)...])]
+                    lateTimeouts = 2
+                    return
                 }
             }
             ack()
-            let whole = (sheetLines + mode.blockHeight - 1) / mode.blockHeight * mode.blockHeight
-            let lines = min(mode.blockHeight, (statusSent ? whole : mode.maxHeight) - linesSent)
-            for _ in 0..<lines { output += line(stride: mode.lineStride, planeStride: mode.planeStride, width: mode.planeWidth, sheet: true) }
-            output += [UInt8](repeating: 0, count: 8)
-            linesSent += lines
-            if linesSent >= whole { sheetIn = false }
+            blockData()
         case 0x43:
             statusSent = true
             output += [0, 0, 0, 0, 0, 0, UInt8(sheetLines >> 8), UInt8(sheetLines & 0xff), 0, 0]
@@ -152,10 +176,35 @@ public final class SimulatedScanner: USBTransport, @unchecked Sendable {
         }
     }
 
+    /// The next block of the sheet, queued for reading.
+    private func blockData() {
+        let whole = (sheetLines + mode.blockHeight - 1) / mode.blockHeight * mode.blockHeight
+        let lines = min(mode.blockHeight, (statusSent ? whole : mode.maxHeight) - linesSent)
+        for _ in 0..<lines { output += line(stride: mode.lineStride, planeStride: mode.planeStride, width: mode.planeWidth, sheet: true) }
+        output += [UInt8](repeating: 0, count: 8)
+        linesSent += lines
+        if linesSent >= whole { sheetIn = false }
+    }
+
     public func read(length: Int, timeout: TimeInterval) throws(TransportError) -> [UInt8] {
         lock.lock()
         defer { lock.unlock() }
         if unplugged { throw .disconnected }
+        if dead || !late.isEmpty || lateTimeouts > 0 { waits.append(timeout) }
+        if dead { throw .timeout }
+        if lateTimeouts > 0 {
+            lateTimeouts -= 1
+            throw .timeout
+        }
+        // What came late is in the pipe ahead of any later answer, one
+        // piece per read.
+        if !late.isEmpty {
+            let n = min(length, late[0].count)
+            let chunk = Array(late[0][..<n])
+            late[0].removeFirst(n)
+            if late[0].isEmpty { late.removeFirst() }
+            return chunk
+        }
         guard !output.isEmpty else { throw .timeout }
         let n = min(length, output.count)
         let chunk = Array(output[0..<n])

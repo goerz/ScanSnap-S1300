@@ -164,11 +164,14 @@ public struct SessionMachine: Sendable {
                 return end()
             }
             interruptsDuringFeed += 1
+            // The sheet is read to its end; a scanner that stopped answering
+            // is given up on within a bounded time.
+            let limit = "if the scanner stops answering, at most \(Int(Acquisition.longestStop().rounded(.up))) s"
             if interruptsDuringFeed == 1 {
-                return [.status("stopping the feed after this sheet"), .stopFeed]
+                return [.status("stopping the feed after this sheet (\(limit))"), .stopFeed]
             }
             settle(.cancelled)
-            return [.status("cancelling after this sheet"), .stopFeed]
+            return [.status("cancelling after this sheet (\(limit))"), .stopFeed]
         }
     }
 

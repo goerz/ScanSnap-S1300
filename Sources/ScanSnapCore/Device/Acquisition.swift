@@ -78,18 +78,74 @@ public final class Acquisition {
 
     // MARK: Stack
 
+    /// How long the device is given to go quiet after a failed exchange,
+    /// and the longest the reading of what it still sends may take.
+    public static let drainQuiet: TimeInterval = 0.5
+    public static let drainLimit: TimeInterval = 10
+    /// The wait of each transfer on the way out after a failure, without a
+    /// second try.
+    public static let closingTimeout: TimeInterval = 1
+
+    /// The longest the scanner can hold the session once a sheet's reads
+    /// stop: a block read and its one retry, the drain (as long as data
+    /// keeps coming), lamp off (four transfers), and one status poll (two).
+    public static func longestStop(dataTimeout: TimeInterval = Scanner.defaultTimeout) -> TimeInterval {
+        2 * dataTimeout + drainLimit + 6 * closingTimeout
+    }
+
     /// Scans sheets until the chute is empty or `shouldStop` says so between
     /// sheets. Calibrates once the first sheet is in. A sheet is never
     /// abandoned halfway. The lamp is off again when this returns or throws.
     /// Returns the number of sheets.
+    ///
+    /// When an exchange fails, everything the scanner still sends is read
+    /// first (until it is quiet, within `drainLimit`), so that none of it is
+    /// taken for the reply to a later command; then the lamp goes off, and
+    /// one status poll shows whether the scanner still answers. Those two
+    /// wait `closingTimeout` per transfer, without a second try. If it
+    /// answers, the error is thrown as it was and the session can ask for
+    /// the sheet again; if not, `.unresponsive`. No halt is cleared and
+    /// nothing is reset.
     public func scanStack(firstSheet: Int, shouldStop: () -> Bool,
                           sheetStarted: (Int) -> Void, sheetDone: (ScannedSheet) -> Void) throws(DeviceError) -> Int {
         let commandTrace = scanner.trace
         if !traceCommands { scanner.trace = nil }
-        defer {
+        defer { scanner.trace = commandTrace }
+        do {
+            let count = try scanSheets(firstSheet: firstSheet, shouldStop: shouldStop,
+                                       sheetStarted: sheetStarted, sheetDone: sheetDone)
             lampOff()
-            scanner.trace = commandTrace
+            return count
+        } catch {
+            try close(after: error)
+            throw error
         }
+    }
+
+    /// After a failed exchange: drain, lamp off, one poll.
+    private func close(after error: DeviceError) throws(DeviceError) {
+        guard !error.isDisconnect else {
+            // Nothing is there to answer; the attempt fails at once.
+            lampOff()
+            return
+        }
+        let drained = scanner.drainStaleInput(quiet: Self.drainQuiet, limit: Self.drainLimit)
+        log("after \(error): discarded \(drained) byte(s)")
+        let saved = (scanner.commandTimeout, scanner.retriesTimeouts)
+        scanner.commandTimeout = Self.closingTimeout
+        scanner.retriesTimeouts = false
+        defer { (scanner.commandTimeout, scanner.retriesTimeouts) = saved }
+        lampOff()
+        do {
+            _ = try scanner.hardwareStatus()
+        } catch let poll {
+            log("status after the failure: \(poll)")
+            throw .unresponsive(after: error.description)
+        }
+    }
+
+    private func scanSheets(firstSheet: Int, shouldStop: () -> Bool,
+                            sheetStarted: (Int) -> Void, sheetDone: (ScannedSheet) -> Void) throws(DeviceError) -> Int {
         var count = 0
         while count == 0 || !shouldStop() {
             if let status = try scanner.hardwareStatus() {
