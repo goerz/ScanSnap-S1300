@@ -6,8 +6,8 @@ multifeed = "off"
 
 [page]
 # Index cards (3 x 5, 4 x 6, 5 x 8 in), business cards (US and metric),
-# and cards the size of a credit card.
-snap = ["3in x 5in", "4in x 6in", "5in x 8in", "3.5in x 2in", "business-card", "85.6mm x 54mm"]
+# and cards the size of a credit card (ID cards, gift and loyalty cards).
+snap = ["index-3x5", "index-4x6", "index-5x8", "3.5in x 2in", "business-card", "credit-card"]
 
 [image]
 mode = "color"

@@ -21,7 +21,9 @@ import Testing
     }
 
     /// Each example loaded as `--profile Docs/examples/profiles/NAME.toml`
-    /// would load it from the repository's root.
+    /// would load it from the repository's root, with a configuration
+    /// directory without sizes.toml: an example uses only built-in size
+    /// names, since a reader's sizes.toml may not have the others.
     static func load(_ name: String) throws -> Profile {
         let config = try ConfigFixture()
         let store = ProfileStore(configDirectory: config.root, workingDirectory: repository)
