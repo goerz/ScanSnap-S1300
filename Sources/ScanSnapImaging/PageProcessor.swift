@@ -162,16 +162,8 @@ public struct PageProcessor: Sendable {
             let repaired = Streaks.repair(raw, outline: outline, side: side)
             raw = repaired.page
             streaks = repaired.result
-            func columns(_ list: [Int]) -> String {
-                (list.count == 1 ? "column " : "columns ") + list.map(String.init).joined(separator: ", ")
-            }
-            if !repaired.result.columns.isEmpty {
-                details.append("streaks repaired at \(columns(repaired.result.columns))")
-            }
-            if !repaired.result.light.isEmpty {
-                details.append("\(columns(repaired.result.light)) \(repaired.result.light.count == 1 ? "reads" : "read") light "
-                    + "over the whole sheet, as when dust sat on the white strip during the calibration; clean the strip, or rescan")
-            }
+            if let summary = repaired.result.summary { details.append(summary) }
+            if let note = repaired.result.lightNote { details.append(note) }
         }
         // The front head's dark leading band and the back head's light
         // trailing band, corrected on the frame, where they lie along the

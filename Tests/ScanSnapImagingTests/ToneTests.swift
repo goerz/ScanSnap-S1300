@@ -556,17 +556,17 @@ private func pencilNote() -> RasterPage {
 
 @Suite struct StreakRepair {
     /// A front frame: backing above row 150 and beside the sheet, paper
-    /// with lines of text, and columns darkened by `streaks` (columns, the
-    /// rows they cover).
-    private func frame(streaks: [(ClosedRange<Int>, Range<Int>)], delta: Double = -25) -> RasterPage {
+    /// with lines of text, and columns scaled by `factor` (darkened by
+    /// default) on the rows of `streaks` (columns, the rows they cover).
+    private func frame(streaks: [(ClosedRange<Int>, Range<Int>)], factor: Double = 0.89) -> RasterPage {
         let width = 1000, height = 1300
         var pixels = [UInt8](repeating: 0, count: width * height * 3)
         for y in 0..<height {
             for x in 0..<width {
                 var v = (y < 150 || x < 40 || x >= 960) ? 182.0 : 232.0
                 if y >= 150 && x >= 40 && x < 960 && (y - 150) % 50 < 12 && (x / 13) % 3 != 2 && y > 300 { v = 30 }
-                for (columns, rows) in streaks where columns.contains(x) && rows.contains(y) { v += delta }
-                for k in 0..<3 { pixels[(y * width + x) * 3 + k] = UInt8(v) }
+                for (columns, rows) in streaks where columns.contains(x) && rows.contains(y) { v *= factor }
+                for k in 0..<3 { pixels[(y * width + x) * 3 + k] = UInt8(v.rounded()) }
             }
         }
         return RasterPage(kind: .rgb, width: width, height: height, resolution: 300, pixels: pixels)
@@ -577,6 +577,7 @@ private func pencilNote() -> RasterPage {
         let outline = try #require(SheetDetector.detect(raw, side: .front))
         let (out, result) = Streaks.repair(raw, outline: outline, side: .front)
         #expect(result.columns == [400, 401])
+        #expect(result.gained == [400, 401])
         #expect(result.light.isEmpty)
         #expect(result.unconfirmed == 1)
         #expect(result.wide == 1)
@@ -590,7 +591,7 @@ private func pencilNote() -> RasterPage {
     }
 
     @Test func aLightStreakIsNamed() throws {
-        let raw = frame(streaks: [(500...500, 0..<1300)], delta: 20)
+        let raw = frame(streaks: [(500...500, 0..<1300)], factor: 1.09)
         let outline = try #require(SheetDetector.detect(raw, side: .front))
         let result = Streaks.repair(raw, outline: outline, side: .front).result
         #expect(result.columns == [500])
@@ -605,8 +606,12 @@ private func pencilNote() -> RasterPage {
     /// only (before it on the front, after it on the back), as dust that
     /// comes or goes with the sheet; `dust` scales columns over the whole
     /// frame, backing and sheet.
-    private func ruledFrame(side: Side, lines: [ClosedRange<Int>], debris: [ClosedRange<Int>] = [],
-                            dust: [(ClosedRange<Int>, Double)] = []) -> RasterPage {
+    /// `dashed` lines are ruled like `lines`, broken off for 40 rows of
+    /// every 100, and `tint` scales columns per channel over the whole
+    /// frame, as a wrong gain does.
+    private func ruledFrame(side: Side, lines: [ClosedRange<Int>], dashed: [ClosedRange<Int>] = [],
+                            debris: [ClosedRange<Int>] = [], dust: [(ClosedRange<Int>, Double)] = [],
+                            tint: [(Int, [Double])] = []) -> RasterPage {
         let width = 1000, height = 1300
         let top = side == .front ? 150 : 0, bottom = top + 1100
         var pixels = [UInt8](repeating: 0, count: width * height * 3)
@@ -616,9 +621,13 @@ private func pencilNote() -> RasterPage {
                 var v = onSheet ? 232.0 : 182
                 if onSheet && (y - top) % 50 < 12 && (x / 13) % 3 != 2 && y > top + 150 && y < bottom - 150 { v = 30 }
                 if onSheet && y >= top + 60 && y < bottom - 60 && lines.contains(where: { $0.contains(x) }) { v = 40 }
+                if onSheet && y >= top + 60 && y < bottom - 60 && (y - top) % 100 < 60 && dashed.contains(where: { $0.contains(x) }) {
+                    v = 40
+                }
                 if !onSheet && (side == .front ? y < top : y >= bottom) && debris.contains(where: { $0.contains(x) }) { v -= 14 }
                 for (columns, factor) in dust where columns.contains(x) { v *= factor }
-                for k in 0..<3 { pixels[(y * width + x) * 3 + k] = UInt8(v.rounded()) }
+                let factors = tint.first { $0.0 == x }?.1 ?? [1, 1, 1]
+                for k in 0..<3 { pixels[(y * width + x) * 3 + k] = UInt8(min(255, (v * factors[k]).rounded())) }
             }
         }
         return RasterPage(kind: .rgb, width: width, height: height, resolution: 300, pixels: pixels)
@@ -640,17 +649,66 @@ private func pencilNote() -> RasterPage {
 
     /// Dust on the glass darkens its column on the backing and the sheet
     /// alike: it is repaired, next to a ruled line over debris that is not.
+    /// The gain is read from 8-bit values, so the column comes back
+    /// within a count of its neighbors.
     @Test(arguments: [Side.front, .back])
     func dustThatCrossesTheBackingIsStillRepaired(side: Side) throws {
         let raw = ruledFrame(side: side, lines: [700...701], debris: [700...701], dust: [(500...500, 0.85)])
         let outline = try #require(SheetDetector.detect(raw, side: side))
         let (out, result) = Streaks.repair(raw, outline: outline, side: side)
         #expect(result.columns == [500])
+        #expect(result.gained == [500])
         #expect(result.light.isEmpty)
+        for y in [100, 400, 700, 1200] {
+            #expect(abs(Int(out.pixels[(y * 1000 + 500) * 3]) - Int(out.pixels[(y * 1000 + 498) * 3])) <= 1, "row \(y)")
+        }
+        #expect(out.pixels[(600 * 1000 + 700) * 3] == raw.pixels[(600 * 1000 + 700) * 3])
+    }
+
+    /// Columns read light by a wrong gain from the calibration, each by
+    /// its own share and per channel, at the edge of a dashed line ruled
+    /// along the feed: column 521 is the line's first. Dividing by the
+    /// gain brings the paper in those columns to the paper's level and
+    /// keeps the line as dark as it is printed, in every band, where
+    /// filling the columns in from their neighbors would lighten the line.
+    @Test(arguments: [Side.front, .back])
+    func aLineBesideALightColumnKeepsItsContrast(side: Side) throws {
+        let raw = ruledFrame(side: side, lines: [], dashed: [521...523], tint: [(520, [1.03, 1.05, 1.04]), (521, [1.04, 1.09, 1.08])])
+        let outline = try #require(SheetDetector.detect(raw, side: side))
+        let (out, result) = Streaks.repair(raw, outline: outline, side: side)
+        #expect(result.columns == [520, 521])
+        #expect(result.gained == [520, 521])
+        #expect(result.light == [520, 521])
+        #expect(abs((result.shares[521] ?? 0) - 0.09) < 0.01)
+        let top = side == .front ? 150 : 0
+        func value(_ x: Int, _ y: Int, _ c: Int) -> Int { Int(out.pixels[(y * 1000 + x) * 3 + c]) }
+        for band in 0..<9 {
+            // A row in the band where the line is printed, and one in its
+            // gap, both clear of the lines of text.
+            let line = top + 113 + 100 * band, gap = top + 175 + 100 * band
+            for c in 0..<3 {
+                #expect(abs(value(521, line, c) - 40) <= 1, "band \(band) channel \(c)")
+                #expect(abs(value(520, gap, c) - 232) <= 1 && abs(value(521, gap, c) - 232) <= 1, "band \(band) channel \(c)")
+            }
+        }
+        // Print crossing the columns (the lines of text) keeps its level.
+        #expect(abs(value(520, top + 300, 1) - 30) <= 1)
+        // The line's other columns are not touched.
+        #expect(out.pixels[((top + 113) * 1000 + 522) * 3] == raw.pixels[((top + 113) * 1000 + 522) * 3])
+    }
+
+    /// Dust that blocks most of the light leaves too little of the paper
+    /// in its column to divide by: it is filled in from its neighbors.
+    @Test func dustThatBlocksTheLightIsInterpolated() throws {
+        let raw = ruledFrame(side: .front, lines: [], dust: [(500...500, 0.5)])
+        let outline = try #require(SheetDetector.detect(raw, side: .front))
+        let (out, result) = Streaks.repair(raw, outline: outline, side: .front)
+        #expect(result.columns == [500])
+        #expect(result.gained.isEmpty)
+        #expect(result.interpolated == [500])
         for y in [100, 400, 700, 1200] {
             #expect(out.pixels[(y * 1000 + 500) * 3] == out.pixels[(y * 1000 + 498) * 3], "row \(y)")
         }
-        #expect(out.pixels[(600 * 1000 + 700) * 3] == raw.pixels[(600 * 1000 + 700) * 3])
     }
 
     @Test func aCleanFrameIsLeftAlone() throws {
