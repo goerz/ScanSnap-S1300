@@ -32,7 +32,7 @@ extension Schema {
         "image.threshold": "The fixed threshold, for binarize = \"fixed\".",
         "image.brightness": "Darker (positive) or lighter (negative) black and white.",
         "image.text_contrast": "Darker text and lines on gray and color pages; paper and pictures stay.",
-        "image.bleed_through": "Suppress print showing through from the other side. Not built yet.",
+        "image.bleed_through": "Paint over print showing through from the other side (duplex, pages mostly paper).",
         "image.despeckle": "Black-and-white specks smaller than this many pixels are removed; 0 keeps them.",
         "image.streaks": "Repair vertical streaks from dust on the scanner's glass.",
         "image.dust": "Find and paint over specks, for photo prints. Not built yet.",

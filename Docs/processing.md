@@ -38,25 +38,29 @@ Steps 5 and 6 are carried out in one resampling of the frame, so the page is int
 
 With `image.background = "auto"`, a page on neutral paper (white or grayish) has its paper flattened to pure white, including the paper's grain and most of what shows through from the other side, while pale colors stay. Tinted paper and pages without a plain paper background, such as a check with a pattern or a photograph, keep their tones. The decision is per page.
 
-## 8. Blank pages
+## 8. Show-through
+
+With `image.bleed_through`, print that shows through from the other side of a thin sheet is removed. The other side's continuous-tone page is mirrored the way that fits (left to right for a sheet turned over about its long side, top to bottom for its short side), allowing 0.5 mm of misregistration. A faint mark of this side is show-through when most of it lies on the other side's print, it is at most 0.6 as dark as that print, it is no larger than 25 mm square, and what surrounds it is paper; it is then brought to the paper's level, channel by channel, so that tinted paper keeps its tint. Only pages with paper on 80% of their area are treated. This is a simplified form of show-through cancellation (Sharma, IEEE Trans. Image Processing 10, 2001): instead of subtracting a scaled copy of the other side, it paints over the marks that copy explains.
+
+## 9. Blank pages
 
 Each page's ink is measured: marks of a dozen pixels or more, clearly darker than the paper, inside a margin of 0.3 in. On a back, marks that are the front's print showing through are left out. A page with less ink than `page.blank_threshold` counts as blank. Whether blank pages are left out is decided for the whole document when it is saved (`page.blank`): with the default, a stack whose backs are all blank is saved single-sided. A dropped page that held faint marks, such as a pencil note, is named in a warning.
 
-## 9. Color, gray, or black and white
+## 10. Color, gray, or black and white
 
 With `image.mode = "auto"`, each page is stored in the smallest form that keeps what is on it: color when it has colored content away from its edges, gray when it has shades between ink and paper (photographs, shaded boxes), and black and white otherwise. A page also stays gray when black and white would lose faint marks of its own, such as pencil notes; a fold's crease and marks showing through from the other side do not count.
 
 Black and white is decided by comparing each pixel with its surroundings (`image.binarize = "adaptive"`), which keeps faint print on uneven paper; `image.brightness` makes the result darker or lighter. With `image.text_contrast`, strokes on gray and color pages are darkened relative to the paper around them: wherever a closing of the page (its local maximum, then the local minimum of that, over a window of 2.5 mm) is at the paper's level, the pixel is part of a thin mark, and its brightness is set to the square of its share of that local paper. Large areas such as shaded boxes and photographs close to their own tone and are left alone. Gray and color pages then get `image.gamma`.
 
-## 10. Cleanup
+## 11. Cleanup
 
 On black-and-white pages, isolated specks smaller than `image.despeckle` pixels are removed. On every page, the shadow along the sheet's edges is painted over within `image.edge_fill`, as long as it touches the border and does not reach further into the page, so print close to the edge stays.
 
-## 11. Text
+## 12. Text
 
 Each kept page is read with Apple's Vision framework (`ocr.enabled`, `ocr.languages`, `ocr.pages`), in the background while the next sheets are processed. The recognized text and the position of every word are stored in the session folder. The text gives the name proposal its content (see [naming.md](naming.md)), and the saved PDF its text layer.
 
-## 12. The file
+## 13. The file
 
 The pages are written in page order: in a PDF, black-and-white pages compressed with CCITT Group 4 (about 50 KB per letter page at 300 dpi) and gray and color pages as JPEG (`output.pdf.quality`), each page at its own size and resolution. JPEG, PNG, and TIFF files are written with the settings of their sections. The file is written under a temporary name and moved into place, so an interrupted save never leaves a partial file under the final name.
 

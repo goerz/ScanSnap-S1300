@@ -78,6 +78,8 @@ public struct ProcessedSide: Sendable {
     public var faintMarks: Double? = nil
     /// What `image.text_contrast` did, or nil when it did not run.
     public var textContrast: TextContrast.Result? = nil
+    /// What `image.bleed_through` did, or nil when it did not run.
+    public var bleedThrough: BleedThrough.Result? = nil
 }
 
 /// The steps for one side: streaks, the edge band, sheet detection,
@@ -272,11 +274,27 @@ public struct PageProcessor: Sendable {
     /// cleanup. `other` is the other side's continuous-tone page, for
     /// telling show-through from marks of this side's own.
     public func finish(_ prepared: PreparedSide, other: RasterPage? = nil) -> ProcessedSide {
-        let tones = prepared.tones
+        var tones = prepared.tones
         // The output's tones: with the white point, where there is one.
-        let output = prepared.background?.whitePoint.map { Background.whitened(tones, white: $0) } ?? tones
+        var output = prepared.background?.whitePoint.map { Background.whitened(tones, white: $0) } ?? tones
         var details = prepared.details
+        // The blank test tells show-through apart by itself, on the page as it is.
         let measure = BlankDetector.measure(tones, other: other, backing: prepared.backing)
+        var bleedThrough: BleedThrough.Result?
+        if let image, image.bleedThrough {
+            if Self.paperLevel(prepared.background) == nil
+                || (prepared.background?.coverage ?? 0) < BleedThrough.minimumCoverage {
+                details.append(String(format: "bleed-through: paper covers %.0f%% of the page, too little",
+                                      (prepared.background?.coverage ?? 0) * 100))
+            } else if let other {
+                let cleaned = BleedThrough.suppress(tones: tones, output: output, other: other)
+                (tones, output, bleedThrough) = (cleaned.tones, cleaned.output, cleaned.result)
+                details.append(String(format: "bleed-through: %d marks of the other side painted over (%.3f%% of the page)",
+                                      cleaned.result.marks, cleaned.result.fraction * 100))
+            } else {
+                details.append("bleed-through: no other side")
+            }
+        }
         var final = output
         var mode: ColorMode.Decision?
         var cleanup: Cleanup.Result?
@@ -341,6 +359,7 @@ public struct PageProcessor: Sendable {
                              unchanged: prepared.identity && final.kind == original.kind && final.pixels == original.pixels)
         side.faintMarks = faintMarks
         side.textContrast = textContrast
+        side.bleedThrough = bleedThrough
         return side
     }
 

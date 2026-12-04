@@ -46,7 +46,7 @@ Paper sizes are names or custom sizes. The names are those of ScanSnap Manager: 
 
 ### Keys that are not built yet
 
-A few keys describe features that are planned but not built: `page.dewarp`, `image.depth`, `image.bleed_through`, and `image.dust`. They accept only their default, so a profile can state them, but any other value is refused with "not implemented yet". `--show-config` marks them.
+A few keys describe features that are planned but not built: `page.dewarp`, `image.depth`, and `image.dust`. They accept only their default, so a profile can state them, but any other value is refused with "not implemented yet". `--show-config` marks them.
 
 ## Top level
 
@@ -291,9 +291,13 @@ text_contrast = true
 
 ### `image.bleed_through`
 
-Default: `false`. Not built yet: only `false` is accepted.
+Default: `false`. `true` or `false`.
 
-Will suppress print showing through from the other side of thin paper, using the other side's image (duplex only).
+Removes print that shows through thin paper from the other side of the sheet. The other side's image is mirrored onto this one, and a faint mark here counts as show-through when most of it lies on the other side's print, it is at most 0.6 as dark as that print, and it stands on plain paper; such marks are painted over with the paper. Print of this side's own is darker than show-through and stays, also where it lies on top of the other side's print. Only pages that are mostly paper (80% of their area or more) are treated, so pictures and advertisements keep their pale details. It needs both sides (`scan.sides = "duplex"`). On ordinary white paper, `image.background` already removes mild show-through; this key is for thin paper and strong show-through. It changes the page before the color mode is decided, so a back with show-through comes out cleaner in black and white too.
+
+```toml
+bleed_through = true
+```
 
 ### `image.despeckle`
 
