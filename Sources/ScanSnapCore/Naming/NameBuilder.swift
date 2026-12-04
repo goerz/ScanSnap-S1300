@@ -15,9 +15,12 @@ public struct NameFields: Sendable, Equatable {
     public var kind: String?
     public var pages: Int
     public var profile: String
+    /// For `{folder_year}` in rules.
+    public var folderYear: Int?
 
     public init(documentDate: Date? = nil, scanDate: Date, title: String? = nil, sender: String? = nil,
-                kind: String? = nil, pages: Int, profile: String) {
+                kind: String? = nil, pages: Int, profile: String, folderYear: Int? = nil) {
+        self.folderYear = folderYear
         self.documentDate = documentDate
         self.scanDate = scanDate
         self.title = title
@@ -89,8 +92,8 @@ public struct NameBuilder: Sendable {
             switch part {
             case let .literal(text):
                 result += text
-            case let .field(field):
-                guard let value = value(field, fields, counter: counter) else { return nil }
+            case let .field(field, format):
+                guard let value = value(field, fields, counter: counter, format: format) else { return nil }
                 result += value
             }
         }
@@ -98,11 +101,12 @@ public struct NameBuilder: Sendable {
         return safe.isEmpty ? nil : safe
     }
 
-    func value(_ field: NameTemplate.Field, _ fields: NameFields, counter: Int?) -> String? {
+    func value(_ field: NameTemplate.Field, _ fields: NameFields, counter: Int?, format: String? = nil) -> String? {
         switch field {
-        case .date: strftime(convention?.dateFormat ?? settings.dateFormat, fields.documentDate ?? fields.scanDate)
-        case .scan_date: strftime(settings.dateFormat, fields.scanDate)
-        case .scan_time: strftime(settings.timeFormat, fields.scanDate)
+        case .date: strftime(format ?? convention?.dateFormat ?? settings.dateFormat, fields.documentDate ?? fields.scanDate)
+        case .scan_date: strftime(format ?? settings.dateFormat, fields.scanDate)
+        case .scan_time: strftime(format ?? settings.timeFormat, fields.scanDate)
+        case .folder_year: fields.folderYear.map(String.init)
         case .title: words(fields.title)
         case .sender: words(fields.sender)
         case .kind: words(fields.kind)
@@ -163,6 +167,9 @@ public struct NameBuilder: Sendable {
         seconds += time_t(offset)
         gmtime_r(&seconds, &parts)
         var buffer = [CChar](repeating: 0, count: 256)
+        // The process never calls setlocale, so the C library formats in
+        // the C locale: month and day names in English, whatever the
+        // system's language, and a name does not depend on it.
         let count = Darwin.strftime(&buffer, buffer.count, format, &parts)
         return Self.safeFileName(String(decoding: buffer[0..<count].map { UInt8(bitPattern: $0) }, as: UTF8.self), ascii: false)
     }

@@ -558,6 +558,8 @@ A template is text with fields in braces:
 | `{profile}` | The profile's name, or `default` |
 | `{n}` | A counter: the next free number from 1 (`photo_001`, `photo_002`) |
 
+A date field may carry its own strftime format after a colon, in every template: `{date:%Y-%m}`, or `{date}_Tax_Notice_{date:%Y}`. Without one, `name.date_format` (or `name.time_format`) applies. Month and day names (`%b`, `%B`) are in English, whatever the system's language. The naming rules of `names.toml` have one more field, `{folder_year}` ([naming.md](naming.md#rules)).
+
 ### `name.template`
 
 Default: `"{date}_{title}"`. A template with any of the fields.
@@ -676,6 +678,16 @@ The digits of a counter, both `{n}` in a template and the counter added when a n
 
 ```toml
 counter_digits = 2
+```
+
+### `name.rules`
+
+Default: `true`. `true` or `false`.
+
+Applies the naming rules of `names.toml` in the configuration directory (`~/.config/scansnap/names.toml`): phrases that identify a document, and the template such a document is named by. A rule that applies outranks a family, the folder's general form, and `name.template`; `OUTPUT` and `--name` outrank rules. The rules need `ocr.enabled`. They are described in [naming.md](naming.md#rules). With `false`, the profile ignores the file. `--show-config` ends with how many rules the file holds and how many can apply to the destination.
+
+```toml
+rules = false
 ```
 
 ## A complete example

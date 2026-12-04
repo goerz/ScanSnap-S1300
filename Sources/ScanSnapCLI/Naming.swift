@@ -43,6 +43,20 @@ final class Naming: @unchecked Sendable {
     let families: [NameFamily]
     let convention: NameConvention?
     let examples: [String]
+    /// The rules of names.toml that may apply to the destination, in the
+    /// file's order.
+    let rules: [NameRule]
+    /// `{folder_year}`: the year the destination's path names.
+    let folderYear: Int?
+
+    /// The rule that names the document, with the date its name takes and
+    /// the phrases found.
+    struct RuleMatch: Sendable {
+        var rule: NameRule
+        var date: DateCandidate?
+        var found: [String]
+        var needsModel: Bool { rule.template.fields.contains { !$0.isAlwaysKnown } }
+    }
 
     private let lock = NSLock()
     private var asked: NamingText?
@@ -52,14 +66,26 @@ final class Naming: @unchecked Sendable {
     /// it usable): the proposal no longer waits.
     private var settled = false
     private var recorded: String?
+    /// Whether the rules were tried on the text of the first pages (or there
+    /// are none), and the one that applied.
+    private var ruleDecided: Bool
+    private var ruleMatch: RuleMatch?
+    /// The pages the decision read: decided again at the end of the session
+    /// when more of the first three pages came.
+    private var rulePagesRead = 0
+    /// The rules were tried on all the pages they read.
+    private var ruleFinal = false
     private var onChange: (@Sendable () -> Void)?
 
     /// `extractor` nil: no model (recognition off, `name.extract` off, or
     /// the model unavailable, which `unavailable` says).
     init(settings: Settings, directory: URL, extractor: (any NameExtractor)?, unavailable: String? = nil,
-         console: Console) {
+         rules: NameRules = NameRules(), console: Console) {
         self.settings = settings
         self.directory = directory
+        self.rules = settings.name.rules ? rules.applicable(to: directory) : []
+        folderYear = NameRules.folderYear(directory)
+        ruleDecided = self.rules.isEmpty
         self.extractor = extractor
         self.console = console
         order = settings.scan.duplexOrder
@@ -78,6 +104,10 @@ final class Naming: @unchecked Sendable {
         examples = Array(stems.prefix(name.examples))
         if extractor == nil { settled = true }
         if let unavailable { console.detail("name: no extractor, \(unavailable)") }
+        if !rules.rules.isEmpty, settings.name.rules {
+            console.detail("name: \(self.rules.count) of \(rules.rules.count) rule\(rules.rules.count == 1 ? "" : "s") in "
+                + "\(NameRules.fileName) can apply to \(directory.path)")
+        }
         if name.follow {
             let where_ = read.folders.count > 1 ? "\(read.folders.count) folders" : directory.path
             let dominant = NameFamily.dominant(families, names: read.names.count)
@@ -148,7 +178,17 @@ final class Naming: @unchecked Sendable {
     /// text, nil while pending): once the text to name by is settled, or
     /// `final`, the extractor is asked, unless it was asked the same.
     func consider(_ pages: [(text: PageText?, blank: Bool)], final: Bool) {
-        guard let extractor, lock.withLock({ recorded == nil }) else { return }
+        guard lock.withLock({ recorded == nil }) else { return }
+        decideRule(pages, final: final)
+        // A rule whose name needs no words from the document is known now.
+        if let match = lock.withLock({ ruleMatch }), !match.needsModel {
+            settle()
+            return
+        }
+        guard let extractor else {
+            if final { settle() }
+            return
+        }
         guard let text = NamingText.select(pages, maxCharacters: Self.maxCharacters) else {
             if final { settle() }
             return
@@ -185,9 +225,58 @@ final class Naming: @unchecked Sendable {
 
     private func settle() {
         let change: (@Sendable () -> Void)? = lock.withLock {
-            guard !settled else { return nil }
+            guard !settled || !ruleDecided else { return nil }
             settled = true
+            ruleDecided = true
             return onChange
+        }
+        change?()
+    }
+
+    /// The pages the rules read: the first three that are not blank, with
+    /// their numbers. Nil while one of them is still being read, or while
+    /// fewer than three are known and more may come, unless the text known
+    /// is long enough to name the document by (then the rules are tried
+    /// on it, and again at the end).
+    static func rulePages(_ pages: [(text: PageText?, blank: Bool)], final: Bool) -> [(number: Int, text: PageText)]? {
+        var result: [(number: Int, text: PageText)] = []
+        for (index, page) in pages.enumerated() where !page.blank {
+            guard let text = page.text else { break }
+            result.append((index + 1, text))
+            if result.count == NamingText.maxPages { return result }
+        }
+        if final { return result }
+        let length = result.reduce(0) { $0 + $1.text.lines.reduce(0) { $0 + $1.text.count + 1 } }
+        return length >= NamingText.coverSheet ? result : nil
+    }
+
+    /// Tries the rules in order on the text of the first pages, once it is
+    /// known: the first that applies names the document.
+    private func decideRule(_ pages: [(text: PageText?, blank: Bool)], final: Bool) {
+        guard !rules.isEmpty, let used = Self.rulePages(pages, final: final) else { return }
+        // Decided once on the pages known, and again only when more came.
+        guard lock.withLock({ !ruleDecided || used.count > rulePagesRead }) else { return }
+        let text = used.flatMap { $0.text.lines.map(\.text) }.joined(separator: "\n")
+        let (rule, skipped) = NameRules(rules).choose(directory: directory, text: text)
+        for rule in skipped {
+            console.detail("name: rule \(rule.number) of \(NameRules.fileName) applies, but no folder on the path of "
+                + "\(directory.path) is named for a year, so it is skipped")
+        }
+        var match: RuleMatch?
+        if let rule, !used.isEmpty {
+            let dates = DateCandidate.find(used, calendar: calendar)
+            let found = rule.found(normalized: Array(NameRules.normalized(text).unicodeScalars))
+            match = RuleMatch(rule: rule, date: DateCandidate.ruleDate(dates, firstPage: used[0].number), found: found)
+            console.detail("name: rule \(rule.number) of \(NameRules.fileName) applies: "
+                + found.map { "\"\($0)\"" }.joined(separator: ", ") + " found")
+        }
+        let change: (@Sendable () -> Void)? = lock.withLock {
+            let changed = !ruleDecided || ruleMatch?.rule != match?.rule
+            ruleDecided = true
+            ruleMatch = match
+            rulePagesRead = used.count
+            ruleFinal = final || used.count == NamingText.maxPages
+            return changed ? onChange : nil
         }
         change?()
     }
@@ -197,8 +286,8 @@ final class Naming: @unchecked Sendable {
     /// the extractor if it was not asked about them, and waits for its
     /// answer.
     func settle(queue: ProcessingQueue?) async {
-        if lock.withLock({ recorded != nil || (settled && pending == nil) }) { return }
-        if let queue, extractor != nil {
+        if lock.withLock({ recorded != nil || (settled && ruleDecided && (rules.isEmpty || ruleFinal) && pending == nil) }) { return }
+        if let queue, extractor != nil || !rules.isEmpty {
             let entries = await queue.processed(order: order)
             var pages: [(text: PageText?, blank: Bool)] = []
             for entry in entries {
@@ -207,7 +296,10 @@ final class Naming: @unchecked Sendable {
                     continue
                 }
                 pages.append((await queue.text(for: entry), false))
-                if let text = NamingText.select(pages, maxCharacters: Self.maxCharacters), text.complete { break }
+                let textDone = extractor == nil
+                    || NamingText.select(pages, maxCharacters: Self.maxCharacters).map(\.complete) == true
+                let rulesDone = rules.isEmpty || pages.filter { !$0.blank }.count >= NamingText.maxPages
+                if textDone && rulesDone { break }
             }
             consider(pages, final: true)
         } else {
@@ -222,15 +314,53 @@ final class Naming: @unchecked Sendable {
     }
 
     /// Whether the proposal is known: no answer is expected, or it came.
-    var isSettled: Bool { lock.withLock { settled } }
+    var isSettled: Bool { lock.withLock { settled && ruleDecided } }
+
+    /// The name a rule gives: its template exactly as written, the date by
+    /// the fixed rule, and words from the extractor where the template
+    /// asks for them. Nil while those are pending, and when the extractor
+    /// gave none (the proposal goes on without the rule).
+    private func ruleProposal(_ match: RuleMatch, fields: NameFields, settled: Bool, answered: Answered?,
+                              scanDate: Date) -> Proposal? {
+        if match.needsModel, !settled { return nil }
+        var fields = fields
+        fields.documentDate = match.date?.date(calendar: calendar)
+        fields.folderYear = folderYear
+        if match.needsModel, let answered, let answer = answered.result.answer {
+            let resolved = answered.request.resolve(answer, scanDate: scanDate, calendar: calendar)
+            fields.title = resolved.title
+            fields.sender = resolved.sender
+            fields.kind = resolved.kind
+            fields = fields.checked(against: answered.request.text.text)
+        }
+        let builder = NameBuilder(settings: settings.name, timeZone: calendar.timeZone)
+        guard let stem = builder.render(match.rule.template, fields, counter: nil) else {
+            console.detail("name: rule \(match.rule.number) gives no name: the extractor gave no words for its template")
+            return nil
+        }
+        var note: String?
+        if match.date == nil, match.rule.template.fields.contains(.date) {
+            note = "date: \(calendar.isDateInToday(scanDate) ? "today" : "the scan date"), none found in the document"
+        }
+        let form = "by rule \(match.rule.number) of \(NameRules.fileName), \(match.rule.template)"
+            + (match.rule.folder.map { " in \($0)" } ?? "") + ": " + match.found.map { "\"\($0)\"" }.joined(separator: ", ")
+        return Proposal(stem: stem, template: match.rule.template, fields: fields, form: form, note: note)
+    }
 
     /// The proposal for `pages` pages first fed at `scanDate`; nil while the
     /// extractor's answer is pending.
     func proposal(pages: Int, scanDate: Date) -> Proposal? {
-        let (recorded, settled, answered) = lock.withLock { (self.recorded, self.settled, self.answered) }
+        let (recorded, settled, answered, ruleDecided, ruleMatch) = lock.withLock {
+            (self.recorded, self.settled, self.answered, self.ruleDecided, self.ruleMatch)
+        }
         var fields = NameFields(scanDate: scanDate, pages: pages, profile: settings.profileName)
         if let recorded {
             return Proposal(stem: recorded, template: nil, fields: fields, form: "recorded in the session folder")
+        }
+        guard ruleDecided else { return nil }
+        if let ruleMatch, let proposal = ruleProposal(ruleMatch, fields: fields, settled: settled, answered: answered,
+                                                      scanDate: scanDate) {
+            return proposal
         }
         guard settled else { return nil }
         var resolved: NamingRequest.Resolved?

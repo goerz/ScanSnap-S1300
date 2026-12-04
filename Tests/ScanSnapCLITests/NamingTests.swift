@@ -132,3 +132,108 @@ private func page(_ lines: [String]) -> PageText {
         #expect(none.proposal(pages: 1, scanDate: scanDate)?.isFallback == true)
     }
 }
+
+@Suite struct NamesByRules {
+    private func folder(_ path: String = "Bills", names: [String] = []) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "scansnap-rules-\(UUID().uuidString)/\(path)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        for name in names { try Data().write(to: url.appending(path: name)) }
+        return url
+    }
+
+    private func settings(_ values: [String: TOMLValue] = [:]) throws -> Settings {
+        try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]),
+                                     overrides: values.map { Override(path: $0.key, value: $0.value, option: "--set") }).settings
+    }
+
+    private let scanDate = ISO8601DateFormatter().date(from: "2026-12-03T15:00:00Z")!
+
+    private let rules = try! NameRules.parse("""
+        [[rule]]
+        match = ["Riverton Water", "Amount Due"]
+        template = "{date}_Water_Bill"
+
+        [[rule]]
+        match = ["Example Bank"]
+        template = "Example_Bank_{title}_{date:%Y}"
+
+        [[rule]]
+        match = ["Form 1099-INT"]
+        template = "1099-INT_{folder_year}"
+        """)
+
+    private let bill = page(["Riverton Water Authority", "Bill of November 28, 2026", "Amount Due $41.20",
+                             "Please pay by December 15, 2026. Questions? Call the office at any time during the week.",
+                             "Your water use this period was 4,100 gallons, about the same as in the same period last year.",
+                             "Thank you for paying on time. Payments can be made online, by mail, or at the office."])
+
+    @Test func aRuleNamesTheDocumentWithoutTheModel() async throws {
+        // The folder holds a series of another form: the rule outranks it.
+        let directory = try folder(names: ["Water_2026-11.pdf", "Water_2026-10.pdf", "Water_2026-09.pdf"])
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        let extractor = StandInExtractor(["title": "Water"])
+        let naming = Naming(settings: try settings(), directory: directory, extractor: extractor, rules: rules,
+                            console: Console(level: .quiet))
+        // A short first page waits for the next ones.
+        naming.consider([(page(["Riverton Water", "Amount Due"]), false)], final: false)
+        #expect(naming.proposal(pages: 1, scanDate: scanDate) == nil)
+        naming.consider([(bill, false)], final: false)
+        // Known as soon as a page of text is, and the model is not asked.
+        let proposal = try #require(naming.proposal(pages: 1, scanDate: scanDate))
+        #expect(proposal.stem == "2026-11-28_Water_Bill")
+        #expect(proposal.form == "by rule 1 of names.toml, {date}_Water_Bill: \"Riverton Water\", \"Amount Due\"")
+        await naming.settle(queue: nil)
+        #expect(extractor.asked.isEmpty)
+    }
+
+    @Test func aRuleWithWordsWaitsForTheModel() async throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        let extractor = StandInExtractor(["title": "Loan Statement", "date": "2026-11-30"])
+        let naming = Naming(settings: try settings(), directory: directory, extractor: extractor, rules: rules,
+                            console: Console(level: .quiet))
+        let text = page(["Example Bank", "Statement of October 31, 2026", "Loan account", "Balance $1,000.00",
+                         "Interest charged this period is listed below, with the payments received and their dates."])
+        naming.consider([(text, false)], final: true)
+        await naming.settle(queue: nil)
+        let proposal = try #require(naming.proposal(pages: 1, scanDate: scanDate))
+        // The date is the rule's (the first at the top), not the model's.
+        #expect(proposal.stem == "Example_Bank_Loan_Statement_2026")
+        #expect(extractor.asked.count == 1)
+    }
+
+    @Test func folderYearAndItsAbsence() async throws {
+        let text = page(["Form 1099-INT", "Interest Income for 2026"])
+        let year = try folder("Taxes/2026/Forms")
+        defer { try? FileManager.default.removeItem(at: year.deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()) }
+        let naming = Naming(settings: try settings(), directory: year, extractor: nil, rules: rules, console: Console(level: .quiet))
+        naming.consider([(text, false)], final: true)
+        #expect(naming.proposal(pages: 1, scanDate: scanDate)?.stem == "1099-INT_2026")
+
+        // Without a year on the path, the rule is skipped: the template applies.
+        let plain = try folder("Inbox")
+        defer { try? FileManager.default.removeItem(at: plain.deletingLastPathComponent()) }
+        let other = Naming(settings: try settings(["name.template": .string("{date}_{profile}")]), directory: plain,
+                           extractor: nil, rules: rules, console: Console(level: .quiet))
+        other.consider([(text, false)], final: true)
+        #expect(other.proposal(pages: 1, scanDate: scanDate)?.stem == "2026-12-03_default")
+    }
+
+    @Test func rulesCanBeTurnedOff() async throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        let naming = Naming(settings: try settings(["name.rules": .bool(false), "name.template": .string("{scan_date}_{profile}")]),
+                            directory: directory, extractor: nil, rules: rules, console: Console(level: .quiet))
+        naming.consider([(bill, false)], final: true)
+        #expect(naming.proposal(pages: 1, scanDate: scanDate)?.stem == "2026-12-03_default")
+    }
+
+    @Test func showConfigCountsTheRules() throws {
+        let settings = try settings()
+        let directory = URL(filePath: "/tmp/somewhere")
+        #expect(ScanSnapCommand.rulesSummary(rules, settings: settings, directory: directory)
+            == "# names.toml: 3 rules, 3 of them can apply to /tmp/somewhere\n")
+        #expect(ScanSnapCommand.rulesSummary(NameRules(), settings: settings, directory: directory) == "# names.toml: no rules\n")
+    }
+}

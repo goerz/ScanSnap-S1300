@@ -58,6 +58,7 @@ extension Schema {
         "name.template": "The form of a name where the destination has no convention of its own.",
         "name.follow": "Name files like those already in the destination.",
         "name.fallback": "The name when the document gives nothing to name it by.",
+        "name.rules": "Apply the naming rules of names.toml in the configuration directory.",
         "name.extract": "Read the title, sender, kind, and date with the on-device language model.",
         "name.examples": "How many of the destination's newest names the model sees as examples of wording.",
         "name.instructions": "Your own guidance for the model, such as the language of titles.",

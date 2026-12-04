@@ -4,14 +4,45 @@ When a session ends, `scansnap` proposes a name for the document and prints it a
 
 The form is chosen in this order, and the first that applies wins:
 
-1. **A family of names**, if the folder holds little else.
-2. **The folder's general form**, if most of its names share one.
-3. **The template**, `name.template`.
-4. **The fallback**, `name.fallback`, when the document gives nothing to name it by.
+1. **A rule** of yours, from `names.toml`, if the document's text holds its phrases.
+2. **A family of names**, if the folder holds little else.
+3. **The folder's general form**, if most of its names share one.
+4. **The template**, `name.template`.
+5. **The fallback**, `name.fallback`, when the document gives nothing to name it by.
 
 With `-v`, a line beginning `name:` says which of these applied and why.
 
 All examples on this page are invented.
+
+## Rules
+
+Rules are your own word on what a document is called. They live in one file, `~/.config/scansnap/names.toml` (next to the profiles), which is read on every run and applies whatever the profile, since what a document is called does not depend on how it was scanned:
+
+```toml
+# ~/.config/scansnap/names.toml
+[[rule]]
+match = ["Riverton Water", "Amount Due"]
+template = "{date}_Water_Bill"
+
+[[rule]]
+in = "~/Documents/Taxes"
+match = ["Form 1099-INT", "Example Bank"]
+template = "1099-INT_{folder_year}_Example_Bank"
+
+[[rule]]
+match = ["Example Bank", "Statement Period"]
+template = "Example_Bank_Statement_{date:%Y-%m}"
+```
+
+A rule applies when every phrase in `match` occurs in the recognized text of the document's first three pages. Case, accents (`ü` and `u` are the same, as are `ß` and `ss`), line breaks, spacing, and punctuation do not count, and neither do word boundaries: "Water Bill" is found in "Tidewater Billing". Since recognition makes mistakes, one wrong, missing, or extra character is allowed for every eight letters and digits of a phrase: a phrase of up to seven must match exactly, "Riverton Water Authority" (22) may have two wrong. Phrases are plain text, not patterns. Only the new document's text is compared; the names in the folder play no part.
+
+`in` limits a rule to a folder and the folders below it, so the same document can be named differently in different places. The path may start with `~`, and a `*` stands for one folder name or a part of one: `~/Documents/Taxes/*/Receipts` is that folder under every year. Case counts as written. Without `in`, a rule applies everywhere.
+
+Rules are tried in the order written, and the first that applies wins, so a rule with `in` goes before the general rule it is an exception to. Its template is used exactly as written. It takes the fields of `name.template`, a date field may carry its own format (`{date:%Y-%m}`), and rules have `{folder_year}` in addition: the year named by the destination folder or its nearest parent whose whole name is a year. In a tree with one folder per year, that is usually the year a name should carry (a tax form for 2026 arrives in January 2027). A rule with `{folder_year}` where no folder on the path is named for a year is skipped, and the next rule is tried.
+
+The date of a rule's name is picked by a fixed rule, not by the language model: the first date in the upper third of the first page, else the first date found, else the scan date. A rule whose template needs only dates and fixed text therefore works without the model, gives the same name every time, and is known as soon as the first page's text is. A template with `{title}`, `{sender}`, or `{kind}` waits for the model as any other.
+
+An unknown key in a rule, an empty `match`, a phrase without letters or digits, or an unknown field in a template is an error at start. With `-v`, a `name:` line says which rule applied and which phrases were found, and `--show-config` says how many rules the file holds and how many can apply to the destination. `name.rules = false` in a profile turns rules off, and `OUTPUT` or `--name` outrank them for one run.
 
 ## Families
 

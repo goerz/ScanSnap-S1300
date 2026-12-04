@@ -1,0 +1,584 @@
+{
+ "about": "Synthetic cases for the name rules (names.toml). The comparison key of a phrase or text: compatibility decomposition, lower case, combining marks dropped, sharp s as ss, then letters and digits only. A phrase is found if some stretch of the text's key is within k edits of the phrase's key (a character replaced, missing, or added), with k = length of the phrase's key divided by 8, rounded down.",
+ "home": "/Users/example",
+ "match": [
+  {
+   "phrase": "Amount Due",
+   "text": "AMOUNT DUE: $41.20",
+   "found": true,
+   "key_length": 9,
+   "note": "case and punctuation are ignored"
+  },
+  {
+   "phrase": "Statement Period",
+   "text": "Statement\nPeriod 03/01/2026 to 03/31/2026",
+   "found": true,
+   "key_length": 15,
+   "note": "a line break inside the phrase"
+  },
+  {
+   "phrase": "Statement Period",
+   "text": "S t a t e m e n t   P e r i o d",
+   "found": true,
+   "key_length": 15,
+   "note": "spacing is ignored"
+  },
+  {
+   "phrase": "Form 1099-INT",
+   "text": "Form 1099 INT Interest Income",
+   "found": true,
+   "key_length": 11,
+   "note": "a hyphen in the phrase, a space in the text"
+  },
+  {
+   "phrase": "Form 1099-INT",
+   "text": "FORM1099INT",
+   "found": true,
+   "key_length": 11,
+   "note": "no spaces in the text"
+  },
+  {
+   "phrase": "Gebührenbescheid",
+   "text": "GEBUHRENBESCHEID Nr. 12",
+   "found": true,
+   "key_length": 16,
+   "note": "an umlaut and its base letter are the same"
+  },
+  {
+   "phrase": "Gebuhrenbescheid",
+   "text": "Gebührenbescheid Nr. 12",
+   "found": true,
+   "key_length": 16,
+   "note": "the same the other way round"
+  },
+  {
+   "phrase": "Hauptstraße",
+   "text": "Hauptstrasse 5",
+   "found": true,
+   "key_length": 12,
+   "note": "sharp s and ss are the same"
+  },
+  {
+   "phrase": "Café Lumière",
+   "text": "CAFE LUMIERE",
+   "found": true,
+   "key_length": 11,
+   "note": "accents are ignored"
+  },
+  {
+   "phrase": "Office",
+   "text": "the oﬃce is closed",
+   "found": true,
+   "key_length": 6,
+   "note": "a ligature in the text is its letters"
+  },
+  {
+   "phrase": "Riverton Water Authority",
+   "text": "Riverlon Water Authorily",
+   "found": true,
+   "key_length": 22,
+   "note": "22 letters allow two wrong characters"
+  },
+  {
+   "phrase": "Riverton Water Authority",
+   "text": "Riverlon Waler Authorily",
+   "found": false,
+   "key_length": 22,
+   "note": "three wrong characters are one too many"
+  },
+  {
+   "phrase": "Statement Period",
+   "text": "Statment Period",
+   "found": true,
+   "key_length": 15,
+   "note": "15 letters allow one error, here a missing character"
+  },
+  {
+   "phrase": "Statement Period",
+   "text": "Statemment Period",
+   "found": true,
+   "key_length": 15,
+   "note": "an added character is one error"
+  },
+  {
+   "phrase": "Statement Period",
+   "text": "Statment Perod",
+   "found": false,
+   "key_length": 15,
+   "note": "two errors in 15 letters"
+  },
+  {
+   "phrase": "Escrow 24",
+   "text": "Escrcw 24",
+   "found": true,
+   "key_length": 8,
+   "note": "eight letters and digits allow one error"
+  },
+  {
+   "phrase": "Invoice",
+   "text": "Invoicc 4471",
+   "found": false,
+   "key_length": 7,
+   "note": "seven letters must match exactly"
+  },
+  {
+   "phrase": "Invoice",
+   "text": "INVOICE 4471",
+   "found": true,
+   "key_length": 7,
+   "note": "and do, whatever the case"
+  },
+  {
+   "phrase": "1099-INT",
+   "text": "Form 1099-1NT",
+   "found": false,
+   "key_length": 7,
+   "note": "seven letters and digits must match exactly"
+  },
+  {
+   "phrase": "Water Bill",
+   "text": "Tidewater Billing Services",
+   "found": true,
+   "key_length": 9,
+   "note": "no word boundaries: spacing in recognized text is unreliable, so a phrase is found inside longer words too"
+  },
+  {
+   "phrase": "Amount Due",
+   "text": "",
+   "found": false,
+   "key_length": 9,
+   "note": "no text"
+  },
+  {
+   "phrase": "Amount Due",
+   "text": "Balance forward",
+   "found": false,
+   "key_length": 9,
+   "note": "not there"
+  }
+ ],
+ "in": [
+  {
+   "in": "/Volumes/Archive/Taxes",
+   "folder": "/Volumes/Archive/Taxes",
+   "applies": true,
+   "note": "the folder itself"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes",
+   "folder": "/Volumes/Archive/Taxes/2026/Forms",
+   "applies": true,
+   "note": "a folder below it"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes/",
+   "folder": "/Volumes/Archive/Taxes/2026",
+   "applies": true,
+   "note": "a trailing slash changes nothing"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes",
+   "folder": "/Volumes/Archive/Taxes2",
+   "applies": false,
+   "note": "a name that only begins the same"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes",
+   "folder": "/Volumes/Archive",
+   "applies": false,
+   "note": "the parent"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes",
+   "folder": "/Volumes/Other/Taxes",
+   "applies": false,
+   "note": "another tree"
+  },
+  {
+   "in": "~/Documents/House",
+   "folder": "/Users/example/Documents/House/Mortgage",
+   "applies": true,
+   "note": "the home folder is written as ~"
+  },
+  {
+   "in": "~/Documents/House",
+   "folder": "/Users/other/Documents/House",
+   "applies": false,
+   "note": "another home"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes/*/Receipts",
+   "folder": "/Volumes/Archive/Taxes/2026/Receipts",
+   "applies": true,
+   "note": "the star is one folder name"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes/*/Receipts",
+   "folder": "/Volumes/Archive/Taxes/2025/Receipts/Medical",
+   "applies": true,
+   "note": "below a folder the pattern names"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes/*/Receipts",
+   "folder": "/Volumes/Archive/Taxes/Receipts",
+   "applies": false,
+   "note": "the star is not zero names"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes/*/Receipts",
+   "folder": "/Volumes/Archive/Taxes/2026/Old/Receipts",
+   "applies": false,
+   "note": "the star is not two names"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes/*/Receipts",
+   "folder": "/Volumes/Archive/Taxes/2026/Forms",
+   "applies": false,
+   "note": "another folder under the year"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes/20*",
+   "folder": "/Volumes/Archive/Taxes/2026",
+   "applies": true,
+   "note": "a star as part of a name"
+  },
+  {
+   "in": "/Volumes/Archive/Taxes/20*",
+   "folder": "/Volumes/Archive/Taxes/1999",
+   "applies": false,
+   "note": "that part must fit"
+  }
+ ],
+ "folder_year": [
+  {
+   "folder": "/Volumes/Archive/Taxes/2026",
+   "year": 2026,
+   "note": "the folder itself"
+  },
+  {
+   "folder": "/Volumes/Archive/Taxes/2026/Forms/Bank",
+   "year": 2026,
+   "note": "a parent"
+  },
+  {
+   "folder": "/Volumes/Archive/2019/Taxes/2026/Forms",
+   "year": 2026,
+   "note": "the nearest one"
+  },
+  {
+   "folder": "/Volumes/Archive/Taxes/2026 Forms",
+   "year": null,
+   "note": "the whole name must be the year"
+  },
+  {
+   "folder": "/Volumes/Archive/Taxes/1899",
+   "year": null,
+   "note": "years are 1900 to 2099"
+  },
+  {
+   "folder": "/Users/example/Documents/House/Mortgage",
+   "year": null,
+   "note": "no year on the path"
+  }
+ ],
+ "rules": [
+  {
+   "rules": [
+    {
+     "match": [
+      "Riverton Water",
+      "Amount Due"
+     ],
+     "template": "{date}_Water_Bill"
+    },
+    {
+     "match": [
+      "Example Bank",
+      "Statement Period"
+     ],
+     "template": "Example_Bank_Statement_{date:%Y-%m}"
+    }
+   ],
+   "pages": [
+    "Riverton Water Authority",
+    "Account 00-0000",
+    "Amount Due $41.20"
+   ],
+   "folder": "/Users/example/Documents/Scans",
+   "date": "2026-03-14",
+   "rule": 1,
+   "name": "2026-03-14_Water_Bill",
+   "note": "all phrases found"
+  },
+  {
+   "rules": [
+    {
+     "match": [
+      "Riverton Water",
+      "Amount Due"
+     ],
+     "template": "{date}_Water_Bill"
+    },
+    {
+     "match": [
+      "Example Bank",
+      "Statement Period"
+     ],
+     "template": "Example_Bank_Statement_{date:%Y-%m}"
+    }
+   ],
+   "pages": [
+    "Riverton Water Authority",
+    "Thank you for your payment"
+   ],
+   "folder": "/Users/example/Documents/Scans",
+   "date": "2026-03-14",
+   "rule": null,
+   "name": null,
+   "note": "one phrase of the rule is missing"
+  },
+  {
+   "rules": [
+    {
+     "match": [
+      "Riverton Water",
+      "Amount Due"
+     ],
+     "template": "{date}_Water_Bill"
+    },
+    {
+     "match": [
+      "Example Bank",
+      "Statement Period"
+     ],
+     "template": "Example_Bank_Statement_{date:%Y-%m}"
+    }
+   ],
+   "pages": [
+    "Example Bank\nStatement Period 03/01/2026 to 03/31/2026"
+   ],
+   "folder": "/Users/example/Documents/Scans",
+   "date": "2026-03-31",
+   "rule": 2,
+   "name": "Example_Bank_Statement_2026-03",
+   "note": "a date field with its own format"
+  },
+  {
+   "rules": [
+    {
+     "match": [
+      "Notice of Assessment"
+     ],
+     "template": "{date}_Tax_Notice_{date:%Y}"
+    }
+   ],
+   "pages": [
+    "City of Riverton\nNotice of Assessment"
+   ],
+   "folder": "/Users/example/Documents/House",
+   "date": "2026-02-01",
+   "rule": 1,
+   "name": "2026-02-01_Tax_Notice_2026",
+   "note": "two date fields, one with a format"
+  },
+  {
+   "rules": [
+    {
+     "in": "/Volumes/Archive/Taxes",
+     "match": [
+      "Form 1099-INT",
+      "Example Bank"
+     ],
+     "template": "1099-INT_{folder_year}_Example_Bank"
+    },
+    {
+     "match": [
+      "Form 1099-INT",
+      "Example Bank"
+     ],
+     "template": "{date}_Example_Bank_1099-INT"
+    }
+   ],
+   "pages": [
+    "Example Bank, N.A.\nForm 1099-INT Interest Income"
+   ],
+   "folder": "/Volumes/Archive/Taxes/2026/Forms",
+   "date": "2027-01-20",
+   "rule": 1,
+   "name": "1099-INT_2026_Example_Bank",
+   "note": "the folder's year, not the year of the date"
+  },
+  {
+   "rules": [
+    {
+     "in": "/Volumes/Archive/Taxes",
+     "match": [
+      "Form 1099-INT",
+      "Example Bank"
+     ],
+     "template": "1099-INT_{folder_year}_Example_Bank"
+    },
+    {
+     "match": [
+      "Form 1099-INT",
+      "Example Bank"
+     ],
+     "template": "{date}_Example_Bank_1099-INT"
+    }
+   ],
+   "pages": [
+    "Example Bank, N.A.\nForm 1099-INT Interest Income"
+   ],
+   "folder": "/Users/example/Documents/Scans",
+   "date": "2027-01-20",
+   "rule": 2,
+   "name": "2027-01-20_Example_Bank_1099-INT",
+   "note": "outside the folder of rule 1 the general rule applies"
+  },
+  {
+   "rules": [
+    {
+     "match": [
+      "Form 1099-INT",
+      "Example Bank"
+     ],
+     "template": "{date}_Example_Bank_1099-INT"
+    },
+    {
+     "in": "/Volumes/Archive/Taxes",
+     "match": [
+      "Form 1099-INT",
+      "Example Bank"
+     ],
+     "template": "1099-INT_{folder_year}_Example_Bank"
+    }
+   ],
+   "pages": [
+    "Example Bank, N.A.\nForm 1099-INT Interest Income"
+   ],
+   "folder": "/Volumes/Archive/Taxes/2026/Forms",
+   "date": "2027-01-20",
+   "rule": 1,
+   "name": "2027-01-20_Example_Bank_1099-INT",
+   "note": "the first rule that applies wins, so the exception must come first"
+  },
+  {
+   "rules": [
+    {
+     "in": "/Volumes/Archive/Taxes",
+     "match": [
+      "Form 1099-INT",
+      "Example Bank"
+     ],
+     "template": "1099-INT_{folder_year}_Example_Bank"
+    },
+    {
+     "match": [
+      "Form 1099-INT",
+      "Example Bank"
+     ],
+     "template": "{date}_Example_Bank_1099-INT"
+    }
+   ],
+   "pages": [
+    "Example Bank, N.A.\nForm 1099-INT Interest Income"
+   ],
+   "folder": "/Volumes/Archive/Taxes/Unsorted",
+   "date": "2027-01-20",
+   "rule": 2,
+   "name": "2027-01-20_Example_Bank_1099-INT",
+   "note": "no year on the path: the rule with {folder_year} is skipped"
+  },
+  {
+   "rules": [
+    {
+     "in": "/Volumes/Archive/Taxes",
+     "match": [
+      "Form 1099-INT",
+      "Example Bank"
+     ],
+     "template": "1099-INT_{folder_year}_Example_Bank"
+    }
+   ],
+   "pages": [
+    "Example Bank, N.A.\nForm 1099-INT Interest Income"
+   ],
+   "folder": "/Volumes/Archive/Taxes/Unsorted",
+   "date": "2027-01-20",
+   "rule": null,
+   "name": null,
+   "note": "skipped, and no other rule"
+  },
+  {
+   "rules": [
+    {
+     "match": [
+      "Example Bank",
+      "Statement Period"
+     ],
+     "template": "Example_Bank_Statement_{date:%Y-%m}"
+    },
+    {
+     "match": [
+      "Riverton Water",
+      "Amount Due"
+     ],
+     "template": "{date}_Water_Bill"
+    }
+   ],
+   "pages": [
+    "Cover sheet",
+    "Page two",
+    "Example Bank\nStatement Period",
+    "Riverton Water Amount Due"
+   ],
+   "folder": "/Users/example/Documents/Scans",
+   "date": "2026-03-31",
+   "rule": 1,
+   "name": "Example_Bank_Statement_2026-03",
+   "note": "page 3 counts, page 4 does not"
+  },
+  {
+   "rules": [
+    {
+     "match": [
+      "Riverton Water",
+      "Amount Due"
+     ],
+     "template": "{date}_Water_Bill"
+    }
+   ],
+   "pages": [
+    "Cover sheet",
+    "Page two",
+    "Page three",
+    "Riverton Water Amount Due"
+   ],
+   "folder": "/Users/example/Documents/Scans",
+   "date": "2026-03-14",
+   "rule": null,
+   "name": null,
+   "note": "the phrases are on page 4 only"
+  },
+  {
+   "rules": [
+    {
+     "match": [
+      "Riverton Water",
+      "Amount Due"
+     ],
+     "template": "{date}_Water_Bill"
+    }
+   ],
+   "pages": [
+    "Riverton Water",
+    "Amount Due"
+   ],
+   "folder": "/Users/example/Documents/Scans",
+   "date": "2026-03-14",
+   "rule": 1,
+   "name": "2026-03-14_Water_Bill",
+   "note": "the phrases may be on different pages"
+  }
+ ]
+}

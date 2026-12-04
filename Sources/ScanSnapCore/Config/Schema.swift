@@ -50,8 +50,9 @@ public enum SettingKind: Sendable {
         case .languages: return "\"auto\" or a list of BCP 47 tags such as [\"en-US\", \"de-DE\"]"
         case .keepRaw: return "\"always\", \"never\", or a duration such as \"12h\", \"30d\", \"2w\""
         case let .template(alwaysKnown):
-            let fields = NameTemplate.Field.allCases.filter { !alwaysKnown || $0.isAlwaysKnown }
+            let fields = NameTemplate.Field.profileFields.filter { !alwaysKnown || $0.isAlwaysKnown }
             return "a template using " + fields.map { "{\($0.rawValue)}" }.joined(separator: ", ")
+                + "; a date field may carry a format, as in {date:%Y-%m}"
         case .separator: return "a string without \"/\""
         }
     }
@@ -296,6 +297,7 @@ public enum Schema {
         key("name.max_words", .integer(1...Int64.max), .integer(6)),
         key("name.ascii", .bool, .bool(true)),
         key("name.counter_digits", .integer(1...9), .integer(3)),
+        key("name.rules", .bool, .bool(true)),
     ]
 
     public static let byPath: [String: SettingKey] = Dictionary(uniqueKeysWithValues: keys.map { ($0.path, $0) })

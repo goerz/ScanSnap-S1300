@@ -143,6 +143,8 @@ public struct Settings: Equatable, Sendable {
         public var maxWords: Int
         public var ascii: Bool
         public var counterDigits: Int
+        /// Apply the rules of names.toml.
+        public var rules: Bool = true
     }
 
     public var description: String
@@ -259,7 +261,8 @@ public struct Settings: Equatable, Sendable {
             separator: str("name.separator"),
             maxWords: int("name.max_words"),
             ascii: bool("name.ascii"),
-            counterDigits: int("name.counter_digits")
+            counterDigits: int("name.counter_digits"),
+            rules: bool("name.rules")
         )
     }
 }

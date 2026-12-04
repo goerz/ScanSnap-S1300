@@ -262,8 +262,12 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                     Thread.detachNewThread { model.prewarm() }
                 }
             }
+            // Rules read the recognized text, and a template given for this
+            // run (--name) outranks them.
+            let templateGiven = if case .commandLine = resolved.entries["name.template"]?.source { true } else { false }
+            let rules = settings.ocr.enabled && !templateGiven ? try Self.loadRules(store: store) : NameRules()
             finisher.naming = Naming(settings: settings, directory: SaveTarget.outputDirectory(settings, workingDirectory: cwd),
-                                     extractor: extractor, unavailable: unavailable, console: console)
+                                     extractor: extractor, unavailable: unavailable, rules: rules, console: console)
         }
 
         if let reprocess {
@@ -636,11 +640,33 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             return nil
         }
         let resolved = try resolveSettings(store: store)
+        // An error in names.toml stops every run, as one in a profile does.
+        let rules = try Self.loadRules(store: store)
         if showConfig {
             stdout.write(resolved.renderTOML())
+            stdout.write(Self.rulesSummary(rules, settings: resolved.settings,
+                                           directory: SaveTarget.outputDirectory(resolved.settings,
+                                                                                 workingDirectory: store.workingDirectory)))
             return nil
         }
         return resolved
+    }
+
+    /// The rules of names.toml in the configuration directory.
+    static func loadRules(store: ProfileStore) throws(ExitError) -> NameRules {
+        do {
+            return try NameRules.load(NameRules.url(configDirectory: store.configDirectory))
+        } catch {
+            throw ExitError(.usage, error.message)
+        }
+    }
+
+    /// The line `--show-config` ends with.
+    static func rulesSummary(_ rules: NameRules, settings: Settings, directory: URL) -> String {
+        guard !rules.rules.isEmpty else { return "# \(NameRules.fileName): no rules\n" }
+        let count = "\(rules.rules.count) rule\(rules.rules.count == 1 ? "" : "s")"
+        guard settings.name.rules else { return "# \(NameRules.fileName): \(count), off (name.rules = false)\n" }
+        return "# \(NameRules.fileName): \(count), \(rules.applicable(to: directory).count) of them can apply to \(directory.path)\n"
     }
 }
 

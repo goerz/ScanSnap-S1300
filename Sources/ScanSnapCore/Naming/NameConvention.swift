@@ -229,11 +229,11 @@ public struct NameConvention: Equatable, Sendable {
             switch part {
             case let .literal(text):
                 pattern += NSRegularExpression.escapedPattern(for: text)
-            case let .field(field):
+            case let .field(field, format):
                 switch field {
-                case .date, .scan_date: pattern += strftimePattern(dateFormat)
-                case .scan_time: pattern += strftimePattern(timeFormat)
-                case .pages, .n: pattern += #"\d+"#
+                case .date, .scan_date: pattern += strftimePattern(format ?? dateFormat)
+                case .scan_time: pattern += strftimePattern(format ?? timeFormat)
+                case .pages, .n, .folder_year: pattern += #"\d+"#
                 case .title, .sender, .kind, .profile: pattern += ".+?"
                 }
             }
