@@ -131,6 +131,15 @@ public struct NameBuilder: Sendable {
         guard !words.isEmpty else { return nil }
         let separator = convention?.wordSeparator ?? settings.separator
         func capitalized(_ word: String) -> String { word.prefix(1).uppercased() + word.dropFirst() }
+        // A field of two or more words all in capitals (a heading printed
+        // so) is not a run of acronyms: where words are capitalized, it
+        // becomes "Spring Sale". One word in capitals among others stays.
+        let shouting = words.count >= 2 && words.allSatisfy { word in
+            word.contains(where: \.isLetter) && word == word.uppercased()
+        }
+        if shouting, convention?.capitalization == .title || (convention?.capitalization == nil && separator.isEmpty) {
+            words = words.map { $0.lowercased() }
+        }
         switch convention?.capitalization {
         case .lower?: words = words.map { $0.lowercased() }
         case .upper?: words = words.map { $0.uppercased() }

@@ -86,6 +86,14 @@ private func day(_ text: String) -> Date {
                                    wordSeparator: "_", capitalization: .title)
         let builder = NameBuilder(settings: try settings(), timeZone: utc, convention: first)
         #expect(builder.proposal(fields) == ("2026-10-20_Request_for_Information_from_the_IRS", .folder))
+        // A title printed in capitals is capitalized; an acronym among other words stays.
+        var shouted = fields
+        shouted.title = "SPRING SALE"
+        #expect(builder.proposal(shouted).name == "2026-10-20_Spring_Sale")
+        shouted.title = "IRS notice"
+        #expect(builder.proposal(shouted).name == "2026-10-20_IRS_Notice")
+        shouted.title = "IRS"
+        #expect(builder.proposal(shouted).name == "2026-10-20_IRS")
         #expect(first.describe(example: day("2026-12-03"), builder: builder)
             == "date first as 2026-12-03, date joined by _, words joined by _, words capitalized")
 
@@ -99,6 +107,8 @@ private func day(_ text: String) -> Date {
         let camel = NameConvention(names: 6, datePosition: NameConvention.DatePosition.none, wordSeparator: "")
         #expect(NameBuilder(settings: try settings(["name.max_words": .integer(2)]), timeZone: utc, convention: camel)
             .proposal(water) == ("WaterBill", .folder))
+        let loud = NameFields(scanDate: day("2026-12-03"), title: "WATER BILL", pages: 1, profile: "default")
+        #expect(NameBuilder(settings: try settings(), timeZone: utc, convention: camel).proposal(loud).name == "WaterBill")
     }
 
     @Test func whatTheFolderLeavesOpenComesFromTheProfile() throws {
