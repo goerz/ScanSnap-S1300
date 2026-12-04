@@ -145,6 +145,60 @@ public struct Saver: Sendable {
         return written.map(\.final)
     }
 
+    /// Adds the text of the pages to files `save` wrote from `plan`: each
+    /// PDF is written again with its text layer and replaces the file
+    /// without text in one step, and with `ocr.sidecar`, the text goes to a
+    /// file of the same name next to it. `texts` holds one entry per page,
+    /// nil where a page has no text. Returns the sidecar files written.
+    public func addText(_ texts: [PageText?], pages: [(url: URL, resolution: Int)], plan: OutputPlan,
+                        metadata: PDFMetadata?, session: String? = nil) throws(SaveError) -> [URL] {
+        guard texts.count == pages.count else {
+            throw SaveError(message: "text for \(texts.count) pages, not \(pages.count)")
+        }
+        var sidecars: [URL] = []
+        for file in plan.files {
+            let slice = Array(texts[file.pages])
+            let directory = file.url.deletingLastPathComponent()
+            if plan.format == .pdf, slice.contains(where: { $0.map { !$0.isEmpty } ?? false }) {
+                let temporary = directory.appending(path: ".\(file.url.lastPathComponent).scansnap-\(getpid())")
+                do throws(SaveError) {
+                    try writePDF(Array(pages[file.pages]), to: temporary, metadata: metadata, session: session, texts: slice)
+                    // The file is this tool's own, just written: it is replaced
+                    // whatever `output.overwrite` says.
+                    guard rename(temporary.path, file.url.path) == 0 else {
+                        throw SaveError(message: "cannot replace \(file.url.path): \(String(cString: strerror(errno)))",
+                                        kind: .destination)
+                    }
+                } catch {
+                    try? FileManager.default.removeItem(at: temporary)
+                    throw error
+                }
+            }
+            let sidecar: (ext: String, text: String)? = switch settings.ocr.sidecar {
+            case .off: nil
+            case .txt: ("txt", TextSidecar.plain(slice))
+            case .md: ("md", TextSidecar.markdown(slice))
+            }
+            if let sidecar {
+                let url = file.url.deletingPathExtension().appendingPathExtension(sidecar.ext)
+                let temporary = directory.appending(path: ".\(url.lastPathComponent).scansnap-\(getpid())")
+                do {
+                    try Data(sidecar.text.utf8).write(to: temporary)
+                } catch {
+                    throw SaveError(message: "cannot write \(url.path): \(error.localizedDescription)", kind: .destination)
+                }
+                do throws(SaveError) {
+                    try move(temporary, to: url)
+                } catch {
+                    try? FileManager.default.removeItem(at: temporary)
+                    throw error
+                }
+                sidecars.append(url)
+            }
+        }
+        return sidecars
+    }
+
     private func load(_ page: (url: URL, resolution: Int)) throws(SaveError) -> RasterPage {
         do {
             return prepare(try RasterPage.readPPM(page.url, resolution: page.resolution))
@@ -154,12 +208,13 @@ public struct Saver: Sendable {
     }
 
     private func writePDF(_ pages: [(url: URL, resolution: Int)], to url: URL, metadata: PDFMetadata?,
-                          session: String?) throws(SaveError) {
+                          session: String?, texts: [PageText?] = []) throws(SaveError) {
         do {
             let writer = try PDFWriter(url: url)
-            for source in pages {
+            for (index, source) in pages.enumerated() {
                 let page = try load(source)
-                try writer.addPage(try pdfImage(page), widthPoints: page.widthPoints, heightPoints: page.heightPoints)
+                try writer.addPage(try pdfImage(page), widthPoints: page.widthPoints, heightPoints: page.heightPoints,
+                                   text: index < texts.count ? texts[index] : nil)
             }
             try writer.finish(metadata: metadata, session: session)
         } catch let error as PDFWriter.WriteError {

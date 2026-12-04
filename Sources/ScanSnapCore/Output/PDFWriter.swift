@@ -110,8 +110,10 @@ public final class PDFWriter {
         try write("\nendstream\nendobj\n")
     }
 
-    /// Adds a page showing `image` at `widthPoints` by `heightPoints`.
-    public func addPage(_ image: PDFImage, widthPoints: Double, heightPoints: Double) throws(WriteError) {
+    /// Adds a page showing `image` at `widthPoints` by `heightPoints`, with
+    /// `text` as an invisible text layer over it.
+    public func addPage(_ image: PDFImage, widthPoints: Double, heightPoints: Double,
+                        text: PageText? = nil) throws(WriteError) {
         let page = newObject()
         let content = newObject()
         let xobject = newObject()
@@ -128,11 +130,45 @@ public final class PDFWriter {
         try stream(xobject, dictionary: dictionary, data: image.data)
 
         let w = Self.number(widthPoints), h = Self.number(heightPoints)
-        try stream(content, dictionary: "", data: Data("q\n\(w) 0 0 \(h) 0 0 cm\n/Im0 Do\nQ\n".utf8))
+        var operators = "q\n\(w) 0 0 \(h) 0 0 cm\n/Im0 Do\nQ\n"
+        var fonts = ""
+        if let text, !text.isEmpty {
+            operators += TextLayer.content(text, widthPoints: widthPoints, heightPoints: heightPoints)
+            fonts = " /Font << /F0 \(try glyphlessFont()) 0 R >>"
+        }
+        try stream(content, dictionary: "/Filter /FlateDecode", data: Zlib.compress(Array(operators.utf8)))
 
         try beginObject(page)
         try write("<< /Type /Page /Parent \(pagesObject) 0 R /MediaBox [0 0 \(w) \(h)] "
-            + "/Resources << /XObject << /Im0 \(xobject) 0 R >> >> /Contents \(content) 0 R >>\nendobj\n")
+            + "/Resources << /XObject << /Im0 \(xobject) 0 R >>\(fonts) >> /Contents \(content) 0 R >>\nendobj\n")
+    }
+
+    /// The font of the text layer, written on first use: a Type0 font over
+    /// the glyphless TrueType font of `TextLayer`.
+    private var fontObject: Int?
+
+    private func glyphlessFont() throws(WriteError) -> Int {
+        if let fontObject { return fontObject }
+        let type0 = newObject(), cid = newObject(), descriptor = newObject()
+        let program = newObject(), toUnicode = newObject(), cidToGID = newObject()
+        let name = "/GlyphLessFont"
+        try beginObject(type0)
+        try write("<< /Type /Font /Subtype /Type0 /BaseFont \(name) /Encoding /Identity-H "
+            + "/DescendantFonts [\(cid) 0 R] /ToUnicode \(toUnicode) 0 R >>\nendobj\n")
+        try beginObject(cid)
+        try write("<< /Type /Font /Subtype /CIDFontType2 /BaseFont \(name) "
+            + "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "
+            + "/FontDescriptor \(descriptor) 0 R /DW \(TextLayer.advance) /CIDToGIDMap \(cidToGID) 0 R >>\nendobj\n")
+        try beginObject(descriptor)
+        try write("<< /Type /FontDescriptor /FontName \(name) /Flags 5 /FontBBox [0 0 \(TextLayer.advance) \(TextLayer.unitsPerEm)] "
+            + "/ItalicAngle 0 /Ascent \(TextLayer.unitsPerEm) /Descent -1 /CapHeight \(TextLayer.unitsPerEm) /StemV 80 "
+            + "/FontFile2 \(program) 0 R >>\nendobj\n")
+        try stream(program, dictionary: "/Filter /FlateDecode /Length1 \(TextLayer.fontProgram.count)",
+                   data: Zlib.compress(TextLayer.fontProgram))
+        try stream(toUnicode, dictionary: "/Filter /FlateDecode", data: Zlib.compress(Array(TextLayer.toUnicode.utf8)))
+        try stream(cidToGID, dictionary: "/Filter /FlateDecode", data: Zlib.compress(TextLayer.cidToGID))
+        fontObject = type0
+        return type0
     }
 
     /// Writes the page tree, the catalog, the information dictionary, and

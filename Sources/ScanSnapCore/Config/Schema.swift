@@ -306,10 +306,9 @@ public enum Schema {
         "page.dewarp", "image.depth", "image.text_contrast", "image.bleed_through", "image.dust",
     ]
 
-    /// Keys of the next milestones (OCR, names from the content), accepted
-    /// with their shipped defaults and marked by --show-config.
+    /// Keys of the next milestone (names from the content), accepted with
+    /// their shipped defaults and marked by --show-config.
     public static let notBuilt: Set<String> = [
-        "ocr.enabled", "ocr.languages", "ocr.pages", "ocr.sidecar",
         "name.extract", "name.examples", "name.instructions", "name.max_words",
     ]
 

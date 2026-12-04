@@ -274,7 +274,7 @@ template = "{date}_Receipt_{sender}"
                                              overrides: [])
         let text = r.renderTOML()
         for key in ["dewarp = false", "depth = 8", "text_contrast = false", "bleed_through = false", "dust = false",
-                    "enabled = true", "extract = true", "max_words = 6"] {
+                    "extract = true", "max_words = 6"] {
             #expect(text.split(separator: "\n").first { $0.hasPrefix(key) }?.hasSuffix("Not implemented yet") == true)
         }
     }

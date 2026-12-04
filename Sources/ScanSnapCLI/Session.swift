@@ -94,6 +94,8 @@ final class Session: @unchecked Sendable {
         var proposal: (@Sendable (_ pages: Int, _ scanDate: Date) -> String)?
         /// Processes pages in the background as they arrive.
         var processor: PageProcessor?
+        /// Text recognition, alongside the processing.
+        var recognition: ProcessingQueue.Recognition?
     }
 
     let settings: Settings
@@ -161,7 +163,7 @@ final class Session: @unchecked Sendable {
             folder = try SessionFolder.create(root: options.folderRoot, settingsTOML: settingsTOML)
             if let processor = options.processor, let folder {
                 processing = ProcessingQueue(processor: processor, folder: folder.url, console: console,
-                                             waitForFiles: { _ = folder.waitUntilWritten() })
+                                             recognition: options.recognition, waitForFiles: { _ = folder.waitUntilWritten() })
             }
         } catch {
             throw ExitError(.error, "cannot create the session folder: \(error.localizedDescription)")

@@ -11,6 +11,28 @@ import ScanSnapImaging
 /// the front's size), and then finished, each with the other's
 /// continuous-tone page for telling show-through from its own marks.
 final class ProcessingQueue: @unchecked Sendable {
+    /// Text recognition with its settings.
+    struct Recognition: Sendable {
+        let recognizer: any TextRecognizer
+        let settings: Settings.OCR
+
+        /// The pages that get text are the first `ocr.pages` of the
+        /// document; a kept page k comes from sheet k or earlier, so the
+        /// sheets after the count need none.
+        var limit: Int? {
+            switch settings.pages {
+            case .all: nil
+            case .first: 1
+            case let .count(n): n
+            }
+        }
+
+        var languages: [String]? {
+            if case let .tags(tags) = settings.languages { tags } else { nil }
+        }
+    }
+
+
     struct Entry: Sendable {
         let sheet: Int
         let side: Side
@@ -27,6 +49,10 @@ final class ProcessingQueue: @unchecked Sendable {
     }
 
     static let folderName = "processed"
+    /// The recognized text, one JSON file per page, named after its raw
+    /// page: kept with the session, so that the text of a document can be
+    /// written again without recognizing it again.
+    static let textFolderName = "text"
 
     private let processor: PageProcessor
     private let folder: URL
@@ -36,9 +62,15 @@ final class ProcessingQueue: @unchecked Sendable {
     private let operations: OperationQueue
     private let lock = NSLock()
     private var entries: [Entry] = []
+    private let recognition: Recognition?
+    /// Recognition runs on its own queue, behind the page processing.
+    private let textOperations: OperationQueue
+    private var texts: [String: PageText] = [:]
 
-    init(processor: PageProcessor, folder: URL, console: Console, waitForFiles: @escaping @Sendable () -> Void = {}) {
+    init(processor: PageProcessor, folder: URL, console: Console, recognition: Recognition? = nil,
+         waitForFiles: @escaping @Sendable () -> Void = {}) {
         self.processor = processor
+        self.recognition = recognition
         self.folder = folder
         self.console = console
         self.waitForFiles = waitForFiles
@@ -47,7 +79,11 @@ final class ProcessingQueue: @unchecked Sendable {
         // at a time keep them busy without starving the USB thread.
         operations.maxConcurrentOperationCount = 2
         operations.qualityOfService = .utility
+        textOperations = OperationQueue()
+        textOperations.maxConcurrentOperationCount = 2
+        textOperations.qualityOfService = .utility
         try? FileManager.default.removeItem(at: folder.appending(path: Self.folderName))
+        if recognition != nil { try? FileManager.default.removeItem(at: folder.appending(path: Self.textFolderName)) }
     }
 
     /// Queues one sheet's raw pages.
@@ -218,9 +254,48 @@ final class ProcessingQueue: @unchecked Sendable {
                 record["white_point"] = .array([white.0, white.1, white.2].map { .float(($0 * 1000).rounded() / 1000) })
             }
         }
+        if let recognition, !result.blank, sheet <= recognition.limit ?? .max {
+            recognize(result.page, key: file.deletingPathExtension().lastPathComponent, name: name, recognition: recognition)
+        }
         return Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank,
                      faint: result.faintMarks.flatMap { $0 > ColorMode.lostLimit ? $0 : nil }, record: record,
                      notes: result.notes.map { "\(name): \($0)" })
+    }
+
+    private func recognize(_ page: RasterPage, key: String, name: String, recognition: Recognition) {
+        textOperations.addOperation { [self] in
+            do {
+                let text = try recognition.recognizer.recognize(page, languages: recognition.languages)
+                lock.withLock { texts[key] = text }
+                let directory = folder.appending(path: Self.textFolderName)
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                if (try? text.json().write(to: directory.appending(path: key + ".json"))) == nil {
+                    console.detail("\(name): cannot keep the recognized text in the session folder")
+                }
+                let words = text.lines.reduce(0) { $0 + $1.words.count }
+                console.detail("\(name): text, \(text.lines.count) lines, \(words) words")
+            } catch {
+                console.warning("\(name): text recognition failed (\(error)); the page has no text layer")
+            }
+        }
+    }
+
+    /// The recognized text of `entries` (as `finish` returns them), once
+    /// recognition is done: the first `ocr.pages` pages have text where it
+    /// was found, the others nil.
+    func texts(for entries: [Entry]) async -> [PageText?] {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let operations = textOperations
+            DispatchQueue.global(qos: .userInitiated).async {
+                operations.waitUntilAllOperationsAreFinished()
+                done.resume()
+            }
+        }
+        let limit = recognition?.limit ?? .max
+        let known = lock.withLock { texts }
+        return entries.enumerated().map { index, entry in
+            index < limit ? known[entry.file.deletingPathExtension().lastPathComponent] : nil
+        }
     }
 
     /// What was measured and done, per side; rewritten on every run, while

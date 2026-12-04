@@ -230,6 +230,13 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         finisher.processor = PageProcessor(page: settings.page, calibration: calibration, orientation: VisionOrientation(),
                                            multifeedTolerance: settings.scan.multifeed == .length ? settings.scan.multifeedTolerance : nil,
                                            image: settings.image)
+        if settings.ocr.enabled {
+            let recognizer = VisionTextRecognizer()
+            finisher.recognition = ProcessingQueue.Recognition(recognizer: recognizer, settings: settings.ocr)
+            // Vision prepares its model on the first use of a new executable,
+            // which takes long: here it happens while the scanner warms up.
+            Thread.detachNewThread { recognizer.warmUp() }
+        }
 
         try finisher.checkDestination()
 
@@ -255,8 +262,8 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             }
             let pages = try await Self.processedPages(record, queue: nil, finisher: finisher, console: console)
             do {
-                try Self.save(pages, folder: record.url, typed: nil, scanDate: record.scanDate, finisher: finisher,
-                              console: console, stdout: StandardOutput.shared)
+                try await Self.save(pages, folder: record.url, typed: nil, scanDate: record.scanDate, finisher: finisher,
+                                    console: console, stdout: StandardOutput.shared)
             } catch {
                 throw Self.failure(error, folder: record.url)
             }
@@ -271,6 +278,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         options.folderRoot = root
         options.proposal = { [finisher] pages, date in finisher.proposal(pages: pages, scanDate: date) }
         options.processor = finisher.processor
+        options.recognition = finisher.recognition
         let session = Session(settings: settings, console: console, options: options, settingsTOML: resolved.renderTOML())
         defer { session.detachTerminal() }
         let outcome = try await session.run()
@@ -299,8 +307,8 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             var typed = name
             while true {
                 do throws(Saver.SaveError) {
-                    try save(pages, folder: folder.url, typed: typed, scanDate: session.scanDate ?? record.scanDate,
-                             finisher: finisher, console: console, stdout: stdout)
+                    try await save(pages, folder: folder.url, typed: typed, scanDate: session.scanDate ?? record.scanDate,
+                                   finisher: finisher, console: console, stdout: stdout)
                     return
                 } catch where error.kind != .source && session.canAsk {
                     // Another name may work: ask again, with the pages safe in
@@ -341,16 +349,26 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             + "to save them: scansnap --reprocess \(shellQuoted(folder.path))")
     }
 
+    /// The pages to save, in reading order, and where their text comes
+    /// from.
+    struct Pages: Sendable {
+        var files: [(url: URL, resolution: Int)]
+        var queue: ProcessingQueue?
+        var entries: [ProcessingQueue.Entry] = []
+        var count: Int { files.count }
+    }
+
     /// The pages to save, in reading order: processed (waiting for the
     /// session's background queue, or processing them now for
     /// `--reprocess`), or as scanned when there is no processor.
     static func processedPages(_ record: SessionRecord, queue: ProcessingQueue?, finisher: Finisher,
-                               console: Console) async throws -> [(url: URL, resolution: Int)] {
+                               console: Console) async throws -> Pages {
         guard let processor = finisher.processor else {
-            return record.pages.map { (url: $0.file, resolution: $0.resolution) }
+            return Pages(files: record.pages.map { (url: $0.file, resolution: $0.resolution) })
         }
         let queue = queue ?? {
-            let queue = ProcessingQueue(processor: processor, folder: record.url, console: console)
+            let queue = ProcessingQueue(processor: processor, folder: record.url, console: console,
+                                        recognition: finisher.recognition)
             queue.submit(record)
             return queue
         }()
@@ -360,21 +378,33 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             throw ExitError(.error, "every page is blank, nothing saved (--keep-blank keeps blank pages). "
                 + "The raw pages are in \(record.url.path)")
         }
-        return entries.map { (url: $0.file, resolution: $0.resolution) }
+        return Pages(files: entries.map { (url: $0.file, resolution: $0.resolution) }, queue: queue, entries: entries)
     }
 
-    /// Saves the pages, prints the files to stdout, removes the processed
-    /// pages, and removes the session folder when `output.keep_raw` is
-    /// "never".
-    static func save(_ pages: [(url: URL, resolution: Int)], folder: URL, typed: String?, scanDate: Date?,
-                     finisher: Finisher, console: Console, stdout: some TextSink) throws(Saver.SaveError) {
-        let written = try finisher.save(pages, scanDate: scanDate ?? Date(), typed: typed, session: folder.lastPathComponent)
-        for file in written { stdout.write(file.path + "\n") }
-        SessionRecord.appendSaved(written, to: folder)
-        let files = written.count == 1 ? "" : " in \(written.count) files"
+    /// Saves the pages, prints the files to stdout, adds the recognized
+    /// text, removes the processed pages, and removes the session folder
+    /// when `output.keep_raw` is "never". The files are saved before the
+    /// text is waited for, and a failure to add it leaves them without.
+    static func save(_ pages: Pages, folder: URL, typed: String?, scanDate: Date?,
+                     finisher: Finisher, console: Console, stdout: some TextSink) async throws(Saver.SaveError) {
+        let session = folder.lastPathComponent
+        let saved = try finisher.save(pages.files, scanDate: scanDate ?? Date(), typed: typed, session: session)
+        for file in saved.files { stdout.write(file.path + "\n") }
+        SessionRecord.appendSaved(saved.files, to: folder)
+        let files = saved.files.count == 1 ? "" : " in \(saved.files.count) files"
         console.status("saved \(pages.count) page\(pages.count == 1 ? "" : "s")\(files)")
-        if finisher.settings.ocr.enabled {
-            console.detail("ocr.enabled is set, but OCR is not built yet, so the files have no text layer")
+        if finisher.recognition != nil, let queue = pages.queue {
+            let texts = await queue.texts(for: pages.entries)
+            let found = texts.compactMap { $0 }.filter { !$0.isEmpty }.count
+            do throws(Saver.SaveError) {
+                let sidecars = try finisher.addText(texts, pages: pages.files, to: saved, session: session)
+                if saved.plan.format == .pdf {
+                    console.detail("text layer on \(found) of \(pages.count) page\(pages.count == 1 ? "" : "s")")
+                }
+                for sidecar in sidecars { console.status("text in \(sidecar.path)") }
+            } catch {
+                console.warning("\(error.message); the files have no text layer")
+            }
         }
         ProcessingQueue.removeProcessed(in: folder)
         if finisher.settings.output.keepRaw == .never {

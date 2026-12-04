@@ -17,6 +17,8 @@ struct Finisher: Sendable {
     let encoder: any ImageEncoder
     /// The page processing; without it the raw pages are saved as scanned.
     var processor: PageProcessor?
+    /// Text recognition, with `ocr.enabled`.
+    var recognition: ProcessingQueue.Recognition?
 
     func fields(pages: Int, scanDate: Date) -> NameFields {
         NameFields(scanDate: scanDate, pages: pages, profile: settings.profileName)
@@ -46,10 +48,17 @@ struct Finisher: Sendable {
         return plan.files.count == 1 ? first : "\(first) and \(plan.files.count - 1) more"
     }
 
+    /// What a save wrote, for adding the text afterwards.
+    struct Saved: Sendable {
+        let files: [URL]
+        let plan: OutputPlan
+        let metadata: PDFMetadata?
+    }
+
     /// Saves the pages; returns the files written. When another file takes
     /// the planned name first, the next free counter is used.
     func save(_ pages: [(url: URL, resolution: Int)], scanDate: Date, typed: String?,
-              session: String? = nil) throws(Saver.SaveError) -> [URL] {
+              session: String? = nil) throws(Saver.SaveError) -> Saved {
         let fields = fields(pages: pages.count, scanDate: scanDate)
         let target = target(typed: typed, fields: fields)
         let metadata: PDFMetadata? = settings.output.pdf.metadata
@@ -60,11 +69,20 @@ struct Finisher: Sendable {
         while true {
             let plan = target.plan(pageCount: pages.count, settings: settings, fields: fields)
             do {
-                return try saver.save(pages, plan: plan, metadata: metadata, session: session)
+                let files = try saver.save(pages, plan: plan, metadata: metadata, session: session)
+                return Saved(files: files, plan: plan, metadata: metadata)
             } catch where error.kind == .exists && attempts < 5 {
                 attempts += 1
             }
         }
+    }
+
+    /// Adds the recognized text to what `save` wrote: the PDF text layer
+    /// and the sidecar files. Returns the sidecar files.
+    func addText(_ texts: [PageText?], pages: [(url: URL, resolution: Int)], to saved: Saved,
+                 session: String? = nil) throws(Saver.SaveError) -> [URL] {
+        try Saver(settings: settings, encoder: encoder).addText(texts, pages: pages, plan: saved.plan,
+                                                               metadata: saved.metadata, session: session)
     }
 
     /// The directories a save may go to without a typed name: problems
