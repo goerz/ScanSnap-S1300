@@ -123,7 +123,7 @@ Each session folder gets a `processing.toml` with what was measured on every pag
 
 ## Acknowledgments
 
-Everything this tool knows about the scanner's USB protocol (the commands, the scan windows, the raw line layout, and how calibration works) comes from the epjitsu backend of [SANE](http://www.sane-project.org/), by m. allan noah and contributors. [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan), a Swift app for ScanSnap scanners, was a reference for driving this scanner family from Swift and IOUSBHost.
+Everything this tool knows about the scanner's USB protocol (the commands, the scan windows, the raw line layout, and how calibration works) comes from the epjitsu backend of [SANE](http://www.sane-project.org/), by m. allan noah and contributors. [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan), a Swift app for ScanSnap scanners, was a reference for driving this scanner family from Swift and IOUSBHost, and the orientation vote in `VisionOrientation.swift` is adapted from it. The scan windows and calibration headers in `S300Tables.swift` are the bytes recorded in epjitsu, copied as protocol data (see that file's header).
 
 ## License
 

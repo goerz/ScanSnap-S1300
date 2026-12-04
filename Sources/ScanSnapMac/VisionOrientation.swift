@@ -1,5 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Michael Goerz
+// SPDX-FileCopyrightText: 2026 Holger Krupp
 // SPDX-License-Identifier: MIT
+//
+// The request setup and the vote of the lines are adapted from
+// TextOrientationDetector.swift in holgerkrupp/Scan
+// (https://github.com/holgerkrupp/Scan), MIT.
 
 import CoreGraphics
 import Foundation
