@@ -120,13 +120,69 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
 
 @Suite struct ExitCodes {
     @Test func usageErrorsExitTwo() async throws {
-        #expect(await CLI.run(["--bogus"]) == 2)
-        #expect(await CLI.run(["--once", "--reprocess", "x"]) == 2)
+        let config = try emptyStore().configDirectory
+        #expect(await CLI.run(["--bogus"], configDirectory: config) == 2)
+        #expect(await CLI.run(["--once", "--reprocess", "x"], configDirectory: config) == 2)
         let file = FileManager.default.temporaryDirectory.appending(path: "scansnap-\(UUID().uuidString).toml")
         try "[scan]\nresolution = 400\n".write(to: file, atomically: true, encoding: .utf8)
-        #expect(await CLI.run(["--profile", file.path, "--show-config"]) == 2)
+        #expect(await CLI.run(["--profile", file.path, "--show-config"], configDirectory: config) == 2)
         try "[scan]\nresolution = 600\n".write(to: file, atomically: true, encoding: .utf8)
-        #expect(await CLI.run(["--profile", file.path, "-r", "250", "--show-config"]) == 2)
-        #expect(await CLI.run(["--profile", "/nonexistent/x.toml", "--show-config"]) == 2)
+        #expect(await CLI.run(["--profile", file.path, "-r", "250", "--show-config"], configDirectory: config) == 2)
+        #expect(await CLI.run(["--profile", "/nonexistent/x.toml", "--show-config"], configDirectory: config) == 2)
+    }
+
+    @Test func aWrongSizesFileExitsTwoAtEveryStart() async throws {
+        let store = try emptyStore()
+        #expect(await CLI.run(["--show-config"], configDirectory: store.configDirectory) == 0)
+        try "Check = \"6in x 2.75in\"\n".write(to: store.sizesURL, atomically: true, encoding: .utf8)
+        for arguments in [["--show-config"], ["--list-profiles"], ["--paper", "a4", "--show-config"]] {
+            #expect(await CLI.run(arguments, configDirectory: store.configDirectory) == 2, "\(arguments)")
+        }
+    }
+}
+
+/// sizes.toml on the command line, with a configuration directory of the
+/// test's own.
+@Suite struct SizeNames {
+    static func store(_ sizes: String) throws -> ProfileStore {
+        let store = try emptyStore()
+        try sizes.write(to: store.sizesURL, atomically: true, encoding: .utf8)
+        return store
+    }
+
+    static let file = "check = \"6in x 2.75in\"\nphoto-4x6 = \"4in x 6in\"\na4 = \"200mm x 290mm\"\n"
+
+    @Test func paperAndSetTakeFileNames() throws {
+        let store = try Self.store(Self.file)
+        let resolved = try #require(try ScanSnapCommand.parse(["--paper", "check", "-s", "page.snap=[\"photo-4x6\", \"a4\"]"])
+            .execute(store: store, stdout: Capture()))
+        let check = PaperSize(name: "check", width: Length(parsing: "6in")!, height: Length(parsing: "2.75in")!)
+        #expect(resolved.settings.page.size == .fixed(check))
+        #expect(resolved.settings.page.snap.map(\.name) == ["photo-4x6", "a4"])
+        #expect(resolved.settings.page.snap[1].height.millimeters == 290)
+        let set = try #require(try ScanSnapCommand.parse(["-s", "page.size=photo-4x6"]).execute(store: store, stdout: Capture()))
+        #expect(set.settings.page.size == .fixed(PaperSize(name: "photo-4x6", width: Length(parsing: "4in")!,
+                                                           height: Length(parsing: "6in")!)))
+    }
+
+    @Test func profilesTakeFileNames() throws {
+        let store = try Self.store(Self.file)
+        try "[page]\nsize = \"check\"\nsnap = [\"photo-4x6\"]\n"
+            .write(to: store.profilesDirectory.appending(path: "checks.toml"), atomically: true, encoding: .utf8)
+        let resolved = try #require(try ScanSnapCommand.parse(["-p", "checks"]).execute(store: store, stdout: Capture()))
+        #expect(resolved.settings.page.size == .fixed(try #require(try store.loadingSizes().sizes.size(named: "check"))))
+        let out = Capture()
+        _ = try ScanSnapCommand.parse(["--list-profiles"]).execute(store: store, stdout: out)
+        #expect(!out.text.contains("invalid"), "\(out.text)")
+    }
+
+    @Test func unknownNameListsBothKinds() throws {
+        let store = try Self.store(Self.file)
+        let e = try #require(throws: SettingsError.self) {
+            try ScanSnapCommand.parse(["--paper", "tabloid"]).execute(store: store, stdout: Capture())
+        }
+        #expect(e.description.contains("unknown size name \"tabloid\""))
+        #expect(e.description.contains("\"letter\""))
+        #expect(e.description.contains("from sizes.toml: \"check\", \"photo-4x6\""))
     }
 }

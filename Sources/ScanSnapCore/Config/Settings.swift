@@ -157,7 +157,8 @@ public struct Settings: Equatable, Sendable {
     public var output: Output
     public var name: Name
 
-    init(values v: [String: TOMLValue], profileName: String) {
+    /// `table` gives the size of a name in `page.size` and `page.snap`.
+    init(values v: [String: TOMLValue], profileName: String, sizes table: PaperSizes) {
         func str(_ p: String) -> String { if case let .string(s) = v[p]! { s } else { fatalError(p) } }
         func int(_ p: String) -> Int { if case let .integer(i) = v[p]! { Int(i) } else { fatalError(p) } }
         func dbl(_ p: String) -> Double { if case let .float(d) = v[p]! { d } else { fatalError(p) } }
@@ -169,7 +170,7 @@ public struct Settings: Equatable, Sendable {
         }
         func sizes(_ p: String) -> [PaperSize] {
             guard case let .array(items) = v[p]! else { fatalError(p) }
-            return items.map { if case let .string(s) = $0 { PaperSize.named(s) ?? PaperSize(custom: s)! } else { fatalError(p) } }
+            return items.map { if case let .string(s) = $0 { table.resolve(s) } else { fatalError(p) } }
         }
 
         description = str("description")
@@ -184,7 +185,7 @@ public struct Settings: Equatable, Sendable {
         )
         let size = str("page.size")
         page = Page(
-            size: size == "auto" ? .auto : .fixed(PaperSize.named(size) ?? PaperSize(custom: size)!),
+            size: size == "auto" ? .auto : .fixed(table.resolve(size)),
             snap: sizes("page.snap"),
             snapTolerance: len("page.snap_tolerance"),
             crop: bool("page.crop"),

@@ -48,15 +48,16 @@ public struct Override: Equatable, Sendable {
     ] as [(String, TOMLValue)]).map { Override(path: $0.0, value: $0.1, option: "--raw") }
 
     /// Parses `SECTION.KEY=VALUE` from `--set`. The value is read as TOML,
-    /// and as a bare string when it is not valid TOML.
-    public static func parseSet(_ argument: String) throws(SettingsError) -> Override {
+    /// and as a bare string when it is not valid TOML. A size name may be
+    /// one of `sizes`.
+    public static func parseSet(_ argument: String, sizes: PaperSizes = .builtIn) throws(SettingsError) -> Override {
         guard let eq = argument.firstIndex(of: "=") else {
             throw SettingsError(origin: "--set \(argument)", key: nil, message: "expected SECTION.KEY=VALUE")
         }
         let path = argument[..<eq].trimmingCharacters(in: .whitespaces)
         let text = String(argument[argument.index(after: eq)...])
         let value = (try? TOMLReader.parseValue(text)) ?? .string(text)
-        let validated = try Schema.validate(path: path, value: value, origin: "--set \(argument)")
+        let validated = try Schema.validate(path: path, value: value, origin: "--set \(argument)", sizes: sizes)
         return Override(path: path, value: validated, option: "--set")
     }
 }
@@ -72,8 +73,13 @@ public struct ResolvedSettings: Sendable {
     public let profile: Profile
     public let entries: [String: Entry]
     public let settings: Settings
+    /// The size names the settings may use, for the allowed values.
+    public let sizes: PaperSizes
 
-    public static func resolve(profile: Profile, overrides: [Override]) throws(SettingsError) -> ResolvedSettings {
+    /// The settings of `profile` (validated with `sizes`) and `overrides`.
+    public static func resolve(
+        profile: Profile, overrides: [Override], sizes: PaperSizes = .builtIn
+    ) throws(SettingsError) -> ResolvedSettings {
         var entries: [String: Entry] = [:]
         var follows: [String: String] = [:]
         for key in Schema.keys {
@@ -86,7 +92,7 @@ public struct ResolvedSettings: Sendable {
             entries[path] = Entry(value: value, source: .profile)
         }
         for o in overrides {
-            let value = try Schema.validate(path: o.path, value: o.value, origin: o.option)
+            let value = try Schema.validate(path: o.path, value: o.value, origin: o.option, sizes: sizes)
             entries[o.path] = Entry(value: value, source: .commandLine(o.option))
         }
         for (path, other) in follows where entries[path] == nil {
@@ -102,8 +108,8 @@ public struct ResolvedSettings: Sendable {
             throw SettingsError(origin: origin, key: key.path,
                                 message: "is not implemented yet; only \(builtIn.tomlLiteral) is accepted")
         }
-        let settings = Settings(values: entries.mapValues(\.value), profileName: profile.name)
-        return ResolvedSettings(profile: profile, entries: entries, settings: settings)
+        let settings = Settings(values: entries.mapValues(\.value), profileName: profile.name, sizes: sizes)
+        return ResolvedSettings(profile: profile, entries: entries, settings: settings, sizes: sizes)
     }
 
     public func value(_ path: String) -> TOMLValue { entries[path]!.value }
@@ -129,8 +135,8 @@ public struct ResolvedSettings: Sendable {
                 let pad = String(repeating: " ", count: width - text.count)
                 let allowed = switch k.path {
                 case _ where Schema.notImplemented.contains(k.path): "Not implemented yet"
-                case _ where Schema.notBuilt.contains(k.path): "Allowed: \(k.kind.allowed). Not implemented yet"
-                default: "Allowed: \(k.kind.allowed)"
+                case _ where Schema.notBuilt.contains(k.path): "Allowed: \(k.kind.allowed(sizes: sizes)). Not implemented yet"
+                default: "Allowed: \(k.kind.allowed(sizes: sizes))"
                 }
                 if let summary = Schema.summaries[k.path] { lines.append("# " + summary) }
                 lines.append("\(text)\(pad)  # \(entries[k.path]!.source). \(allowed)")

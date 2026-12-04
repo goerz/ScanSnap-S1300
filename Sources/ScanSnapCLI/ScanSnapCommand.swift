@@ -148,12 +148,13 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         }
     }
 
-    /// The command-line settings in the order they apply.
-    func overrides() throws(SettingsError) -> [Override] {
+    /// The command-line settings in the order they apply. A size name may
+    /// be one of `sizes`.
+    func overrides(sizes: PaperSizes) throws(SettingsError) -> [Override] {
         var result: [Override] = []
         if raw { result += Override.raw }
         for argument in set {
-            result.append(try Override.parseSet(argument))
+            result.append(try Override.parseSet(argument, sizes: sizes))
         }
         if let output, format == nil, let f = OutputName.format(of: output) {
             result.append(Override(path: "output.format", value: .string(f.rawValue), option: "OUTPUT"))
@@ -202,15 +203,22 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         return result
     }
 
-    /// Built-in defaults, the profile, and the command line, resolved.
+    /// Built-in defaults, the profile, and the command line, resolved, with
+    /// the size names of `store`.
     func resolveSettings(store: ProfileStore) throws(SettingsError) -> ResolvedSettings {
         let profile = try store.load(selector: profile.last)
-        return try ResolvedSettings.resolve(profile: profile, overrides: overrides())
+        return try ResolvedSettings.resolve(profile: profile, overrides: overrides(sizes: store.sizes), sizes: store.sizes)
     }
 
     public mutating func run() async throws {
+        try await run(configDirectory: ProfileStore.defaultConfigDirectory)
+    }
+
+    /// The run, with the configuration (profiles, names.toml, sizes.toml,
+    /// calibration) from `configDirectory`.
+    mutating func run(configDirectory: URL) async throws {
         let store = ProfileStore(
-            configDirectory: ProfileStore.defaultConfigDirectory,
+            configDirectory: configDirectory,
             workingDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
         )
         guard let resolved = try execute(store: store, stdout: StandardOutput.shared) else { return }
@@ -631,6 +639,9 @@ public struct ScanSnapCommand: AsyncParsableCommand {
     /// The modes that need no scanner. Returns the settings when a session
     /// should run, nil when the command is done.
     func execute(store: ProfileStore, stdout: some TextSink) throws -> ResolvedSettings? {
+        // An error in sizes.toml stops every run, as one in names.toml does,
+        // and the profiles are read with its names.
+        let store = try store.loadingSizes()
         if listProfiles {
             let listings = store.list()
             let width = listings.map(\.name.count).max() ?? 0
@@ -668,6 +679,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         guard settings.name.rules else { return "# \(NameRules.fileName): \(count), off (name.rules = false)\n" }
         return "# \(NameRules.fileName): \(count), \(rules.applicable(to: directory).count) of them can apply to \(directory.path)\n"
     }
+
 }
 
 /// Somewhere to write text, so tests can capture what goes to stdout.

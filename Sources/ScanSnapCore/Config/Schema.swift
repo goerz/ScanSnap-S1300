@@ -23,8 +23,9 @@ public enum SettingKind: Sendable {
     case template(alwaysKnown: Bool)
     case separator
 
-    /// The allowed values, for error messages.
-    public var allowed: String {
+    /// The allowed values, for error messages and `--show-config`; the
+    /// size names include those of `sizes`.
+    public func allowed(sizes: PaperSizes) -> String {
         switch self {
         case .string: return "a string"
         case .path: return "a path (string)"
@@ -40,10 +41,10 @@ public enum SettingKind: Sendable {
         case .length:
             return "a length such as \"10mm\", \"1.5cm\", \"0.25in\", \"12pt\", or \"0\""
         case .paperSize:
-            return "\"auto\", " + PaperSize.names.map { "\"\($0)\"" }.joined(separator: ", ")
+            return "\"auto\", " + sizes.quotedNames(fileSeparator: ", ")
                 + ", or \"WIDTH x HEIGHT\" such as \"100mm x 148mm\""
         case .paperSizeList:
-            return "a list of sizes, each a name (" + PaperSize.names.map { "\"\($0)\"" }.joined(separator: ", ")
+            return "a list of sizes, each a name (" + sizes.quotedNames(fileSeparator: "; ")
                 + ") or \"WIDTH x HEIGHT\" such as \"6in x 2.75in\""
         case .rotation: return "\"auto\", 0, 90, 180, 270"
         case .ocrPages: return "\"all\", \"first\", or a page count from 1"
@@ -57,29 +58,12 @@ public enum SettingKind: Sendable {
         }
     }
 
-    /// What is wrong with a size name or a custom size, or nil. A sheet
-    /// snaps to a `page.snap` size fed either way round (`eitherWay`), so
-    /// there only its shorter side has to fit the scanner's width.
-    static func sizeProblem(_ s: String, eitherWay: Bool = false) -> String? {
-        if PaperSize.named(s) != nil { return nil }
-        guard var size = PaperSize(custom: s) else { return "invalid size \"\(s)\"" }
-        if eitherWay && size.width.millimeters > size.height.millimeters {
-            size = PaperSize(width: size.height, height: size.width)
-        }
-        if size.width.millimeters > PaperSize.maxWidth.millimeters + 0.05 {
-            return "\(size.width) is wider than the scanner's \(PaperSize.maxWidth)"
-        }
-        if size.height.millimeters > PaperSize.maxHeight.millimeters + 0.05 {
-            return "\(size.height) is longer than the scanner's \(PaperSize.maxHeight)"
-        }
-        return nil
-    }
-
     /// Checks a value and returns it in normal form (an integer given for a
-    /// number becomes a float), or a message saying what is wrong.
-    public func validate(_ value: TOMLValue) -> Result<TOMLValue, SettingsError.Problem> {
+    /// number becomes a float), or a message saying what is wrong. A size
+    /// name may be one of `sizes`.
+    public func validate(_ value: TOMLValue, sizes: PaperSizes) -> Result<TOMLValue, SettingsError.Problem> {
         func bad(_ why: String? = nil) -> Result<TOMLValue, SettingsError.Problem> {
-            .failure(.init(message: why ?? "invalid value \(value.tomlLiteral)", allowed: allowed))
+            .failure(.init(message: why ?? "invalid value \(value.tomlLiteral)", allowed: allowed(sizes: sizes)))
         }
         func wrongType() -> Result<TOMLValue, SettingsError.Problem> {
             bad("expected \(expectedType), got \(value.typeName) \(value.tomlLiteral)")
@@ -118,13 +102,13 @@ public enum SettingKind: Sendable {
         case .paperSize:
             guard case let .string(s) = value else { return wrongType() }
             if s == "auto" { return .success(value) }
-            if let why = Self.sizeProblem(s) { return bad(why) }
+            if let why = sizes.problem(s) { return bad(why) }
             return .success(value)
         case .paperSizeList:
             guard case let .array(items) = value else { return wrongType() }
             for item in items {
                 guard case let .string(s) = item else { return bad("invalid size \(item.tomlLiteral) in the list") }
-                if let why = Self.sizeProblem(s, eitherWay: true) { return bad("\(why) in the list") }
+                if let why = sizes.problem(s, eitherWay: true) { return bad("\(why) in the list") }
             }
             return .success(value)
         case .rotation:
@@ -365,15 +349,18 @@ public struct SettingsError: Error, CustomStringConvertible, Sendable {
 
 extension Schema {
     /// Flattens a parsed profile into dotted paths and validates every entry.
-    /// Unknown tables and keys are errors.
-    public static func validate(table: [String: TOMLValue], origin: String) throws(SettingsError) -> [String: TOMLValue] {
+    /// Unknown tables and keys are errors. A size name may be one of `sizes`.
+    public static func validate(
+        table: [String: TOMLValue], origin: String, sizes: PaperSizes = .builtIn
+    ) throws(SettingsError) -> [String: TOMLValue] {
         var result: [String: TOMLValue] = [:]
-        try walk(table, section: "", origin: origin, into: &result)
+        try walk(table, section: "", origin: origin, sizes: sizes, into: &result)
         return result
     }
 
     private static func walk(
-        _ table: [String: TOMLValue], section: String, origin: String, into result: inout [String: TOMLValue]
+        _ table: [String: TOMLValue], section: String, origin: String, sizes: PaperSizes,
+        into result: inout [String: TOMLValue]
     ) throws(SettingsError) {
         let subsections = subsections(of: section)
         for name in table.keys.sorted() {
@@ -383,7 +370,7 @@ extension Schema {
                 guard case let .table(sub) = value else {
                     throw SettingsError(origin: origin, key: path, message: "expected a table [\(path)], got \(value.typeName)")
                 }
-                try walk(sub, section: path, origin: origin, into: &result)
+                try walk(sub, section: path, origin: origin, sizes: sizes, into: &result)
                 continue
             }
             guard let key = byPath[path] else {
@@ -392,7 +379,7 @@ extension Schema {
                 throw SettingsError(origin: origin, key: path, message: "unknown key \(place)",
                                     allowed: names.joined(separator: ", "))
             }
-            switch key.kind.validate(value) {
+            switch key.kind.validate(value, sizes: sizes) {
             case let .success(v): result[path] = v
             case let .failure(p):
                 throw SettingsError(origin: origin, key: path, message: p.message, allowed: p.allowed)
@@ -401,7 +388,9 @@ extension Schema {
     }
 
     /// Validates one value for a dotted path, as given on the command line.
-    public static func validate(path: String, value: TOMLValue, origin: String) throws(SettingsError) -> TOMLValue {
+    public static func validate(
+        path: String, value: TOMLValue, origin: String, sizes: PaperSizes
+    ) throws(SettingsError) -> TOMLValue {
         guard let key = byPath[path] else {
             let section = path.contains(".") ? String(path[..<path.lastIndex(of: ".")!]) : ""
             if section.isEmpty || !sections.contains(section) {
@@ -411,7 +400,7 @@ extension Schema {
             throw SettingsError(origin: origin, key: path, message: "unknown key in [\(section)]",
                                 allowed: keys(inSection: section).map(\.path).joined(separator: ", "))
         }
-        switch key.kind.validate(value) {
+        switch key.kind.validate(value, sizes: sizes) {
         case let .success(v): return v
         case let .failure(p): throw SettingsError(origin: origin, key: path, message: p.message, allowed: p.allowed)
         }

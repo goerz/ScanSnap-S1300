@@ -30,10 +30,23 @@ public struct ProfileStore: Sendable {
     public let configDirectory: URL
     /// The directory relative paths are resolved against.
     public let workingDirectory: URL
+    /// The size names profiles may use: the built-in ones, and those of
+    /// `sizes.toml` in a store from `loadingSizes()`.
+    public let sizes: PaperSizes
 
-    public init(configDirectory: URL, workingDirectory: URL) {
+    public init(configDirectory: URL, workingDirectory: URL, sizes: PaperSizes = .builtIn) {
         self.configDirectory = configDirectory
         self.workingDirectory = workingDirectory
+        self.sizes = sizes
+    }
+
+    public var sizesURL: URL { PaperSizes.url(configDirectory: configDirectory) }
+
+    /// This store with the sizes of `sizes.toml` in the configuration
+    /// directory, if there is one. An error in the file is an error here.
+    public func loadingSizes() throws(SettingsError) -> ProfileStore {
+        ProfileStore(configDirectory: configDirectory, workingDirectory: workingDirectory,
+                     sizes: try PaperSizes.load(sizesURL))
     }
 
     public static var defaultConfigDirectory: URL {
@@ -92,7 +105,7 @@ public struct ProfileStore: Sendable {
         } catch {
             throw SettingsError(origin: url.path, key: nil, message: "not valid TOML: \(error.message)")
         }
-        let values = try Schema.validate(table: table, origin: url.path)
+        let values = try Schema.validate(table: table, origin: url.path, sizes: sizes)
         return Profile(name: name, path: url.path, values: values)
     }
 

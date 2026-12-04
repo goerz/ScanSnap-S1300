@@ -8,10 +8,14 @@ import ScanSnapCore
 public enum CLI {
     /// Parses the arguments, runs the command, and returns the exit status
     /// of the tool: usage and profile errors are 2, not ArgumentParser's 64.
-    public static func run(_ arguments: [String]) async -> Int32 {
+    /// Tests pass a configuration directory of their own.
+    public static func run(_ arguments: [String],
+                           configDirectory: URL = ProfileStore.defaultConfigDirectory) async -> Int32 {
         do {
             var command = try ScanSnapCommand.parseAsRoot(arguments)
-            if var asyncCommand = command as? any AsyncParsableCommand {
+            if var scan = command as? ScanSnapCommand {
+                try await scan.run(configDirectory: configDirectory)
+            } else if var asyncCommand = command as? any AsyncParsableCommand {
                 try await asyncCommand.run()
             } else {
                 try command.run()
