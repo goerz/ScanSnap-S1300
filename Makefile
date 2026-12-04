@@ -17,8 +17,8 @@ FIRMWARE_SEARCH = $(CONFIG_DIR)/firmware/1300_0C26.nal \
 	/Applications/ScanSnap/ScanSnap\ Manager.app/Contents/Resources/Firmware/1300_0C26.nal
 EMBEDDED_FIRMWARE = Sources/ScanSnapFirmware/firmware.nal
 FIRMWARE_SHA256 := d693c9150fb00442d3f33f103ffb028410cd3cc53cf3d6df0817fb9d596b17f3
-# Raw session folders for the imaging tests (personal documents, never in the
-# repository): a colon-separated list of directories.
+# A folder of kept session folders for the tests on recorded scans (personal
+# documents, never in git; see local.mk.example).
 FIXTURES ?=
 
 SHELL := /bin/bash

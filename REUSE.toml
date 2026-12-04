@@ -1,7 +1,7 @@
 version = 1
 
 [[annotations]]
-path = ["README.md", "Package.resolved", "Docs/**"]
+path = ["README.md", "CLAUDE.md", "Package.resolved", "Docs/**"]
 SPDX-FileCopyrightText = "2026 Michael Goerz"
 SPDX-License-Identifier = "MIT"
 

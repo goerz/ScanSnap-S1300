@@ -9,6 +9,8 @@
 # The firmware for `make firmware`.
 # FIRMWARE = /path/to/1300_0C26.nal
 
-# Raw session folders for the imaging tests, colon-separated. They hold
-# scanned documents, so keep them outside the repository.
-# FIXTURES = /path/to/session-1:/path/to/session-2
+# A folder of kept session folders (as in ~/Library/Caches/scansnap/sessions)
+# for the tests on recorded scans; without it they do nothing. The sessions
+# hold scanned documents, so they never go into git: keep them outside the
+# repository, or in local/, which git ignores.
+# FIXTURES = $(CURDIR)/local/test-scans/sessions
