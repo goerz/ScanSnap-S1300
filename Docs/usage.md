@@ -101,7 +101,7 @@ scansnap --reprocess 2026-10-20_Request_for_Information.pdf --keep-blank    # ke
 scansnap --reprocess letter.pdf --mono --set output.overwrite=true          # replace it in black and white
 ```
 
-Given a file, the tool finds its session from the file's metadata (which survives renaming and moving) and writes the new file next to the old one under the same name, with a counter unless `output.overwrite` is set. The output is always rebuilt from the raw pages, so nothing is compressed twice and every setting can change. The name proposed during the session is recorded and proposed again for the same destination folder. If the session folder is gone, the tool says so and exits with status 1.
+Given a file, the tool finds its session from the file's metadata (which survives renaming and moving) and writes the new file next to the old one under the same name, with a counter unless `output.overwrite` is set. The output is always rebuilt from the raw pages, so nothing is compressed twice and every setting can change. The name proposed during the session is recorded and proposed again for the same destination folder. If the session folder is gone, the tool says so and exits with status 1. For PDFs from elsewhere, see [existing-pdfs.md](existing-pdfs.md).
 
 ## Output and exit status
 
