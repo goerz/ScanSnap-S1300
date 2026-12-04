@@ -179,6 +179,23 @@ import Testing
         let left = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
         #expect(left == Set([held.url.lastPathComponent, kept.url.lastPathComponent, recent.url.lastPathComponent, "notes"]))
         held.unlock()
-        #expect(SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now, keeping: kept.url).count == 1)
+        let heldPath = held.url.path
+        let inUse = SessionFolder.isInUse(held.url)
+        let removedAfter = SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now, keeping: kept.url)
+        if removedAfter.count != 1 {
+            // A flake seen about once in five full runs: say who holds the
+            // folder and what is in it.
+            var why = "in use: \(inUse); left: \((try? FileManager.default.contentsOfDirectory(atPath: heldPath)) ?? [])"
+            do { try FileManager.default.removeItem(atPath: heldPath) } catch { why += "; remove: \(error)" }
+            let lsof = Process()
+            lsof.executableURL = URL(filePath: "/usr/sbin/lsof")
+            lsof.arguments = ["+c", "0", heldPath]
+            let pipe = Pipe()
+            lsof.standardOutput = pipe
+            try? lsof.run()
+            lsof.waitUntilExit()
+            why += "; lsof: " + String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            Issue.record("the released folder was not removed: \(why)")
+        }
     }
 }
