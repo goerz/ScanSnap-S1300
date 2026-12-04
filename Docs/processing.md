@@ -8,7 +8,7 @@ The scanner reads both sides in one pass with two sensors, one above and one bel
 
 ## 2. Streaks
 
-A speck of dust on the glass in front of a sensor shows as a thin vertical line through every sheet. The frame begins with a few rows of the backing read before the sheet arrives; a column that is darker or lighter there than its neighbors is such a speck, and the line is filled in from its neighbors along the whole page. Real vertical lines on the paper are not touched, because they do not reach into the backing rows. `image.streaks` turns this off.
+A speck of dust on the glass in front of a sensor shows as a thin vertical line through every sheet, dark where the speck blocks the light, and light where a speck sat on the white strip while the scanner calibrated and was gone when it scanned. The frame shows the backing before the sheet (front) or after it (back); a column that is darker or lighter there than its neighbors is a candidate. It is repaired, filled in from its neighbors along the whole page, only when the plain paper of the sheet shows it too, by the same share and all along the sheet. Lines printed along the feed are not touched: they are far darker than a speck makes a column, and they are missing from the backing. Debris that arrives with the sheet, or lies on the strip where the sheet covers it, shows in the backing but not on the paper, and is left alone too. On a page with little plain paper (a dense grid or a picture to the edges), a streak may stay unrepaired. `image.streaks` turns this off.
 
 ## 3. The edge bands
 

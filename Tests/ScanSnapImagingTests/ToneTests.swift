@@ -597,6 +597,62 @@ private func pencilNote() -> RasterPage {
         #expect(result.light == [500])
     }
 
+    /// A frame at 300 dpi of `side`: a sheet of 1100 rows (paper 232, lines
+    /// of text) on the backing (182), before it on the front head's frame
+    /// and after it on the back head's. `lines` are ruled along the feed
+    /// (40) from 60 rows below the sheet's top to 60 above its bottom;
+    /// `debris` darkens columns by 14 in the backing next to the sheet
+    /// only (before it on the front, after it on the back), as dust that
+    /// comes or goes with the sheet; `dust` scales columns over the whole
+    /// frame, backing and sheet.
+    private func ruledFrame(side: Side, lines: [ClosedRange<Int>], debris: [ClosedRange<Int>] = [],
+                            dust: [(ClosedRange<Int>, Double)] = []) -> RasterPage {
+        let width = 1000, height = 1300
+        let top = side == .front ? 150 : 0, bottom = top + 1100
+        var pixels = [UInt8](repeating: 0, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                let onSheet = y >= top && y < bottom && x >= 40 && x < 960
+                var v = onSheet ? 232.0 : 182
+                if onSheet && (y - top) % 50 < 12 && (x / 13) % 3 != 2 && y > top + 150 && y < bottom - 150 { v = 30 }
+                if onSheet && y >= top + 60 && y < bottom - 60 && lines.contains(where: { $0.contains(x) }) { v = 40 }
+                if !onSheet && (side == .front ? y < top : y >= bottom) && debris.contains(where: { $0.contains(x) }) { v -= 14 }
+                for (columns, factor) in dust where columns.contains(x) { v *= factor }
+                for k in 0..<3 { pixels[(y * width + x) * 3 + k] = UInt8(v.rounded()) }
+            }
+        }
+        return RasterPage(kind: .rgb, width: width, height: height, resolution: 300, pixels: pixels)
+    }
+
+    /// Thin lines ruled along the feed (1 to 3 pixels) are print: they are
+    /// left as they are, even where debris marks the backing in their
+    /// columns, on either head.
+    @Test(arguments: [Side.front, .back])
+    func ruledLinesAlongTheFeedAreNotRepaired(side: Side) throws {
+        let lines = [300...300, 452...453, 610...612, 760...761]
+        let raw = ruledFrame(side: side, lines: lines, debris: [300...300, 452...453, 610...612])
+        let outline = try #require(SheetDetector.detect(raw, side: side))
+        let (out, result) = Streaks.repair(raw, outline: outline, side: side)
+        #expect(result.columns.isEmpty)
+        #expect(result.light.isEmpty)
+        #expect(out.pixels == raw.pixels)
+    }
+
+    /// Dust on the glass darkens its column on the backing and the sheet
+    /// alike: it is repaired, next to a ruled line over debris that is not.
+    @Test(arguments: [Side.front, .back])
+    func dustThatCrossesTheBackingIsStillRepaired(side: Side) throws {
+        let raw = ruledFrame(side: side, lines: [700...701], debris: [700...701], dust: [(500...500, 0.85)])
+        let outline = try #require(SheetDetector.detect(raw, side: side))
+        let (out, result) = Streaks.repair(raw, outline: outline, side: side)
+        #expect(result.columns == [500])
+        #expect(result.light.isEmpty)
+        for y in [100, 400, 700, 1200] {
+            #expect(out.pixels[(y * 1000 + 500) * 3] == out.pixels[(y * 1000 + 498) * 3], "row \(y)")
+        }
+        #expect(out.pixels[(600 * 1000 + 700) * 3] == raw.pixels[(600 * 1000 + 700) * 3])
+    }
+
     @Test func aCleanFrameIsLeftAlone() throws {
         let raw = frame(streaks: [])
         let outline = try #require(SheetDetector.detect(raw, side: .front))
