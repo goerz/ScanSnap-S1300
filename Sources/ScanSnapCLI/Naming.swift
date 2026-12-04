@@ -198,9 +198,10 @@ final class Naming: @unchecked Sendable {
         }
         guard text.complete || final else { return }
         let dates = DateCandidate.find(text.pages.map { ($0, pages[$0 - 1].text!) }, calendar: calendar)
-        let request = NamingRequest(text: text, dates: dates, families: families, names: read.names.count, examples: examples,
+        var request = NamingRequest(text: text, dates: dates, families: families, names: read.names.count, examples: examples,
                                     guidance: settings.name.instructions, maxWords: settings.name.maxWords,
                                     folderYear: read.folderYear)
+        if case let .tags(tags) = settings.ocr.languages { request.languages = tags }
         let start: Bool = lock.withLock {
             if let asked, asked.text == text.text, asked.pages == text.pages { return false }
             asked = text

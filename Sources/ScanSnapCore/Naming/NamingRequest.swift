@@ -205,6 +205,9 @@ public struct NamingRequest: Sendable {
     /// Japanese character, and the model then wrote the title of an English
     /// letter in Japanese.
     public var language: String?
+    /// The languages the document may be in, as BCP 47 tags (`ocr.languages`
+    /// when it is a list); empty for any.
+    public var languages: [String] = []
 
     /// - Parameters:
     ///   - families: the destination's families.

@@ -257,4 +257,14 @@ private func page(_ lines: [String]) -> PageText {
         #expect(FoundationModelsExtractor.language(of: "Sehr geehrte Damen und Herren, anbei erhalten Sie die Rechnung für den Monat November.") == "German")
         #expect(FoundationModelsExtractor.language(of: "12 34 56") == nil)
     }
+
+    /// With `ocr.languages` set, the choice is among those languages: a
+    /// short Dutch note is taken as German or English, never as Dutch.
+    @Test func theOCRLanguagesLimitTheChoice() {
+        let dutch = "Hartelijk dank voor uw bestelling. De rekening volgt binnenkort per post."
+        #expect(FoundationModelsExtractor.language(of: dutch) == "Dutch")
+        let limited = FoundationModelsExtractor.language(of: dutch, among: ["en-US", "de-DE"], sureness: 0)
+        #expect(limited == "German" || limited == "English")
+        #expect(FoundationModelsExtractor.language(of: "お® Example Mutual Company, renewal notice", among: ["en-US", "de-DE"]) == "English")
+    }
 }

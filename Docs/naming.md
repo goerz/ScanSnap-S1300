@@ -117,7 +117,7 @@ The document's text is read by Apple's on-device language model (`name.extract`;
 - the dates found in the text, as a numbered list;
 - the newest names of the folder, as examples of your wording (`name.examples`), and your own guidance (`name.instructions`).
 
-The model chooses which of the listed dates is the document's own date, or none, and writes the title, the sender, and the kind of document in its own words. The title is asked for in the document's language, which the code finds first (with Apple's NaturalLanguage) and names in the question, so that a logo misread as a character of another script does not turn the title of an English letter into Japanese. It cannot invent a date, because the answer is restricted to the list. It is not asked about families.
+The model chooses which of the listed dates is the document's own date, or none, and writes the title, the sender, and the kind of document in its own words. The title is asked for in the document's language, which the code finds first (with Apple's NaturalLanguage, among the languages of `ocr.languages` when that is a list) and names in the question, so that a logo misread as a character of another script does not turn the title of an English letter into Japanese. It cannot invent a date, because the answer is restricted to the list. It is not asked about families.
 
 The code then decides everything else, and checks the answer:
 

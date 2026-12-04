@@ -421,7 +421,7 @@ enabled = false
 
 Default: `"auto"`. `"auto"` or a list of BCP 47 language tags.
 
-The languages to recognize. `"auto"` lets Vision detect them. Naming the languages helps with short pages and mixed documents. The option `--lang en-US,de-DE` sets this key.
+The languages to recognize. `"auto"` lets Vision detect them. Naming the languages helps with short pages and mixed documents, keeps Vision from reading a logo as a character of another script, and limits the language the proposed name's title is written in to these. The option `--lang en-US,de-DE` sets this key.
 
 ```toml
 languages = ["en-US", "de-DE"]

@@ -61,7 +61,7 @@ public struct FoundationModelsExtractor: NameExtractor {
             tokens = try await model.tokenCount(for: Prompt(request.text.text))
         }
         let cut = full - request.text.text.count
-        request.language = request.language ?? Self.language(of: request.text.text)
+        request.language = request.language ?? Self.language(of: request.text.text, among: request.languages)
         let options = GenerationOptions(samplingMode: .greedy)
         do {
             let session = LanguageModelSession(model: model, instructions: request.instructions)
@@ -92,9 +92,12 @@ public struct FoundationModelsExtractor: NameExtractor {
 
     /// The text's language by its English name, when NaturalLanguage is
     /// sure of it (probability at least `sureness`). A few misread glyphs
-    /// in another script do not move it.
-    static func language(of text: String, sureness: Double = 0.8) -> String? {
+    /// in another script do not move it. `among` (BCP 47 tags, such as
+    /// `ocr.languages`) limits the choice; empty allows any language.
+    static func language(of text: String, among tags: [String] = [], sureness: Double = 0.8) -> String? {
         let recognizer = NLLanguageRecognizer()
+        let constraints = tags.compactMap { Locale.Language(identifier: $0).languageCode?.identifier }.map(NLLanguage.init(rawValue:))
+        if !constraints.isEmpty { recognizer.languageConstraints = constraints }
         recognizer.processString(text)
         guard let (language, probability) = recognizer.languageHypotheses(withMaximum: 1).first,
               probability >= sureness, language != .undetermined else { return nil }
