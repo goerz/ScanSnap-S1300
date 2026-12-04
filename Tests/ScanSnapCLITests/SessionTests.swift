@@ -272,6 +272,36 @@ private func simulator(sheets: Int, lines: Int = 40) throws -> SimulatedScanner 
         try? FileManager.default.removeItem(at: result.root)
     }
 
+    @Test func aRawPageThatCannotBeWrittenStopsTheSave() async throws {
+        let sim = try simulator(sheets: 2)
+        let bus = SimulatedBus(sim)
+        let result = try await runSession(bus) { session, out in
+            try await until(out, prints: "ready. Load paper")
+            let folder = try #require(session.folder)
+            try FileManager.default.createDirectory(at: folder.url.appending(path: "sheet-002-front.ppm/x"),
+                                                    withIntermediateDirectories: true)
+            sim.pressButton()
+            try await until(out, prints: "chute empty, 2 pages so far")
+            session.send(.endOfInput)
+        }
+        #expect(result.outcome == .finished(name: nil))
+        let folder = try #require(result.session.folder)
+        let log = Capture()
+        do {
+            try await ScanSnapCommand.conclude(session: result.session, outcome: result.outcome, finisher: finisher(result.root),
+                                               console: Console(level: .quiet, sink: log), stdout: Capture())
+            Issue.record("a document without one of its pages must not be saved")
+        } catch let error as ExitError {
+            #expect(error.status == .error)
+            #expect(error.message.contains("scansnap --reprocess \(folder.url.path)"))
+        }
+        #expect(log.snapshot.contains("could not write sheet-002-front.ppm"))
+        #expect(try SessionRecord.read(folder.url).pages.map(\.file.lastPathComponent) == ["sheet-001-front.ppm"])
+        let saved = try FileManager.default.contentsOfDirectory(atPath: result.root.path).filter { $0.hasSuffix(".pdf") }
+        #expect(saved.isEmpty)
+        try? FileManager.default.removeItem(at: result.root)
+    }
+
     @Test func aScannerHeldByAnotherRunFailsWithoutASession() async throws {
         let sim = try simulator(sheets: 1)
         let held = SimulatedBus(sim)

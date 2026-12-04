@@ -75,3 +75,34 @@ import Testing
         }
     }
 }
+
+@Suite struct OutputThatCannotBeWritten {
+    @Test func aClosedPipeOrTerminalDoesNotStopTheTool() throws {
+        signal(SIGPIPE, SIG_IGN)
+        var ends: [Int32] = [0, 0]
+        #expect(pipe(&ends) == 0)
+        close(ends[0])
+        // Before, FileHandle raised an exception here and the process ended.
+        DescriptorWriter.write("saved\n", to: ends[1])
+        close(ends[1])
+        DescriptorWriter.write("saved\n", to: ends[1])
+        DescriptorWriter.write("saved\n", to: -1)
+    }
+
+    @Test func everyByteReachesAnOpenPipe() throws {
+        var ends: [Int32] = [0, 0]
+        #expect(pipe(&ends) == 0)
+        defer { close(ends[0]) }
+        let text = String(repeating: "ä line\n", count: 1000)
+        DescriptorWriter.write(text, to: ends[1])
+        close(ends[1])
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = read(ends[0], &buffer, buffer.count)
+            if n <= 0 { break }
+            data.append(contentsOf: buffer[0..<n])
+        }
+        #expect(String(decoding: data, as: UTF8.self) == text)
+    }
+}

@@ -81,6 +81,26 @@ public final class SessionFolder: @unchecked Sendable {
         lockDescriptor = -1
     }
 
+    /// A hold on an existing session folder, for a run that works on it
+    /// (`--reprocess`): while it lasts, the cleanup of other runs passes
+    /// the folder by. Nil when another run holds it already, which protects
+    /// it as well.
+    public final class Hold: Sendable {
+        private let descriptor: Int32
+
+        public init?(_ url: URL) {
+            let fd = open(url.path, O_RDONLY | O_CLOEXEC)
+            guard fd >= 0 else { return nil }
+            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+                close(fd)
+                return nil
+            }
+            descriptor = fd
+        }
+
+        deinit { close(descriptor) }
+    }
+
     /// Whether a running session holds the folder.
     static func isInUse(_ url: URL) -> Bool {
         let fd = open(url.path, O_RDONLY | O_CLOEXEC)
@@ -172,7 +192,10 @@ public final class SessionFolder: @unchecked Sendable {
     }
 
     /// Queues the sheet's pages for writing and records them. Returns the
-    /// files, which exist once `waitUntilWritten` returns.
+    /// files, which exist once `waitUntilWritten` returns. A page is
+    /// written under a temporary name and renamed when complete, and its
+    /// record is added only then, so `session.toml` never lists a page that
+    /// is missing or cut short, whenever the run stops.
     @discardableResult
     public func add(_ sheet: ScannedSheet, batch: Int, resolution: Int) -> [URL] {
         var urls: [URL] = []
@@ -191,10 +214,10 @@ public final class SessionFolder: @unchecked Sendable {
                 "lines_read": .integer(Int64(sheet.linesRead)),
                 "lines_reported": .integer(Int64(sheet.linesReported)),
             ]
-            lock.withLock { records.append(record) }
             queue.async {
                 do {
                     try Self.writePPM(page, to: file)
+                    self.lock.withLock { self.records.append(record) }
                 } catch {
                     self.lock.withLock { self.errors.append("\(name): \(error.localizedDescription)") }
                 }
@@ -248,6 +271,6 @@ public final class SessionFolder: @unchecked Sendable {
     static func writePPM(_ page: PageBuffer, to url: URL) throws {
         var data = Data(PPMHeader.text(width: page.width, height: page.height).utf8)
         page.withPixels { data.append($0) }
-        try data.write(to: url)
+        try data.write(to: url, options: .atomic)
     }
 }

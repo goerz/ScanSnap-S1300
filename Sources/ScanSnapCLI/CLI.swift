@@ -13,6 +13,9 @@ public enum CLI {
     public static func run(_ arguments: [String],
                            configDirectory: URL = ProfileStore.defaultConfigDirectory,
                            sessionRoot: URL = SessionFolder.defaultRoot) async -> Int32 {
+        // A closed pipe on stdout or stderr makes writes fail instead of
+        // ending the process, so the save goes on.
+        signal(SIGPIPE, SIG_IGN)
         do {
             var command = try ScanSnapCommand.parseAsRoot(arguments)
             if var scan = command as? ScanSnapCommand {

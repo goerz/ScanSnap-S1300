@@ -101,6 +101,64 @@ import Testing
         #expect(SessionFolder.creationDate(ofFolderNamed: "2026-12-03-12080x") == nil)
     }
 
+    @Test func savesAreAppendedToTheRecord() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try SessionFolder.create(root: root, settingsTOML: "")
+        folder.unlock()
+        // Two runs that opened the record before either wrote to it.
+        DispatchQueue.concurrentPerform(iterations: 8) { i in
+            SessionRecord.appendSaved([URL(filePath: "/out/doc-\(i).pdf")], to: folder.url)
+        }
+        let table = try TOMLReader.parse(String(contentsOf: folder.url.appending(path: "session.toml"), encoding: .utf8))
+        guard case let .array(saved)? = table["saved"] else {
+            Issue.record("no [[saved]] tables")
+            return
+        }
+        let files = saved.compactMap { if case let .table(t) = $0, case let .string(f)? = t["file"] { f } else { nil } }
+        #expect(Set(files) == Set((0..<8).map { "/out/doc-\($0).pdf" }))
+        #expect(try SessionRecord.read(folder.url).pages.isEmpty)
+    }
+
+    @Test func aHeldFolderIsNotRemoved() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let old = try SessionFolder.create(root: root, date: now - 40 * 86400, settingsTOML: "")
+        old.unlock()
+        var hold = SessionFolder.Hold(old.url)
+        #expect(hold != nil)
+        #expect(SessionFolder.Hold(old.url) == nil, "one hold at a time")
+        #expect(SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now).isEmpty)
+        hold = nil
+        #expect(SessionFolder.removeExpired(root: root, olderThan: TimeSpan(parsing: "30d")!, now: now).count == 1)
+    }
+
+    @Test func aPageThatCannotBeWrittenIsNotRecorded() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try SessionFolder.create(root: root, settingsTOML: "")
+        // A folder in the way of one page makes its write fail.
+        let blocked = folder.url.appending(path: "sheet-002-front.ppm")
+        try FileManager.default.createDirectory(at: blocked.appending(path: "x"), withIntermediateDirectories: true)
+        for number in 1...2 {
+            let front = PageBuffer(width: 5, capacity: 4)
+            front.height = 4
+            let back = PageBuffer(width: 5, capacity: 4)
+            back.height = 3
+            folder.add(ScannedSheet(number: number, pages: [(side: .front, page: front), (side: .back, page: back)],
+                                    linesRead: 4, linesReported: 4, blocks: 1, seconds: 0), batch: 1, resolution: 150)
+        }
+        let errors = folder.waitUntilWritten()
+        #expect(errors.count == 1 && errors[0].hasPrefix("sheet-002-front.ppm: "))
+        let record = try SessionRecord.read(folder.url)
+        #expect(record.pages.map(\.file.lastPathComponent) == ["sheet-001-front.ppm", "sheet-001-back.ppm", "sheet-002-back.ppm"])
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.url.path).sorted()
+        #expect(left == ["session.toml", "sheet-001-back.ppm", "sheet-001-front.ppm", "sheet-002-back.ppm", "sheet-002-front.ppm"],
+                "no temporary file is left")
+        folder.unlock()
+    }
+
     @Test func expiredFoldersAreRemovedButNotHeldOrForeignOnes() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "scansnap-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

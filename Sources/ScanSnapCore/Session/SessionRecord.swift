@@ -89,15 +89,19 @@ extension SessionRecord {
     /// no longer rewritten once the scan is over, so appending is safe.
     public static func appendSaved(_ files: [URL], to folder: URL, date: Date = Date()) {
         let url = folder.appending(path: "session.toml")
-        guard let handle = try? FileHandle(forWritingTo: url) else { return }
-        defer { try? handle.close() }
         let stamp = ISO8601DateFormatter().string(from: date)
         var text = ""
         for file in files {
             text += "\n[[saved]]\nfile = \(TOMLValue.string(file.path).tomlLiteral)\nsaved = \(TOMLValue.string(stamp).tomlLiteral)\n"
         }
-        _ = try? handle.seekToEnd()
-        try? handle.write(contentsOf: Data(text.utf8))
+        // One write in append mode: two runs saving the same session
+        // (two --reprocess at once) add their tables one after the other
+        // instead of writing over each other.
+        let fd = open(url.path, O_WRONLY | O_APPEND | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        let bytes = Array(text.utf8)
+        _ = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
     }
 }
 

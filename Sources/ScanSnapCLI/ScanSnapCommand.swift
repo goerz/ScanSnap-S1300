@@ -295,6 +295,10 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                 // The new output goes next to the file, under its name.
                 if output == nil { finisher.output = file.path }
             }
+            // Held until the run ends, so that no other run's cleanup
+            // removes the folder while its pages are read.
+            let hold = SessionFolder.Hold(url)
+            defer { withExtendedLifetime(hold) {} }
             Self.removeExpiredSessions(settings: settings, root: root, keeping: url, console: console)
             let record: SessionRecord
             do {
@@ -342,12 +346,20 @@ public struct ScanSnapCommand: AsyncParsableCommand {
     /// turns the outcome into the exit status.
     static func conclude(session: Session, outcome: SessionMachine.Outcome, finisher: Finisher,
                          console: Console, stdout: some TextSink) async throws {
-        for error in session.closeFolder() { console.warning("could not write \(error)") }
+        let writeErrors = session.closeFolder()
+        for error in writeErrors { console.warning("could not write \(error)") }
         let files = session.pageFiles
         switch outcome {
         case let .finished(name):
             guard let folder = session.folder, !files.isEmpty else {
                 throw ExitError(.error, "no pages scanned, nothing saved")
+            }
+            // A document without a page it should have is worse than none.
+            // The session lists only the pages written whole, so
+            // --reprocess saves those.
+            guard writeErrors.isEmpty else {
+                throw ExitError(.error, "a raw page could not be written, nothing saved. The pages written are in "
+                    + "\(folder.url.path); to save them: scansnap --reprocess \(shellQuoted(folder.url.path))")
             }
             let record: SessionRecord
             do {
@@ -732,13 +744,33 @@ public protocol TextSink {
 public final class StandardOutput: TextSink, Sendable {
     public static let shared = StandardOutput()
     public func write(_ text: String) {
-        FileHandle.standardOutput.write(Data(text.utf8))
+        DescriptorWriter.write(text, to: STDOUT_FILENO)
     }
 }
 
 public final class StandardError: TextSink, Sendable {
     public static let shared = StandardError()
     public func write(_ text: String) {
-        FileHandle.standardError.write(Data(text.utf8))
+        DescriptorWriter.write(text, to: STDERR_FILENO)
+    }
+}
+
+/// Writes that cannot stop the tool. A terminal window that closes, or a
+/// pipe whose reader is gone, makes every later write fail (EIO, EPIPE);
+/// `FileHandle.write(_:)` raises an exception on that, which ends the
+/// process before the document is saved. Here a failed write is dropped.
+enum DescriptorWriter {
+    static func write(_ text: String, to fd: Int32) {
+        var bytes = Array(text.utf8)[...]
+        while !bytes.isEmpty {
+            let n = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            if n > 0 {
+                bytes = bytes.dropFirst(n)
+            } else if n < 0 && errno == EINTR {
+                continue
+            } else {
+                return
+            }
+        }
     }
 }
