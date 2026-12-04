@@ -28,12 +28,21 @@ Check any copy with `shasum -a 256 1300_0C26.nal` before using it. The ways to g
 
 1. **From an installed ScanSnap Manager.** If ScanSnap Manager is installed on the Mac, the file is at `/Applications/ScanSnap/Sub/SSMagAdjust.app/Contents/Resources/Firmware/1300_0C26.nal` (and a second copy in `/Applications/ScanSnap/ScanSnap Manager.app/Contents/Resources/Firmware/`). `make firmware` finds it there by itself.
 
-2. **From a community mirror.** The [scansnap-firmware](https://github.com/stevleibelt/scansnap-firmware) repository collects the firmware files of the ScanSnap models. It is not affiliated with the manufacturer or with this project; its copy was byte-identical to the one above when checked on 2026-12-03, but check the checksum yourself:
+2. **From a third-party download.** Two independent sites serve the file directly. Neither is affiliated with the manufacturer or with this project; both served a byte-identical copy when checked on 2026-12-03, but check the checksum yourself:
 
-   ```sh
-   curl -LO https://raw.githubusercontent.com/stevleibelt/scansnap-firmware/master/1300_0C26.nal
-   shasum -a 256 1300_0C26.nal
-   ```
+   - The [scansnap-firmware](https://github.com/stevleibelt/scansnap-firmware) repository, which collects the firmware files of the ScanSnap models:
+
+     ```sh
+     curl -LO https://raw.githubusercontent.com/stevleibelt/scansnap-firmware/master/1300_0C26.nal
+     shasum -a 256 1300_0C26.nal
+     ```
+
+   - An [article on using the S1300 under Linux](https://www.josharcher.uk/code/install-scansnap-s1300-drivers-linux/), which links the file:
+
+     ```sh
+     curl -LO https://www.josharcher.uk/static/files/2016/10/1300_0C26.nal
+     shasum -a 256 1300_0C26.nal
+     ```
 
 3. **From the manufacturer's last Mac installer.** The manufacturer no longer offers ScanSnap Manager for download, but the Internet Archive keeps the last Mac version, ScanSnap Manager V7.2L70 ([MacManagerV72L70WW.dmg](https://web.archive.org/web/20240822211750/https://origin.pfultd.com/downloads/IMAGE/driver/ss/inst/ix1500/m-software/MacManagerV72L70WW.dmg), 1,299,359,967 bytes, SHA-256 `e7b42b7708139baee513c52929c8a1c6a93f5061c97da2fcbbcc763b623e3491`, identical to the original). The firmware can be taken out of it without installing anything; this needs about 1.3 GB of temporary space and takes seconds:
 
