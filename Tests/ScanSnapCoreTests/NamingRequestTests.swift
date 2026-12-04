@@ -85,60 +85,62 @@ private func page(_ lines: [String], height: Int = 3300) -> PageText {
         #expect(NameAnswer.parsePlain("nothing useful").values.isEmpty)
     }
 
-    private var request: NamingRequest {
-        let families = NameFamily.detect([
-            "2026-09-01_Check_1051_Rent_Sep", "2026-10-01_Check_1052_Rent_Oct",
-            "2026-03-15_ACME_Invoice_0031570130", "2026-04-15_ACME_Invoice_0031570977",
-            "2026-11-03_Water_Bill", "2026-10-02_Water_Bill",
-        ])
-        let text = NamingText(text: "ACME Supply\nInvoice No. 31570555\nDate: November 20, 2026\nfor December", pages: [1])
+    private let invoices = [
+        "2026-03-15_ACME_Invoice_0031570130", "2026-04-15_ACME_Invoice_0031570977", "2026-05-15_ACME_Invoice_0031571502",
+        "2026-06-15_ACME_Invoice_0031572040",
+    ]
+
+    private func request(_ names: [String], text: String = "ACME Supply\nInvoice No. 31570555\nDate: November 20, 2026\nfor December")
+        -> NamingRequest {
+        let text = NamingText(text: text, pages: [1])
         let dates = DateCandidate.find([(1, page(text.text.components(separatedBy: "\n")))], calendar: utc)
-        return NamingRequest(text: text, dates: dates, families: families, examples: [], guidance: "", maxWords: 6)
+        return NamingRequest(text: text, dates: dates, families: NameFamily.detect(names), names: names.count, examples: [],
+                             guidance: "", maxWords: 6)
     }
 
-    @Test func theAnswerIsCheckedAgainstItsLists() {
-        let request = request
-        #expect(request.families.first?.skeleton == "{date}_ACME_Invoice_{number}")
-        // Rent's month follows its date in both members, so only the number is asked.
-        #expect(request.keys == ["title", "sender", "kind", "date", "family", "number"])
+    @Test func theModelIsAskedNoFamily() {
+        let request = request(invoices)
+        #expect(request.keys == ["title", "sender", "kind", "date"])
         #expect(request.dateChoices == ["2026-11-20", "none"])
-        #expect(request.prompt(plain: true).hasSuffix("number: <a number from the list, or none>"))
+        #expect(request.prompt(plain: true).hasSuffix("date: <a date from the list, or none>"))
+        #expect(!request.prompt(plain: false).contains("Famil") && !request.instructions.contains("family"))
+    }
+
+    @Test func aFamilyThatIsMostOfTheFolderNamesTheDocument() {
+        let request = request(invoices + ["2026-08-15_Doctor_Visit"])
+        #expect(request.family?.skeleton == "{date}_ACME_Invoice_{number}")
         let scan = day(2026, 12, 1)
-        var answer = NameAnswer(["title": " Invoice ", "sender": "none", "date": "1.", "family": "1"])
+        var answer = NameAnswer(["title": " Invoice ", "sender": "none", "date": "1."])
         var resolved = request.resolve(answer, scanDate: scan, calendar: utc)
         #expect(resolved.title == "Invoice")
         #expect(resolved.sender == nil)
         #expect(resolved.date?.iso == "2026-11-20")
-        // The one number sharing the members' leading digits is taken without asking.
+        // The one number sharing the members' leading digits is taken.
         #expect(resolved.familyName == "2026-11-20_ACME_Invoice_0031570555")
         // A date not on the list is none, and the scan date stands in.
         answer["date"] = "2026-11-21"
         resolved = request.resolve(answer, scanDate: scan, calendar: utc)
         #expect(resolved.date == nil)
         #expect(resolved.familyName == "2026-12-01_ACME_Invoice_0031570555")
-        // The water family is not supported: none of its words, another's present.
-        let water = request.families.firstIndex { $0.skeleton == "{date}_Water_Bill" }!
-        answer["family"] = String(water + 1)
-        resolved = request.resolve(answer, scanDate: scan, calendar: utc)
-        #expect(resolved.family == nil)
-        #expect(resolved.familySetAside == "the text does not show more of its own words than of another family's")
-        // A family number off the list is none.
-        answer["family"] = "9"
-        #expect(request.resolve(answer, scanDate: scan, calendar: utc).family == nil)
+    }
+
+    @Test func aFamilyAmongOtherFilesDoesNotApply() {
+        // Four of six names: two thirds, below four fifths.
+        let mixed = request(invoices + ["2026-08-15_Doctor_Visit", "2026-09-01_Lease"])
+        #expect(mixed.family == nil)
+        #expect(mixed.resolve(NameAnswer(["title": "Invoice"]), scanDate: day(2026, 12, 1), calendar: utc).familyName == nil)
+        // Two members are too few, even alone.
+        #expect(request(Array(invoices.prefix(2))).family == nil)
+        // Two series: neither is four fifths.
+        #expect(request(invoices + ["2026-11-03_Water_Bill", "2026-10-02_Water_Bill", "2026-09-01_Water_Bill"]).family == nil)
     }
 
     @Test func aFamilyWhosePartsAreNotInTheTextDoesNotApply() {
-        let base = request
-        let text = NamingText(text: "Rent for December\nDate: November 20, 2026", pages: [1])
-        let request = NamingRequest(text: text, dates: base.dates, families: base.allFamilies, examples: [], guidance: "",
-                                    maxWords: 6)
-        let rent = request.families.firstIndex { $0.skeleton == "{date}_Check_{number}_Rent_{month}" }!
-        var answer = NameAnswer(["family": String(rent + 1), "date": "2026-11-20", "month": "December"])
-        var resolved = request.resolve(answer, scanDate: day(2026, 12, 1), calendar: utc)
-        #expect(resolved.familySetAside == "a part is not in the text")
-        // A number not in the text is not taken.
-        answer["number"] = "1058"
-        resolved = request.resolve(answer, scanDate: day(2026, 12, 1), calendar: utc)
+        let checks = ["2026-08-01_Check_1050_Rent_Aug", "2026-09-01_Check_1051_Rent_Sep", "2026-10-01_Check_1052_Rent_Oct"]
+        let request = request(checks, text: "Rent for December\nDate: November 20, 2026")
+        #expect(request.family != nil)
+        let resolved = request.resolve(NameAnswer(["date": "2026-11-20"]), scanDate: day(2026, 12, 1), calendar: utc)
         #expect(resolved.family == nil)
+        #expect(resolved.familySetAside == "a part is not in the text")
     }
 }

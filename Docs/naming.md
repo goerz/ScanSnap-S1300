@@ -4,7 +4,7 @@ When a session ends, `scansnap` proposes a name for the document and prints it a
 
 The form is chosen in this order, and the first that applies wins:
 
-1. **A family of names** in the folder, if the document belongs to one.
+1. **A family of names**, if the folder holds little else.
 2. **The folder's general form**, if most of its names share one.
 3. **The template**, `name.template`.
 4. **The fallback**, `name.fallback`, when the document gives nothing to name it by.
@@ -32,7 +32,9 @@ These are two families: `DATE_Water_Bill` and `Acme_Power_Statement_YEAR-MONTH`.
 - a year (`2025`), a quarter (`Q3`), or a month name (`March`, `Mar`, `märz`), standing on its own;
 - a number of three or more digits, such as an account or invoice number (`Invoice_10234`).
 
-When a document belongs to a family, its name is made exactly like the family's: the fixed text is copied as it stands, the date is written in the family's own format, a number keeps the family's zero padding, and a month name keeps its language, length, and capitals. A water bill dated December 2 in the folder above becomes `2026-12-02_Water_Bill.pdf`, whatever `name.template` and `name.separator` say.
+A family names a new document only where the folder holds little else: it needs at least three members, and they must be at least four fifths of the names read for the destination (the folder's own, and those of neighboring years, see below). The folder above has two series, three water bills of five names, so neither applies there. A folder of nothing but water bills continues its series, and so does one with a stray file among a dozen bills. A folder with two series, or with one series among other documents, applies none: the document is named by the folder's general form or the template, because the tool cannot tell from the text alone which series, if any, a new document belongs to. Measured on real archives, guessing that from the text gave a wrong series to many one-off documents, and a wrong series looks right at a glance, while a plain name is obviously one to check.
+
+Where a family applies, the new name is made exactly like the family's: the fixed text is copied as it stands, the date is written in the family's own format, a number keeps the family's zero padding, and a month name keeps its language, length, and capitals. A water bill dated December 2, filed in a folder of water bills, becomes `2026-12-02_Water_Bill.pdf`, whatever `name.template` and `name.separator` say.
 
 ### Parts that follow a rule
 
@@ -50,7 +52,7 @@ Taxes/
         └── Example_Bank_Statement_2026-12.pdf
 ```
 
-the year in `1099-INT_YEAR_Example_Bank` is always the year of the folder the file is in, even though the form arrives in the following January. The tool finds such rules from the names themselves: a part's value can be the folder's year, the document date's year (or the year before or after it), the document date's month, or a fixed table from the document's month (a statement dated in January names the December before, say). A rule needs at least two names that agree with it and none against it; otherwise the part is read from the document. With `-v`, the `name:` line names each rule, such as `year from the folder's year, as in all 3 names`.
+the year in `1099-INT_YEAR_Example_Bank` is always the year of the folder the file is in, even though the form arrives in the following January. The tool finds such rules from the names themselves: a part's value can be the folder's year, the document date's year (or the year before or after it), the document date's month, or a fixed table from the document's month (a statement dated in January names the December before, say). A rule needs at least two names that agree with it and none against it. A number with no rule is taken from the text only when exactly one number there begins like the family's numbers. A part that can be filled neither way means the family does not apply to this document. With `-v`, the `name:` line names each rule, such as `year from the folder's year, as in all 3 names`.
 
 ### Folders by year
 
@@ -58,7 +60,7 @@ When the destination folder lies in a tree with one folder per year, month, or d
 
 ## The folder's general form
 
-When the document belongs to no family, the folder's names may still agree on a general form: where the date stands (first, last, or not at all) and in which format, what joins the date to the rest, what joins the words, and how they are capitalized. Each of these is settled on its own when at least 70% of at least five names that show it agree. For example, in a folder of names like
+When no family applies, the folder's names may still agree on a general form: where the date stands (first, last, or not at all) and in which format, what joins the date to the rest, what joins the words, and how they are capitalized. Each of these is settled on its own when at least 70% of at least five names that show it agree. For example, in a folder of names like
 
 ```
 2026-10-14_Dentist_Appointment.pdf
@@ -80,17 +82,15 @@ The fallback, `name.fallback`, takes over when nothing else gives a name: the pa
 The document's text is read by Apple's on-device language model (`name.extract`; Apple Intelligence must be on, and nothing leaves the Mac). It sees the text of the first page, or of up to three pages when the first is a cover sheet with little text, together with:
 
 - the dates found in the text, as a numbered list;
-- the families of the destination folder, ranked by how many of their words occur in the text, at most ten;
-- for each varying part of those families, the candidates found in the text (numbers of the right length, years, quarters, month names);
 - the newest names of the folder, as examples of your wording (`name.examples`), and your own guidance (`name.instructions`).
 
-The model answers by choosing from these lists: which family the document belongs to, or none; which of the listed dates is the document's own date; which candidate fills each part. It writes only the title, the sender, and the kind of document in its own words. It cannot invent a date, a number, or a family, because the answer is restricted to the lists.
+The model chooses which of the listed dates is the document's own date, or none, and writes the title, the sender, and the kind of document in its own words. It cannot invent a date, because the answer is restricted to the list. It is not asked about families.
 
 The code then decides everything else, and checks the answer:
 
 - The form of the name, from the family, the folder, or the template, as above.
 - A family's fixed text and formats, and the parts that follow a rule.
-- A family is set aside unless the text contains more of its own words (those of its fixed text that no other family in the folder has) than of any other offered family's, and also when one of its parts has no value in the text. Where several families look alike, the model alone often picks the wrong one; this check removes most of those choices, at the cost of some right ones, which is the better trade, because a wrong family gives a confidently wrong name while the folder's form or the template gives a plain one. The name then falls through to the folder's form or the template, and `-v` says why.
+- Whether a family applies, by its share of the folder's names alone, and whether its parts can be filled. When they cannot, the name falls through to the folder's form or the template, and `-v` says why.
 - A sender whose words do not all occur in the text is dropped, and so is a number in the title or kind that does not.
 - Each field is cut to `name.max_words` words, turned into ASCII with `name.ascii`, and stripped of characters that file names should not have.
 - A counter is added if the name is taken, unless `output.overwrite` is set.

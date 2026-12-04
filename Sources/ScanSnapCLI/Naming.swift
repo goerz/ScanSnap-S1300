@@ -80,7 +80,9 @@ final class Naming: @unchecked Sendable {
         if let unavailable { console.detail("name: no extractor, \(unavailable)") }
         if name.follow {
             let where_ = read.folders.count > 1 ? "\(read.folders.count) folders" : directory.path
-            console.detail("name: \(read.names.count) names in \(where_), \(families.count) famil\(families.count == 1 ? "y" : "ies")")
+            let dominant = NameFamily.dominant(families, names: read.names.count)
+            console.detail("name: \(read.names.count) names in \(where_), \(families.count) famil\(families.count == 1 ? "y" : "ies")"
+                + (dominant.map { ", \($0.members) of them like \($0.newest), which new documents follow" } ?? ""))
         }
     }
 
@@ -153,7 +155,7 @@ final class Naming: @unchecked Sendable {
         }
         guard text.complete || final else { return }
         let dates = DateCandidate.find(text.pages.map { ($0, pages[$0 - 1].text!) }, calendar: calendar)
-        let request = NamingRequest(text: text, dates: dates, families: families, examples: examples,
+        let request = NamingRequest(text: text, dates: dates, families: families, names: read.names.count, examples: examples,
                                     guidance: settings.name.instructions, maxWords: settings.name.maxWords,
                                     folderYear: read.folderYear)
         let start: Bool = lock.withLock {
@@ -168,7 +170,7 @@ final class Naming: @unchecked Sendable {
             console.detail("name: extractor read pages \(text.pages.map(String.init).joined(separator: ", ")), "
                 + "\(text.text.count) characters\(result.cut > 0 ? " (\(result.cut) left out)" : ""), "
                 + "\(dates.count) date\(dates.count == 1 ? "" : "s"), "
-                + "\(request.families.count) famil\(request.families.count == 1 ? "y" : "ies") offered; \(result.description)")
+                + "\(result.description)")
             let change: (@Sendable () -> Void)? = lock.withLock {
                 // A later question supersedes this one.
                 guard asked == text else { return nil }
@@ -259,7 +261,7 @@ final class Naming: @unchecked Sendable {
         let builder = NameBuilder(settings: settings.name, timeZone: calendar.timeZone, convention: convention)
         let (stem, form) = builder.proposal(fields)
         var setAside = ""
-        if let reason = resolved?.familySetAside { setAside = " (the family offered was set aside: \(reason))" }
+        if let reason = resolved?.familySetAside { setAside = " (the folder's series does not apply: \(reason))" }
         switch form {
         case .folder:
             let description = builder.convention.map { "following \($0.names) names in \(directory.path): "

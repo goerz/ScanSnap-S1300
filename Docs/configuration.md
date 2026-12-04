@@ -554,7 +554,7 @@ template = "{date}_{sender}_{title}"
 
 Default: `true`. `true` or `false`.
 
-Gives the new name the form of the names already in `output.directory`. Documents that belong to a family of names there, such as `2026-11-03_Water_Bill` and `2026-10-02_Water_Bill`, are named exactly like it; otherwise the folder's general habits (where the date stands and in which format, how words are joined and capitalized) apply where most names agree. When the folder lies in a tree with one folder per year (`Taxes/2026/...`), the same folders of neighboring years are read too. With `false`, only the profile's keys decide the form. See [naming.md](naming.md).
+Gives the new name the form of the names already in `output.directory`. Where nearly all names there form one family, such as `2026-11-03_Water_Bill`, `2026-10-02_Water_Bill`, and so on, new documents are named exactly like it; otherwise the folder's general habits (where the date stands and in which format, how words are joined and capitalized) apply where most names agree. When the folder lies in a tree with one folder per year (`Taxes/2026/...`), the same folders of neighboring years are read too. With `false`, only the profile's keys decide the form. See [naming.md](naming.md).
 
 ```toml
 follow = false
@@ -574,7 +574,7 @@ fallback = "scan_{scan_date}_{n}"
 
 Default: `true`. `true` or `false`.
 
-Reads the title, sender, kind, and date of the document from its text with Apple's on-device language model (Apple Intelligence must be on), and picks the family of names the document belongs to. Nothing leaves the Mac. The model only chooses and fills fields; the code assembles the name, cuts each field to `name.max_words`, and drops a sender or number that is not in the text. It needs `ocr.enabled`. With `false`, names come from the templates with the always-known fields, and `{date}` is the scan date.
+Reads the title, sender, kind, and date of the document from its text with Apple's on-device language model (Apple Intelligence must be on), Nothing leaves the Mac. The model only chooses and fills fields; the code assembles the name, cuts each field to `name.max_words`, and drops a sender or number that is not in the text. It needs `ocr.enabled`. With `false`, names come from the templates with the always-known fields, and `{date}` is the scan date.
 
 ```toml
 extract = false

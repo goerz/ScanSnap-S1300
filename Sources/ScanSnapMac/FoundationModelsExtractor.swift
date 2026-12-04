@@ -115,16 +115,12 @@ public struct FoundationModelsExtractor: NameExtractor {
         func choice(_ name: String, _ values: [String]) -> DynamicGenerationSchema {
             DynamicGenerationSchema(name: name, anyOf: values)
         }
-        var properties: [DynamicGenerationSchema.Property] = [
+        let properties: [DynamicGenerationSchema.Property] = [
             .init(name: "title", schema: DynamicGenerationSchema(type: String.self)),
             .init(name: "sender", schema: DynamicGenerationSchema(type: String.self)),
             .init(name: "kind", schema: DynamicGenerationSchema(type: String.self)),
             .init(name: "date", schema: choice("date", request.dateChoices)),
         ]
-        if !request.families.isEmpty { properties.append(.init(name: "family", schema: choice("family", request.familyChoices))) }
-        for kind in request.partKinds {
-            properties.append(.init(name: kind.rawValue, schema: choice(kind.rawValue, request.choices(kind))))
-        }
         return try GenerationSchema(root: DynamicGenerationSchema(name: "DocumentName", properties: properties),
                                     dependencies: [])
     }

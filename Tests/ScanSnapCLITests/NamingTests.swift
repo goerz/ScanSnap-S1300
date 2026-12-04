@@ -55,9 +55,9 @@ private func page(_ lines: [String]) -> PageText {
 
     @Test func aFamilyNamesTheDocumentAndTheNameIsRecorded() async throws {
         let directory = try folder(["2026-11-03_Water_Bill.pdf", "2026-10-02_Water_Bill.pdf", "2026-09-01_Water_Bill.pdf",
-                                    "2026-08-15_Doctor_Visit.pdf"])
+                                    "2026-08-01_Water_Bill.pdf", "2026-08-15_Doctor_Visit.pdf"])
         defer { try? FileManager.default.removeItem(at: directory) }
-        let extractor = StandInExtractor(["title": "Water", "date": "2026-11-28", "family": "1"])
+        let extractor = StandInExtractor(["title": "Water", "date": "2026-11-28"])
         let naming = Naming(settings: try settings(), directory: directory, extractor: extractor, console: Console(level: .quiet))
         #expect(naming.proposal(pages: 1, scanDate: scanDate) == nil)
         // One short page is a cover sheet: the selection waits for the next page.
@@ -67,7 +67,7 @@ private func page(_ lines: [String]) -> PageText {
         await naming.settle(queue: nil)
         let proposal = try #require(naming.proposal(pages: 1, scanDate: scanDate))
         #expect(proposal.stem == "2026-11-28_Water_Bill")
-        #expect(proposal.form == "like 3 names such as 2026-11-03_Water_Bill")
+        #expect(proposal.form == "like 4 names such as 2026-11-03_Water_Bill")
         #expect(proposal.note == nil)
         #expect(extractor.asked.count == 1)
         // The same question is not asked twice.
