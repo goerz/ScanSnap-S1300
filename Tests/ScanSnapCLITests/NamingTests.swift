@@ -88,6 +88,33 @@ private func page(_ lines: [String]) -> PageText {
         #expect(elsewhere.proposal(pages: 1, scanDate: scanDate) == nil)
     }
 
+    @Test func recordsInTheEarlierFormatAreStillRead() throws {
+        let directory = try folder([])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = try folder([])
+        defer { try? FileManager.default.removeItem(at: session) }
+        let file = session.appending(path: Naming.recordName)
+        func recorded(fallback: String) throws -> String? {
+            // As written before the record went through the TOML writer:
+            // every value a quoted string, the fallback too.
+            try Data("""
+                # The proposed name, which --reprocess proposes again for the same directory.
+                proposed_name = "2026-11-28_Water_\\\"Bill\\\""
+                directory = "\(directory.standardizedFileURL.path)"
+                form = "like 4 names"
+                fallback = \(fallback)
+
+                """.utf8).write(to: file)
+            let naming = Naming(settings: try settings(), directory: directory, extractor: nil, console: Console(level: .quiet))
+            naming.useRecorded(in: session)
+            return naming.proposal(pages: 1, scanDate: scanDate)?.stem
+        }
+        #expect(try recorded(fallback: "\"false\"") == "2026-11-28_Water_\"Bill\"")
+        #expect(try recorded(fallback: "\"true\"") != "2026-11-28_Water_\"Bill\"")
+        #expect(try recorded(fallback: "false") == "2026-11-28_Water_\"Bill\"")
+        #expect(try recorded(fallback: "true") != "2026-11-28_Water_\"Bill\"")
+    }
+
     @Test func withoutADateTheScanDateIsSaidToBeUsed() async throws {
         let directory = try folder([])
         defer { try? FileManager.default.removeItem(at: directory) }

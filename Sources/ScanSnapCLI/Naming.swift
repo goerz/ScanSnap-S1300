@@ -128,51 +128,26 @@ final class Naming: @unchecked Sendable {
     /// destination, whatever the folder holds now (`--reprocess`). A
     /// recorded fallback is not reused: the document may name itself now.
     func useRecorded(in folder: URL) {
-        guard let text = try? String(contentsOf: folder.appending(path: Self.recordName), encoding: .utf8) else { return }
-        var values: [String: String] = [:]
-        for line in text.split(separator: "\n") {
-            guard let equals = line.firstIndex(of: "=") else { continue }
-            let key = line[..<equals].trimmingCharacters(in: .whitespaces)
-            let raw = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-            guard raw.count >= 2, raw.hasPrefix("\""), raw.hasSuffix("\"") else { continue }
-            values[key] = Self.unquoted(String(raw.dropFirst().dropLast()))
-        }
-        guard let stem = values["proposed_name"], values["directory"] == directory.standardizedFileURL.path,
-              values["fallback"] != "true" else { return }
+        guard let text = try? String(contentsOf: folder.appending(path: Self.recordName), encoding: .utf8),
+              let values = try? TOMLReader.parse(text),
+              case let .string(stem)? = values["proposed_name"],
+              values["directory"] == .string(directory.standardizedFileURL.path),
+              // Written as a string before it was a boolean.
+              values["fallback"] != .bool(true), values["fallback"] != .string("true") else { return }
         lock.withLock {
             recorded = stem
             settled = true
         }
     }
 
-    static func quoted(_ text: String) -> String {
-        "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-    }
-
-    static func unquoted(_ text: String) -> String {
-        var result = ""
-        var escaped = false
-        for c in text {
-            if escaped {
-                result.append(c)
-                escaped = false
-            } else if c == "\\" {
-                escaped = true
-            } else {
-                result.append(c)
-            }
-        }
-        return result
-    }
-
     /// Records the proposed name in the session folder.
     func record(_ proposal: Proposal, in folder: URL) {
         let lines = [
             "# The proposed name, which --reprocess proposes again for the same directory.",
-            "proposed_name = \(Self.quoted(proposal.stem))",
-            "directory = \(Self.quoted(directory.standardizedFileURL.path))",
-            "form = \(Self.quoted(proposal.form))",
-            "fallback = \"\(proposal.isFallback)\"",
+            "proposed_name = \(TOMLValue.string(proposal.stem).tomlLiteral)",
+            "directory = \(TOMLValue.string(directory.standardizedFileURL.path).tomlLiteral)",
+            "form = \(TOMLValue.string(proposal.form).tomlLiteral)",
+            "fallback = \(TOMLValue.bool(proposal.isFallback).tomlLiteral)",
         ]
         try? Data((lines.joined(separator: "\n") + "\n").utf8).write(to: folder.appending(path: Self.recordName))
     }
