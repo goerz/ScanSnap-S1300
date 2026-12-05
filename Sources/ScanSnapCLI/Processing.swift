@@ -125,9 +125,10 @@ final class ProcessingQueue: @unchecked Sendable {
     func snapshot(order: Settings.DuplexOrder) -> [(text: PageText?, blank: Bool)] {
         lock.withLock {
             var done: [Entry] = []
+            let bySheet = Dictionary(grouping: entries, by: \.sheet)
             for sheet in submitted.sorted() {
                 guard finishedSheets.contains(sheet) else { break }
-                done += entries.filter { $0.sheet == sheet }
+                done += bySheet[sheet] ?? []
             }
             return Self.ordered(done, order: order).map { entry in
                 let key = entry.file.deletingPathExtension().lastPathComponent
@@ -191,15 +192,15 @@ final class ProcessingQueue: @unchecked Sendable {
                     return nil
                 }
             }
-            let sheetSides = processor.prepareSheet(front: raw(.front), back: raw(.back))
-            let prepared = sorted.map { page in
-                (side: page.side, file: page.file, resolution: page.resolution,
-                 prepared: page.side == .front ? sheetSides.front : sheetSides.back)
-            }
-            for (index, page) in prepared.enumerated() {
-                let other = prepared.indices.first { $0 != index }.flatMap { prepared[$0].prepared?.tones }
+            var sides = processor.prepareSheet(front: raw(.front), back: raw(.back))
+            // Each side's continuous-tone page is all the other side needs
+            // of it, so a side is let go once finished.
+            let tones = (front: sides.front?.tones, back: sides.back?.tones)
+            for page in sorted {
+                let prepared: PreparedSide?
+                if page.side == .front { (prepared, sides.front) = (sides.front, nil) } else { (prepared, sides.back) = (sides.back, nil) }
                 let entry = finish(sheet: sheet, side: page.side, file: page.file, resolution: page.resolution,
-                                   prepared: page.prepared, other: other)
+                                   prepared: prepared, other: page.side == .front ? tones.back : tones.front)
                 lock.withLock { entries.append(entry) }
             }
             lock.withLock { _ = finishedSheets.insert(sheet) }

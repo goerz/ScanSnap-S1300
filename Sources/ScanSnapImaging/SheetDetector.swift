@@ -300,7 +300,7 @@ public enum SheetDetector {
             }
         }
         let apart = mask
-        mask = close(mask, w: rw, h: rh)
+        mask = Morphology.close(mask, w: rw, h: rh, radius: 1)
         guard let region = largestRegion(mask, w: rw, h: rh),
               Double(region.count) >= minimumShare * Double(rw * rh) else { return nil }
         let sheet = filled(region.mask, w: rw, h: rh)
@@ -570,27 +570,6 @@ public enum SheetDetector {
         return outside.map { !$0 }
     }
 
-    /// Morphological closing with a 3 x 3 square: bridges gaps of a pixel.
-    static func close(_ mask: [Bool], w: Int, h: Int) -> [Bool] {
-        func dilate(_ m: [Bool]) -> [Bool] {
-            var out = m
-            for y in 0..<h {
-                for x in 0..<w where !m[y * w + x] {
-                    search: for dy in -1...1 {
-                        for dx in -1...1 {
-                            let nx = x + dx, ny = y + dy
-                            if nx >= 0, nx < w, ny >= 0, ny < h, m[ny * w + nx] { out[y * w + x] = true; break search }
-                        }
-                    }
-                }
-            }
-            return out
-        }
-        let grown = dilate(mask)
-        let inverted = dilate(grown.map { !$0 })
-        return inverted.map { !$0 }
-    }
-
     /// The edge through `points`: a consensus line, with a looser tolerance
     /// for a worn or bowed edge. It keeps the points, from which the crop
     /// takes the edge's outermost extent.
@@ -652,30 +631,6 @@ public enum SheetDetector {
         guard !values.isEmpty else { return 0 }
         let sorted = values.sorted()
         return sorted[min(sorted.count - 1, Int(fraction * Double(sorted.count)))]
-    }
-}
-
-/// The mean of the channels, read from a gray or color page.
-struct Luminance {
-    let width: Int
-    let height: Int
-    private let pixels: [UInt8]
-    private let components: Int
-    private let bytesPerRow: Int
-
-    init(_ page: RasterPage) {
-        precondition(page.kind != .mono, "sheet detection needs gray or color pixels")
-        width = page.width
-        height = page.height
-        pixels = page.pixels
-        components = page.components
-        bytesPerRow = page.bytesPerRow
-    }
-
-    subscript(x: Int, y: Int) -> Double {
-        let i = y * bytesPerRow + x * components
-        if components == 1 { return Double(pixels[i]) }
-        return (Double(pixels[i]) + Double(pixels[i + 1]) + Double(pixels[i + 2])) / 3
     }
 }
 

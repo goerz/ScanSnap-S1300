@@ -15,7 +15,7 @@ import Testing
         for (n, r) in [(1, 1), (5, 2), (17, 3), (40, 7), (100, 1)] {
             let values = (0..<n).map { _ in next() }
             var out = [UInt8](repeating: 0, count: n)
-            TextContrast.maximum1D(values, count: n, radius: r, into: &out)
+            Morphology.maximum1D(values, count: n, radius: r, into: &out)
             let expected = (0..<n).map { i in values[max(0, i - r)...min(n - 1, i + r)].max()! }
             #expect(out == expected, "n \(n), r \(r)")
         }

@@ -15,8 +15,10 @@ public protocol OrientationDetector: Sendable {
 /// One side, up to its continuous-tone page.
 public struct PreparedSide: Sendable {
     public let side: Side
-    /// The frame as read.
-    let original: RasterPage
+    /// The frame as read, where the page may come out as it: the geometry
+    /// leaves it as it is, and neither the streaks nor the edge band
+    /// changed it. Nil otherwise, so that the frame is not held for nothing.
+    let original: RasterPage?
     public let tones: RasterPage
     /// The page before the background was flattened, when it was: the
     /// crease test looks for a bright band that the flattening clips.
@@ -31,8 +33,6 @@ public struct PreparedSide: Sendable {
     let multifeed: String?
     let notes: [String]
     let details: [String]
-    /// The geometry leaves the frame as it is.
-    let identity: Bool
 }
 
 /// One side, processed.
@@ -120,8 +120,10 @@ public struct PageProcessor: Sendable {
     /// when automatic orientation found no clear answer).
     public struct Analysis: Sendable {
         let side: Side
-        let original: RasterPage
+        /// The frame with streaks and the edge band corrected.
         let raw: RasterPage
+        /// Neither the streaks nor the edge band changed the frame.
+        let untouched: Bool
         let outline: SheetOutline?
         let band: EdgeBand.Result?
         let streaks: Streaks.Result?
@@ -214,8 +216,8 @@ public struct PageProcessor: Sendable {
                 details.append("no clear text lines")
             }
         }
-        var analysis = Analysis(side: side, original: original, raw: raw, outline: outline, band: band, streaks: streaks,
-                                details: details, rotation: rotation, fixed: fixed, textAngle: textAngle)
+        var analysis = Analysis(side: side, raw: raw, untouched: raw.pixels == original.pixels, outline: outline, band: band,
+                                streaks: streaks, details: details, rotation: rotation, fixed: fixed, textAngle: textAngle)
         // A sheet as wide as the frame has no outline; the dewarp can still
         // go by its top and bottom edges.
         if page.dewarp, outline.map({ o in o.edges.keys.allSatisfy { o.borrowed.contains($0) } }) ?? true {
@@ -311,12 +313,12 @@ public struct PageProcessor: Sendable {
             geometry.measured.flatMap { Self.multifeed(width: $0.width, length: $0.length, snap: page.snap,
                                                        snapTolerance: page.snapTolerance, tolerance: tolerance) }
         }
-        return PreparedSide(side: side, original: analysis.original, tones: tones, unflattened: unflattened,
-                            geometry: geometry, rotation: rotation ?? 0,
+        return PreparedSide(side: side, original: identity && analysis.untouched ? raw : nil, tones: tones,
+                            unflattened: unflattened, geometry: geometry, rotation: rotation ?? 0,
                             band: analysis.band, background: background, streaks: analysis.streaks,
                             backing: outline.map { $0.backing / max(1, $0.paper) }, multifeed: multifeed,
                             notes: notes + geometry.notes.filter { !(analysis.withoutInk && $0.hasPrefix("no clear text lines")) },
-                            details: details, identity: identity)
+                            details: details)
     }
 
     /// The rest: the blank test, the color mode, binarization, gamma, and
@@ -402,7 +404,6 @@ public struct PageProcessor: Sendable {
                 details.append("gray with \(image.depth) bits (\(1 << image.depth) levels)")
             }
         }
-        let original = prepared.original
         let blank = measure.fraction < page.blankThreshold
         var faintMarks: Double?
         if blank, measure.faint > InkMeasure.faintFloor, let image {
@@ -431,7 +432,7 @@ public struct PageProcessor: Sendable {
                              blank: blank, multifeed: prepared.multifeed,
                              band: prepared.band, background: prepared.background,
                              notes: prepared.notes, details: details, streaks: prepared.streaks,
-                             unchanged: !canvas && prepared.identity && final.kind == original.kind && final.pixels == original.pixels)
+                             unchanged: !canvas && prepared.original.map { final.kind == $0.kind && final.pixels == $0.pixels } ?? false)
         side.faintMarks = faintMarks
         side.textContrast = textContrast
         side.bleedThrough = bleedThrough

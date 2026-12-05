@@ -58,12 +58,10 @@ public enum BleedThrough {
         // would read as paper inside and as faint fragments along its rim.
         let (_, paper) = BlankDetector.paperLevels(image, x0: 0, y0: 0, w: w, h: h, block: BlankDetector.block(tones.resolution))
         guard paper > 0 else { return (tones, output, none) }
+        /// The luminance over the paper level at pixel `i`.
+        func relative(_ i: Int) -> Double { image[i % w, i / w] / paper }
         var faint = [Bool](repeating: false, count: w * h)
-        var relative = [Double](repeating: 1, count: w * h)
-        for i in 0..<(w * h) {
-            relative[i] = image[i % w, i / w] / paper
-            faint[i] = relative[i] < BlankDetector.faintLevel
-        }
+        for i in 0..<(w * h) { faint[i] = relative(i) < BlankDetector.faintLevel }
         let radius = max(1, Int((Double(BlankDetector.registrationAt300) * Double(tones.resolution) / 300).rounded()))
         let mirrored = BlankDetector.mirroredPrint(other, onto: faint, x0: 0, y0: 0, w: w, h: h, radius: radius)
 
@@ -82,7 +80,7 @@ public enum BleedThrough {
             for y in max(0, minY - ringWidth)...min(h - 1, maxY + ringWidth) {
                 for x in max(0, minX - ringWidth)...min(w - 1, maxX + ringWidth) where !faint[y * w + x] {
                     around += 1
-                    if relative[y * w + x] >= paperLevel { paperLike += 1 }
+                    if relative(y * w + x) >= paperLevel { paperLike += 1 }
                 }
             }
             return around > 0 && Double(paperLike) >= paperShare * Double(around)
@@ -113,21 +111,23 @@ public enum BleedThrough {
             guard component.count <= largest, onPaper(component) else { continue }
             let onOther = component.reduce(0) { $0 + (mirrored.mask[$1] ? 1 : 0) }
             guard Double(onOther) >= BlankDetector.showThroughShare * Double(component.count) else { continue }
-            let mine = BlankDetector.darkness(component.map { relative[$0] })
+            let mine = BlankDetector.darkness(component.map(relative))
             let behind = mirrored.darkness(component, w: w, radius: radius)
             guard mine <= BlankDetector.showThroughRatio * behind else { continue }
             marks += 1
             for i in component { remove[i] = true }
         }
         guard marks > 0 else { return (tones, output, none) }
-        let ring = BlankDetector.dilate(remove, w: w, h: h, radius: 1)
+        let ring = Morphology.dilate(remove, w: w, h: h, radius: 1)
 
         var tonePixels = tones.pixels, outputPixels = output.pixels
         let channels = tones.kind == .rgb ? 3 : 1
         var count = 0
-        for i in 0..<(w * h) where ring[i] && relative[i] < 1 && relative[i] > 0 {
+        for i in 0..<(w * h) where ring[i] {
+            let level = relative(i)
+            guard level < 1 && level > 0 else { continue }
             count += 1
-            let scale = 1 / relative[i]
+            let scale = 1 / level
             for c in 0..<channels {
                 let k = channels * i + c
                 tonePixels[k] = UInt8(min(255, (Double(tonePixels[k]) * scale).rounded()))

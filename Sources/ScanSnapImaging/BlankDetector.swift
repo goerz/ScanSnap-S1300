@@ -106,44 +106,6 @@ public enum BlankDetector {
     /// Lost marks are strokes: paper lies within this distance, at 300 dpi.
     static let strokeAt300 = 7
 
-    /// The largest luminance within `radius` (a square), per pixel of the
-    /// inset frame: separably, each pass by van Herk and Gil-Werman's
-    /// method, three comparisons per pixel whatever the radius.
-    static func localMaximum(_ image: Luminance, x0: Int, y0: Int, w: Int, h: Int, radius: Int) -> [Double] {
-        var rows = [Double](repeating: 0, count: w * h)
-        var line = [Double](repeating: 0, count: w)
-        for y in 0..<h {
-            for x in 0..<w { line[x] = image[x0 + x, y0 + y] }
-            let m = slidingMaximum(line, radius: radius)
-            for x in 0..<w { rows[y * w + x] = m[x] }
-        }
-        var out = [Double](repeating: 0, count: w * h)
-        var column = [Double](repeating: 0, count: h)
-        for x in 0..<w {
-            for y in 0..<h { column[y] = rows[y * w + x] }
-            let m = slidingMaximum(column, radius: radius)
-            for y in 0..<h { out[y * w + x] = m[y] }
-        }
-        return out
-    }
-
-    /// The maximum over `i - radius ... i + radius`, clipped to the array.
-    static func slidingMaximum(_ values: [Double], radius: Int) -> [Double] {
-        let n = values.count, k = 2 * radius + 1
-        guard n > 0 else { return [] }
-        // Prefix maxima within blocks of k from the left, suffix maxima
-        // from the right; a window spans at most two blocks.
-        var left = values, right = values
-        for i in 1..<n where i % k != 0 { left[i] = max(left[i - 1], values[i]) }
-        if n > 1 {
-            for i in stride(from: n - 2, through: 0, by: -1) where (i + 1) % k != 0 { right[i] = max(right[i + 1], values[i]) }
-        }
-        return (0..<n).map { i in
-            let a = max(0, i - radius), b = min(n - 1, i + radius)
-            return max(right[a], left[b])
-        }
-    }
-
     /// How far the other side may be off, for lost marks, at 300 dpi: a
     /// fold shades the two sides up to 8 pixels apart.
     static let lostRegistrationAt300 = 8
@@ -185,8 +147,14 @@ public enum BlankDetector {
         // Faint against the brightest value within `strokeAt300`: a stroke
         // has paper that near, a broad soft band (a fold's crease, 2 to 3
         // mm wide) is measured against itself and drops out.
-        let local = localMaximum(image, x0: x0, y0: y0, w: w, h: h,
-                                 radius: max(1, Int((Double(strokeAt300) * scale).rounded())))
+        // The maximum is taken over the sums of the channels, which divided
+        // by their number give the luminance exactly.
+        var sums = [UInt16](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w { sums[y * w + x] = image.sum(x0 + x, y0 + y) }
+        }
+        let local = Morphology.localMaximum(sums, width: w, height: h,
+                                            radius: max(1, Int((Double(strokeAt300) * scale).rounded())))
         for y in 0..<h {
             let row = (y / block) * blocksX
             for x in 0..<w {
@@ -194,10 +162,10 @@ public enum BlankDetector {
                 black[y * w + x] = mono.pixels[sy * rowBytes + sx / 8] & (0x80 >> UInt8(sx % 8)) == 0
                 let v = image[sx, sy], p = paper[row + x / block]
                 ink[y * w + x] = v < inkLevel * p
-                faint[y * w + x] = v < lostLevel * min(p, local[y * w + x])
+                faint[y * w + x] = v < lostLevel * min(p, Double(local[y * w + x]) / image.channels)
             }
         }
-        let near = dilate(black, w: w, h: h, radius: max(1, Int((Double(lostClearanceAt300) * scale).rounded())))
+        let near = Morphology.dilate(black, w: w, h: h, radius: max(1, Int((Double(lostClearanceAt300) * scale).rounded())))
         for i in 0..<(w * h) where near[i] { faint[i] = false }
         if let backing, backing <= maxHoleBacking {
             let holes = holeMask(image, ink: ink, x0: x0, y0: y0, w: w, h: h, level: backing * pagePaper,
@@ -227,8 +195,8 @@ public enum BlankDetector {
                     otherFaint[i] = abs(Double(sum / n) - 1) > deviation
                 }
             }
-            otherInk = dilate(otherInk, w: w, h: h, radius: slack)
-            otherFaint = dilate(otherFaint, w: w, h: h, radius: slack)
+            otherInk = Morphology.dilate(otherInk, w: w, h: h, radius: slack)
+            otherFaint = Morphology.dilate(otherFaint, w: w, h: h, radius: slack)
         }
         var throughSheet = 0
         var kept: [(pixels: [Int], minX: Int, maxX: Int, minY: Int, maxY: Int)] = []
@@ -492,7 +460,7 @@ public enum BlankDetector {
         // A 3 x 3 erosion: the anti-aliased contours of print pass through
         // the backing level but are no more than two pixels wide.
         let notBacking = atBacking.map { !$0 }
-        let core = dilate(notBacking, w: w, h: h, radius: 1).map { !$0 }
+        let core = Morphology.dilate(notBacking, w: w, h: h, radius: 1).map { !$0 }
         let sizes = (Double(holeAt300.lowerBound) * scale * scale)...(Double(holeAt300.upperBound) * scale * scale)
         var keep = [Bool](repeating: false, count: w * h)
         var seen = [Bool](repeating: false, count: w * h)
@@ -565,7 +533,7 @@ public enum BlankDetector {
             for i in region { keep[i] = true }
         }
         guard count > 0 else { return (keep, 0) }
-        return (dilate(keep, w: w, h: h, radius: rim), count)
+        return (Morphology.dilate(keep, w: w, h: h, radius: rim), count)
     }
 
     /// The paper level per block: the 90th percentile of a sample, but no
@@ -632,20 +600,18 @@ public enum BlankDetector {
         let block = Self.block(other.resolution)
         let paper = paperLevels(image, x0: 0, y0: 0, w: W, h: H, block: block).levels
         let blocksX = (W + block - 1) / block
-        var relative = [Float](repeating: 1, count: W * H)
-        for y in 0..<H {
-            let row = (y / block) * blocksX
-            for x in 0..<W { relative[y * W + x] = Float(image[x, y] / paper[row + x / block]) }
-        }
         let limit = Float(faintLevel)
-        func source(_ leftRight: Bool, _ x: Int, _ y: Int) -> Int {
-            leftRight ? (y0 + y) * W + (W - 1 - (x0 + x)) : (H - 1 - (y0 + y)) * W + (x0 + x)
+        /// The other side's luminance over its paper level, mirrored onto
+        /// pixel `(x, y)` of the inset frame.
+        func relative(_ leftRight: Bool, _ x: Int, _ y: Int) -> Float {
+            let sx = leftRight ? W - 1 - (x0 + x) : x0 + x, sy = leftRight ? y0 + y : H - 1 - (y0 + y)
+            return Float(image[sx, sy] / paper[(sy / block) * blocksX + sx / block])
         }
         var overlaps = [0, 0]
         for (k, leftRight) in [true, false].enumerated() {
             var overlap = 0
             for y in 0..<h {
-                for x in 0..<w where faint[y * w + x] && relative[source(leftRight, x, y)] < limit { overlap += 1 }
+                for x in 0..<w where faint[y * w + x] && relative(leftRight, x, y) < limit { overlap += 1 }
             }
             overlaps[k] = overlap
         }
@@ -654,38 +620,12 @@ public enum BlankDetector {
         var mask = [Bool](repeating: false, count: w * h)
         for y in 0..<h {
             for x in 0..<w {
-                let v = relative[source(leftRight, x, y)]
+                let v = relative(leftRight, x, y)
                 mirrored[y * w + x] = v
                 mask[y * w + x] = v < limit
             }
         }
-        return MirroredSide(mask: dilate(mask, w: w, h: h, radius: radius), relative: mirrored, w: w, h: h)
-    }
-
-    /// Binary dilation with a square, separably.
-    static func dilate(_ mask: [Bool], w: Int, h: Int, radius: Int) -> [Bool] {
-        var rows = [Bool](repeating: false, count: w * h)
-        for y in 0..<h {
-            // A running window over each row.
-            var count = 0
-            for x in 0..<min(w, radius) where mask[y * w + x] { count += 1 }
-            for x in 0..<w {
-                if x + radius < w, mask[y * w + x + radius] { count += 1 }
-                if x - radius - 1 >= 0, mask[y * w + x - radius - 1] { count -= 1 }
-                rows[y * w + x] = count > 0
-            }
-        }
-        var out = [Bool](repeating: false, count: w * h)
-        for x in 0..<w {
-            var count = 0
-            for y in 0..<min(h, radius) where rows[y * w + x] { count += 1 }
-            for y in 0..<h {
-                if y + radius < h, rows[(y + radius) * w + x] { count += 1 }
-                if y - radius - 1 >= 0, rows[(y - radius - 1) * w + x] { count -= 1 }
-                out[y * w + x] = count > 0
-            }
-        }
-        return out
+        return MirroredSide(mask: Morphology.dilate(mask, w: w, h: h, radius: radius), relative: mirrored, w: w, h: h)
     }
 }
 

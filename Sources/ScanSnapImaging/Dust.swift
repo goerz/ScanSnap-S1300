@@ -62,8 +62,8 @@ public enum Dust {
         let largest = Int(Double(largestAt300) * scale * scale)
         let smallest = max(1, Int((Double(smallestAt300) * scale * scale).rounded()))
         let luminance = page.kind == .rgb ? page.toGray().pixels : page.pixels
-        let closed = TextContrast.closing(luminance, width: w, height: h, radius: radius)
-        let opened = TextContrast.closing(luminance.map { 255 - $0 }, width: w, height: h, radius: radius).map { 255 - $0 }
+        let closed = Morphology.closing(luminance, width: w, height: h, radius: radius)
+        let opened = Morphology.closing(luminance.map { 255 - $0 }, width: w, height: h, radius: radius).map { 255 - $0 }
         // The texture around a pixel, measured on a ring that leaves out
         // the pixel's own neighborhood, so that a speck does not raise its
         // own threshold and fine texture still counts.
@@ -143,7 +143,7 @@ public enum Dust {
         }
         guard specks > 0 else { return (page, Result(specks: 0, pixels: 0)) }
         // The speck's soft rim goes with it.
-        let fill = BlankDetector.dilate(mask, w: w, h: h, radius: 1)
+        let fill = Morphology.dilate(mask, w: w, h: h, radius: 1)
         let filled = inpaint(page, mask: fill)
         return (filled, Result(specks: specks, pixels: fill.reduce(0) { $0 + ($1 ? 1 : 0) }))
     }
