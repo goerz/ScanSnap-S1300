@@ -590,6 +590,21 @@ private func pencilNote() -> RasterPage {
         #expect(out.pixels[(250 * 1000 + 802) * 3] == raw.pixels[(250 * 1000 + 802) * 3])
     }
 
+    /// A short sheet fed at a steep slant: its top edge, across the frame,
+    /// reaches lower than its bottom edge does, which leaves no rows of
+    /// paper clear of both ends, and the frame as it was.
+    @Test(arguments: [Side.front, .back])
+    func aShortSlantedSheetLeavesNoRowsToMeasure(side: Side) {
+        let raw = RasterPage(kind: .rgb, width: 1000, height: 400, resolution: 300,
+                             pixels: [UInt8](repeating: 200, count: 1000 * 400 * 3))
+        let outline = SheetOutline(width: 1000, height: 400, backing: 120, paper: 230, edges: [
+            .top: EdgeLine(offset: 20, slope: 0.3, inliers: 50, candidates: 50),
+            .bottom: EdgeLine(offset: 380, slope: -0.3, inliers: 50, candidates: 50),
+        ])
+        let (out, result) = Streaks.repair(raw, outline: outline, side: side)
+        #expect(out.pixels == raw.pixels && result.columns.isEmpty)
+    }
+
     @Test func aLightStreakIsNamed() throws {
         let raw = frame(streaks: [(500...500, 0..<1300)], factor: 1.09)
         let outline = try #require(SheetDetector.detect(raw, side: .front))

@@ -134,8 +134,10 @@ public enum Streaks {
         let neighborhood = max(5, Int((Double(neighborhoodAt300) * scale).rounded()))
         let edgeClearance = Int((Double(edgeClearanceAt300) * scale).rounded())
         let clearance = Int((Double(sheetClearanceAt300) * scale).rounded())
-        // The backing rows, and the sheet's rows clear of its ends.
+        // The backing rows, and the sheet's rows clear of its ends; on a
+        // short sheet fed at a slant, the ends can overlap.
         let backing: Range<Int>, sheet: Range<Int>
+        func rows(_ lower: Int, _ upper: Int) -> Range<Int> { max(0, lower)..<max(0, lower, upper) }
         let xs = stride(from: 0.0, through: Double(w - 1), by: 16).map { $0 }
         func extent(_ edge: EdgeLine) -> (min: Double, max: Double) {
             let values = xs.map { edge.value(at: $0) }
@@ -144,13 +146,13 @@ public enum Streaks {
         switch side {
         case .front:
             guard let top = outline.edges[.top].map(extent) else { return (frame, none) }
-            backing = 0..<max(0, Int(top.min.rounded(.down)) - edgeClearance)
+            backing = rows(0, Int(top.min.rounded(.down)) - edgeClearance)
             let end = outline.edges[.bottom].map { Int(extent($0).min.rounded(.down)) } ?? h
-            sheet = min(h, Int(top.max.rounded(.up)) + clearance)..<max(0, min(h, end - clearance))
+            sheet = rows(min(h, Int(top.max.rounded(.up)) + clearance), min(h, end - clearance))
         case .back:
             guard let bottom = outline.edges[.bottom].map(extent) else { return (frame, none) }
-            backing = min(h, Int(bottom.max.rounded(.up)) + edgeClearance + 1)..<h
-            sheet = clearance..<max(0, min(h, Int(bottom.min.rounded(.down)) - clearance))
+            backing = rows(min(h, Int(bottom.max.rounded(.up)) + edgeClearance + 1), h)
+            sheet = rows(clearance, min(h, Int(bottom.min.rounded(.down)) - clearance))
         }
         guard Double(backing.count) >= 20 * scale, Double(sheet.count) >= 200 * scale else { return (frame, none) }
         let pixels = frame.pixels
