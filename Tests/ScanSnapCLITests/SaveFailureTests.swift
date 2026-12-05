@@ -235,7 +235,7 @@ private final class TriggeringSink: TextSink, @unchecked Sendable {
                                     console: Console(level: .quiet, sink: Capture()), recognition: recognition)
         for sheet in 1...2 {
             let file = folder.appending(path: SessionFolder.fileName(sheet: sheet, side: .front))
-            try ProcessingQueue.writePPM(frame(), to: file)
+            try frame().writePPM(to: file)
             queue.submit(sheet: sheet, pages: [(side: .front, file: file, resolution: 100)])
         }
         let entries = await queue.finish(order: .normal, blank: .keep, sides: .front)
@@ -474,7 +474,7 @@ private struct Stuck: TextRecognizer {
                                     console: console, recognition: recognition)
         for sheet in 1...3 {
             let file = folder.appending(path: SessionFolder.fileName(sheet: sheet, side: .front))
-            try ProcessingQueue.writePPM(frame(), to: file)
+            try frame().writePPM(to: file)
             queue.submit(sheet: sheet, pages: [(side: .front, file: file, resolution: 100)])
         }
         let start = Date()

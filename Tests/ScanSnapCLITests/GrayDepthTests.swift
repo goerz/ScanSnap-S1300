@@ -31,7 +31,7 @@ import ScanSnapMac
         let dir = FileManager.default.temporaryDirectory.appending(path: "scansnap-depth-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appending(path: "page.pgm")
-        try ProcessingQueue.writePPM(ramp().quantized(bits: depth), to: url)
+        try ramp().quantized(bits: depth).writePPM(to: url)
         let settings = try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: ["image.depth": .integer(Int64(depth))]),
                                                     overrides: []).settings
         let plan = OutputPlan(directory: dir, stem: "doc", format: format, pageCount: 1, split: 0, counterDigits: 3)

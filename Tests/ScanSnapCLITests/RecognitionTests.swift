@@ -128,7 +128,7 @@ private func frame(blank: Bool) -> RasterPage {
             var pages: [(side: Side, file: URL, resolution: Int)] = []
             for side in [Side.front, .back] {
                 let file = folder.appending(path: SessionFolder.fileName(sheet: sheet, side: side))
-                try ProcessingQueue.writePPM(frame(blank: blank(sheet, side)), to: file)
+                try frame(blank: blank(sheet, side)).writePPM(to: file)
                 pages.append((side, file, 100))
             }
             queue.submit(sheet: sheet, pages: pages)
@@ -204,7 +204,7 @@ private func frame(blank: Bool) -> RasterPage {
         let queue = ProcessingQueue(processor: PageProcessor(page: settings.page, calibration: .none, orientation: nil),
                                     folder: folder, console: Console(level: .quiet, sink: Capture()), recognition: recognition)
         let file = folder.appending(path: SessionFolder.fileName(sheet: 1, side: .front))
-        try ProcessingQueue.writePPM(frame(blank: false), to: file)
+        try frame(blank: false).writePPM(to: file)
         queue.submit(sheet: 1, pages: [(.front, file, 100)])
         let entries = await queue.finish(order: .normal, blank: .keep, sides: .front)
 
@@ -275,7 +275,7 @@ private func imageStreams(_ data: Data) -> [Data] {
         var files: [(url: URL, resolution: Int)] = []
         for (index, page) in [color, gray, mono].enumerated() {
             let url = dir.appending(path: "page-\(index).ppm")
-            try ProcessingQueue.writePPM(page, to: url)
+            try page.writePPM(to: url)
             files.append((url, 300))
         }
         let settings = try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: []).settings

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import ScanSnapCore
 
 /// One step of a USB conversation, as recorded or as expected.
 public enum USBStep: Equatable, Sendable, CustomStringConvertible {

@@ -291,7 +291,7 @@ struct LongCase: CustomTestStringConvertible, Sendable {
             for (index, side) in sides.enumerated() {
                 let result = time("tone") { processor.finish(side, other: sides[1 - index].tones) }
                 let url = out.appending(path: pages[index].file.lastPathComponent)
-                try ProcessingQueue.writePPM(result.page, to: url)
+                try result.page.writePPM(to: url)
                 files.append((url, pages[index].resolution))
                 texts.append(try time("recognition") { try recognizer.recognize(result.page, languages: nil) })
             }

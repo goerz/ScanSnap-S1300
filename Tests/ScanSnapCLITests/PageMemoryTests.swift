@@ -65,7 +65,7 @@ private final class NotingRecognizer: TextRecognizer, @unchecked Sendable {
             var pages: [(side: Side, file: URL, resolution: Int)] = []
             for side in [Side.front, .back] {
                 let file = folder.appending(path: SessionFolder.fileName(sheet: sheet, side: side))
-                try ProcessingQueue.writePPM(frame(), to: file)
+                try frame().writePPM(to: file)
                 pages.append((side, file, 100))
             }
             queue.submit(sheet: sheet, pages: pages)
@@ -75,9 +75,8 @@ private final class NotingRecognizer: TextRecognizer, @unchecked Sendable {
         for entry in entries {
             #expect(entry.file.deletingLastPathComponent().lastPathComponent == ProcessingQueue.folderName)
             let processed = try RasterPage.readPPM(entry.file, resolution: 100)
-            try ProcessingQueue.writePPM(RasterPage(kind: .gray, width: processed.width, height: processed.height, resolution: 100,
-                                                    pixels: [UInt8](repeating: 7, count: processed.width * processed.height)),
-                                         to: entry.file)
+            try RasterPage(kind: .gray, width: processed.width, height: processed.height, resolution: 100,
+                           pixels: [UInt8](repeating: 7, count: processed.width * processed.height)).writePPM(to: entry.file)
         }
         queue.textOperations.isSuspended = false
         let texts = await queue.texts(for: entries)
@@ -113,7 +112,7 @@ private struct OverwritingEncoder: ImageEncoder {
             let replacement = RasterPage(kind: .gray, width: 8, height: 8, resolution: 300,
                                          pixels: [UInt8](repeating: marker, count: 64))
             do {
-                try ProcessingQueue.writePPM(replacement, to: files[index])
+                try replacement.writePPM(to: files[index])
             } catch {
                 throw EncodeError("\(error)")
             }
@@ -135,8 +134,8 @@ private struct OverwritingEncoder: ImageEncoder {
         defer { try? FileManager.default.removeItem(at: directory) }
         let files = (1...3).map { directory.appending(path: "page-\($0).pgm") }
         for file in files {
-            try ProcessingQueue.writePPM(RasterPage(kind: .gray, width: 8, height: 8, resolution: 300,
-                                                    pixels: [UInt8](repeating: 200, count: 64)), to: file)
+            try RasterPage(kind: .gray, width: 8, height: 8, resolution: 300,
+                           pixels: [UInt8](repeating: 200, count: 64)).writePPM(to: file)
         }
         let settings = try ResolvedSettings.resolve(profile: Profile(name: "default", path: nil, values: [:]), overrides: []).settings
         let encoder = OverwritingEncoder(files: files, marker: 9)

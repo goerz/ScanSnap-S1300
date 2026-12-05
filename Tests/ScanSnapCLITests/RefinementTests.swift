@@ -33,7 +33,7 @@ private final class CountingReader: MathReader, @unchecked Sendable {
         let gray = RasterPage(kind: .gray, width: w, height: h, resolution: 300, pixels: pixels)
         let directory = folder.appending(path: MathRefinement.folderName)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try ProcessingQueue.writePPM(gray, to: MathRefinement.grayURL(directory, key: "0001-front"))
+        try gray.writePPM(to: MathRefinement.grayURL(directory, key: "0001-front"))
         let word = TextWord(text: "No", box: TextQuad(x: 40, y: 38, width: 66, height: 34))
         let text = PageText(width: w, height: h, resolution: 300, source: "test",
                             lines: [TextLine(text: "No", confidence: 1, box: word.box, words: [word])])

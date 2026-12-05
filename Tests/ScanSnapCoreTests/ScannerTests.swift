@@ -4,6 +4,7 @@
 import Foundation
 import Testing
 @testable import ScanSnapCore
+import ScanSnapTestSupport
 
 let ack: [UInt8] = [0x06]
 

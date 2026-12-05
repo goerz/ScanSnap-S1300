@@ -33,26 +33,19 @@ final class SaveCancel: @unchecked Sendable {
     var check: @Sendable () -> Bool { { [self] in isCancelled } }
 }
 
-/// The signal handlers of a save outside a session (`--reprocess`): SIGINT
-/// cancels it, SIGTERM and SIGHUP are ignored until it ends.
-final class SaveSignals: @unchecked Sendable {
-    let cancel: SaveCancel
+/// Handlers for SIGINT, SIGTERM, and SIGHUP in place of their default
+/// action, which ends the process, while installed. `remove` puts back the
+/// handlers that were there before.
+final class SignalHandlers: @unchecked Sendable {
     private var sources: [any DispatchSourceSignal] = []
     private var previous: [Int32: sig_t?] = [:]
 
-    init(_ cancel: SaveCancel) {
-        self.cancel = cancel
-    }
-
-    func install() {
+    /// Calls `handler` with the signal's number, on a global queue.
+    func install(_ handler: @escaping @Sendable (Int32) -> Void) {
         for number in [SIGINT, SIGTERM, SIGHUP] {
             previous[number] = signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-            if number == SIGINT {
-                source.setEventHandler { [cancel] in cancel.interrupt() }
-            } else {
-                source.setEventHandler {}
-            }
+            source.setEventHandler { handler(number) }
             source.resume()
             sources.append(source)
         }

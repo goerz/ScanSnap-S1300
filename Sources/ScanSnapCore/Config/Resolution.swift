@@ -104,6 +104,11 @@ public struct ResolvedSettings: Sendable {
 
     public func value(_ path: String) -> TOMLValue { entries[path]!.value }
 
+    /// Whether the command line set the key at `path`.
+    public func isFromCommandLine(_ path: String) -> Bool {
+        if case .commandLine = entries[path]?.source { true } else { false }
+    }
+
     /// The complete settings as TOML, each value annotated with its source.
     public func renderTOML() -> String {
         var lines: [String] = []

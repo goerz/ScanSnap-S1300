@@ -77,7 +77,7 @@ private func report(_ line: String) {
                 if let text { worstText = max(worstText, abs(text)) }
                 for s in sides { worstSides = max(worstSides, abs(s)) }
                 if let outputFolder {
-                    try writePPM(out, to: outputFolder.appending(path: "\(record.url.lastPathComponent)-\(page.file.lastPathComponent)"))
+                    try out.writePPM(to: outputFolder.appending(path: "\(record.url.lastPathComponent)-\(page.file.lastPathComponent)"))
                 }
             }
         }
@@ -164,11 +164,6 @@ private func median(_ values: [Double]) -> Double {
     return sorted[sorted.count / 2]
 }
 
-private func writePPM(_ page: RasterPage, to url: URL) throws {
-    var data = Data("P\(page.kind == .rgb ? 6 : 5)\n\(page.width) \(page.height)\n255\n".utf8)
-    data.append(contentsOf: page.pixels)
-    try data.write(to: url)
-}
 
 /// The front's leading band (Docs/processing.md, "The edge bands"): how much
 /// of each front the relative correction covers, what is left of the band
@@ -230,9 +225,9 @@ private func writePPM(_ page: RasterPage, to url: URL) throws {
                     // The top of the frame, raw and corrected.
                     let rows = min(raw.height, 700) * raw.width * raw.components
                     for (suffix, frame) in [("raw", raw), ("band", corrected)] {
-                        try writePPM(RasterPage(kind: frame.kind, width: frame.width, height: min(frame.height, 700),
-                                                resolution: frame.resolution, pixels: Array(frame.pixels[0..<rows])),
-                                     to: outputFolder.appending(path: "\(record.url.lastPathComponent)-\(page.file.deletingPathExtension().lastPathComponent)-top-\(suffix).ppm"))
+                        try RasterPage(kind: frame.kind, width: frame.width, height: min(frame.height, 700),
+                                       resolution: frame.resolution, pixels: Array(frame.pixels[0..<rows]))
+                            .writePPM(to: outputFolder.appending(path: "\(record.url.lastPathComponent)-\(page.file.deletingPathExtension().lastPathComponent)-top-\(suffix).ppm"))
                     }
                 }
                 let ahead = deficits(raw, outline: outline, rows: rows, groups: groups)

@@ -114,8 +114,8 @@ import ScanSnapMac
     /// Saves the mono and the color page as one PDF with a word on each.
     private func mixedPDF(_ colorResolution: TOMLValue, in directory: URL) throws -> URL {
         let mono = directory.appending(path: "mono.pbm"), color = directory.appending(path: "color.ppm")
-        try ProcessingQueue.writePPM(monoPage(), to: mono)
-        try ProcessingQueue.writePPM(colorPage(), to: color)
+        try monoPage().writePPM(to: mono)
+        try colorPage().writePPM(to: color)
         let pages = [(url: mono, resolution: 300), (url: color, resolution: 300)]
         let saver = Saver(settings: try resolved(["output.color_resolution": colorResolution]), encoder: ImageIOEncoder())
         let plan = OutputPlan(directory: directory, stem: "doc-\(colorResolution.tomlLiteral)", format: .pdf,
@@ -157,8 +157,8 @@ import ScanSnapMac
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let mono = directory.appending(path: "mono.pbm"), color = directory.appending(path: "color.ppm")
-        try ProcessingQueue.writePPM(monoPage(), to: mono)
-        try ProcessingQueue.writePPM(colorPage(), to: color)
+        try monoPage().writePPM(to: mono)
+        try colorPage().writePPM(to: color)
         let saver = Saver(settings: try resolved(["output.color_resolution": .integer(150)]), encoder: ImageIOEncoder())
         let plan = OutputPlan(directory: directory, stem: "doc", format: .tiff, pageCount: 2, split: 0, counterDigits: 3)
         let file = try saver.save([(mono, 300), (color, 300)], plan: plan, metadata: nil)[0]

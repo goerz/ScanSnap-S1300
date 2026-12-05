@@ -292,7 +292,7 @@ final class ProcessingQueue: @unchecked Sendable {
             output = directory.appending(path: file.lastPathComponent)
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try Self.writePPM(result.page, to: output)
+                try result.page.writePPM(to: output)
                 written = true
             } catch {
                 console.warning("\(name): cannot write the processed page (\(error.localizedDescription)); saved as scanned")
@@ -390,7 +390,7 @@ final class ProcessingQueue: @unchecked Sendable {
                 let directory = folder.appending(path: MathRefinement.folderName)
                 do {
                     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                    try Self.writePPM(gray, to: MathRefinement.grayURL(directory, key: key))
+                    try gray.writePPM(to: MathRefinement.grayURL(directory, key: key))
                 } catch {
                     console.detail("\(name): cannot keep the gray page for math (\(error.localizedDescription))")
                 }
@@ -455,7 +455,7 @@ final class ProcessingQueue: @unchecked Sendable {
             do {
                 let recognizer = recognition.recognizer, languages = recognition.languages
                 let text: PageText
-                let again = "to add it: scansnap --reprocess \(ScanSnapCommand.shellQuoted(folder.path))"
+                let again = "to add it: " + ScanSnapCommand.reprocessCommand(folder)
                 switch recognition.bound.blocking({ try recognizer.recognize(try source.load(), languages: languages) }) {
                 case let .done(result):
                     text = try result.get()
@@ -529,20 +529,5 @@ final class ProcessingQueue: @unchecked Sendable {
     /// Removes the processed pages, once saved.
     static func removeProcessed(in folder: URL) {
         try? FileManager.default.removeItem(at: folder.appending(path: folderName))
-    }
-
-    /// P6 for color, P5 for gray, P4 for black and white (where a set bit
-    /// is black, the opposite of a mono RasterPage).
-    static func writePPM(_ page: RasterPage, to url: URL) throws {
-        var data: Data
-        switch page.kind {
-        case .rgb, .gray:
-            data = Data("\(page.kind == .rgb ? "P6" : "P5")\n\(page.width) \(page.height)\n255\n".utf8)
-            data.append(contentsOf: page.pixels)
-        case .mono:
-            data = Data("P4\n\(page.width) \(page.height)\n".utf8)
-            data.append(contentsOf: page.pixels.map { ~$0 })
-        }
-        try data.write(to: url)
     }
 }

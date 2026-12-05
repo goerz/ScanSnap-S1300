@@ -127,7 +127,7 @@ final class Session: @unchecked Sendable {
     /// A scanner that arrived while the device thread of the one before was
     /// still ending, started once that one is released.
     private var waitingConnection: ScannerConnection?
-    private var signalSources: [any DispatchSourceSignal] = []
+    private let signals = SignalHandlers()
     private var monitor: ScannerMonitor?
     private var shownProposal: String?
 
@@ -143,13 +143,24 @@ final class Session: @unchecked Sendable {
         (inputs, feed) = AsyncStream.makeStream(of: SessionInput.self, bufferingPolicy: .unbounded)
     }
 
-    /// Feeds an input to the session, as stdin and the signal handlers do.
-    /// Safe from any thread.
-    func send(_ input: SessionMachine.Input) {
-        if input == .interrupt { saveCancel.interrupt() }
-        typed.received(input)
-        feed.yield(.event(input))
+    /// Feeds inputs to the session from any thread, as stdin, the keys,
+    /// and the signal handlers do.
+    struct Sender: Sendable {
+        let feed: AsyncStream<SessionInput>.Continuation
+        let typed: TypedInput
+        let saveCancel: SaveCancel
+
+        func callAsFunction(_ input: SessionMachine.Input) {
+            if input == .interrupt { saveCancel.interrupt() }
+            typed.received(input)
+            feed.yield(.event(input))
+        }
     }
+
+    private var sender: Sender { Sender(feed: feed, typed: typed, saveCancel: saveCancel) }
+
+    /// Feeds an input to the session. Safe from any thread.
+    func send(_ input: SessionMachine.Input) { sender(input) }
 
     /// The raw page files written so far.
     var pageFiles: [URL] { state.files }
@@ -210,7 +221,8 @@ final class Session: @unchecked Sendable {
             throw ExitError(.error, "cannot create the session folder: \(error.localizedDescription)")
         }
         if options.attachTerminal {
-            installSignalHandlers()
+            let send = sender
+            signals.install { send($0 == SIGINT ? .interrupt : .terminate) }
             // --once scans what is in the chute and ends by itself; stdin is
             // not part of it, so a script's closed stdin does not end it early.
             if !options.once { startReadingStandardInput() }
@@ -452,34 +464,9 @@ final class Session: @unchecked Sendable {
     /// Restores the default signal handling and the terminal's mode, once
     /// nothing more will be asked.
     func detachTerminal() {
-        removeSignalHandlers()
+        signals.remove()
         console.stopEditing()
         RawTerminal.restore()
-    }
-
-    private func installSignalHandlers() {
-        for number in [SIGINT, SIGTERM, SIGHUP] {
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-            let feed = self.feed
-            let typed = self.typed
-            let saveCancel = self.saveCancel
-            source.setEventHandler {
-                let input: SessionMachine.Input = number == SIGINT ? .interrupt : .terminate
-                if number == SIGINT { saveCancel.interrupt() }
-                typed.received(input)
-                feed.yield(.event(input))
-            }
-            source.resume()
-            signalSources.append(source)
-        }
-    }
-
-    private func removeSignalHandlers() {
-        guard !signalSources.isEmpty else { return }
-        for source in signalSources { source.cancel() }
-        signalSources = []
-        for number in [SIGINT, SIGTERM, SIGHUP] { signal(number, SIG_DFL) }
     }
 
     private func startReadingStandardInput() {
@@ -487,15 +474,10 @@ final class Session: @unchecked Sendable {
             startReadingKeys()
             return
         }
-        let feed = self.feed
-        let typed = self.typed
+        let send = sender
         let thread = Thread {
-            while let line = readLine(strippingNewline: true) {
-                typed.received(.line(line))
-                feed.yield(.event(.line(line)))
-            }
-            typed.received(.endOfInput)
-            feed.yield(.event(.endOfInput))
+            while let line = readLine(strippingNewline: true) { send(.line(line)) }
+            send(.endOfInput)
         }
         thread.name = "scansnap.stdin"
         thread.start()
@@ -505,8 +487,7 @@ final class Session: @unchecked Sendable {
     /// the console draws: Enter gives the line typed, and Ctrl+D on an
     /// empty line ends the input.
     private func startReadingKeys() {
-        let feed = self.feed
-        let typed = self.typed
+        let send = sender
         let console = self.console
         console.startEditing()
         let thread = Thread {
@@ -531,8 +512,7 @@ final class Session: @unchecked Sendable {
                 for key in keys {
                     switch console.type(key) {
                     case let .submit(line):
-                        typed.received(.line(line))
-                        feed.yield(.event(.line(line)))
+                        send(.line(line))
                     case .endOfInput:
                         break reading
                     case .changed, .unchanged:
@@ -542,8 +522,7 @@ final class Session: @unchecked Sendable {
             }
             console.stopEditing()
             RawTerminal.restore()
-            typed.received(.endOfInput)
-            feed.yield(.event(.endOfInput))
+            send(.endOfInput)
         }
         thread.name = "scansnap.keys"
         thread.start()

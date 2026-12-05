@@ -37,7 +37,7 @@ private func frame(blank: Bool) -> RasterPage {
             var pages: [(side: Side, file: URL, resolution: Int)] = []
             for side in [Side.front, .back] {
                 let file = folder.appending(path: SessionFolder.fileName(sheet: sheet, side: side))
-                try ProcessingQueue.writePPM(frame(blank: sheet == 1 && side == .back), to: file)
+                try frame(blank: sheet == 1 && side == .back).writePPM(to: file)
                 pages.append((side, file, 100))
             }
             queue.submit(sheet: sheet, pages: pages)
@@ -101,7 +101,7 @@ private func frame(side: Side, light: Int, factor: Double) -> RasterPage {
             var pages: [(side: Side, file: URL, resolution: Int)] = []
             for (side, light, factor) in [(Side.front, 400, 1.08), (.back, 300, 1.03)] {
                 let file = folder.appending(path: SessionFolder.fileName(sheet: sheet, side: side))
-                try ProcessingQueue.writePPM(frame(side: side, light: light, factor: factor), to: file)
+                try frame(side: side, light: light, factor: factor).writePPM(to: file)
                 pages.append((side, file, 100))
             }
             queue.submit(sheet: sheet, pages: pages)
@@ -161,7 +161,7 @@ private func path(_ url: URL) -> String { url.resolvingSymlinksInPath().standard
         let page = RasterPage(kind: .mono, width: width, height: height, resolution: 300, pixels: bits)
         let url = FileManager.default.temporaryDirectory.appending(path: "scansnap-pbm-\(getpid()).pbm")
         defer { try? FileManager.default.removeItem(at: url) }
-        try ProcessingQueue.writePPM(page, to: url)
+        try page.writePPM(to: url)
         let data = try Data(contentsOf: url)
         #expect(data.starts(with: Data("P4\n21 5\n".utf8)))
         let back = try RasterPage.readPPM(url, resolution: 300)

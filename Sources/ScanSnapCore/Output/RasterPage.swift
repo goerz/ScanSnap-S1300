@@ -50,6 +50,27 @@ public struct RasterPage: Sendable {
         public var description: String { message }
     }
 
+    /// Writes a binary PPM: P6 for color, P5 for gray, P4 for black and
+    /// white (where a set bit is black, the opposite of a mono page), as
+    /// `readPPM` reads them.
+    public func writePPM(to url: URL) throws {
+        let header = switch kind {
+        case .rgb: "P6\n\(width) \(height)\n255\n"
+        case .gray: "P5\n\(width) \(height)\n255\n"
+        case .mono: "P4\n\(width) \(height)\n"
+        }
+        try Data(header.utf8).write(to: url)
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        // The pixels go from their own storage, without a copy.
+        if kind == .mono {
+            try handle.write(contentsOf: pixels.map { ~$0 })
+        } else {
+            try pixels.withUnsafeBytes { try handle.write(contentsOf: $0) }
+        }
+    }
+
     /// Reads a binary PPM (P6, maxval 255), as the session folder holds them,
     /// or a binary PGM (P5) or PBM (P4), as the page processing may write
     /// them.

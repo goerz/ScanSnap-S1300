@@ -6,10 +6,11 @@ import Foundation
 import ImageIO
 import ScanSnapCore
 
-public enum GrayImageFile {
+/// Reads image files as gray pages, for the tests on the math fixture.
+enum GrayImageFile {
     /// An image file drawn as an 8-bit gray page, or nil when it cannot be
     /// read.
-    public static func read(_ url: URL, resolution: Int = 300) -> RasterPage? {
+    static func read(_ url: URL, resolution: Int = 300) -> RasterPage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         let w = image.width, h = image.height
