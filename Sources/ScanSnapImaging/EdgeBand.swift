@@ -97,8 +97,9 @@ public enum EdgeBand {
             end == .leading ? Int(edge.value(at: Double(x)).rounded(.up)) : Int(edge.value(at: Double(x)).rounded(.down))
         }
         let middleRow = edge.value(at: Double(w) / 2) + Double(inward) * 400 * scale
-        let left = (outline.edges[.left]?.value(at: middleRow) ?? 0) + 12 * scale
-        let right = (outline.edges[.right]?.value(at: middleRow) ?? Double(w)) - 12 * scale
+        // Within the frame, where a slanted sheet runs past its side.
+        let left = max(0, (outline.edges[.left]?.value(at: middleRow) ?? 0) + 12 * scale)
+        let right = min(Double(w), (outline.edges[.right]?.value(at: middleRow) ?? Double(w)) - 12 * scale)
         let bandWidth = Self.bandWidth * scale
         let bands = Int(((right - left) / bandWidth).rounded(.down))
         guard bands >= 1 else { return (frame, none) }

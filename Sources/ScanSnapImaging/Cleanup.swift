@@ -122,7 +122,8 @@ public enum Cleanup {
                     var values: [[Double]] = []
                     for a in start..<min(length(side), start + stretch) {
                         let o = offset[side][a]
-                        for d in (o + margin / 2)..<min(o + 2 * margin, (side < 2 ? h : w) / 2) {
+                        // A stride, since on a very small page the bounds cross.
+                        for d in stride(from: o + margin / 2, to: min(o + 2 * margin, (side < 2 ? h : w) / 2), by: 1) {
                             let i = index(side, a, d)
                             values.append((0..<n).map { Double(pixels[i * n + $0]) })
                         }
