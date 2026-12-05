@@ -276,10 +276,21 @@ public final class SessionFolder: @unchecked Sendable {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// Binary PPM (P6), 8 bits per channel.
+    /// Binary PPM (P6), 8 bits per channel. Written from the page's own
+    /// buffer, without a copy, under a temporary name that is renamed once
+    /// the file is complete.
     static func writePPM(_ page: PageBuffer, to url: URL) throws {
-        var data = Data(PPMHeader.text(width: page.width, height: page.height).utf8)
-        page.withPixels { data.append($0) }
-        try data.write(to: url, options: .atomic)
+        let partial = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).partial")
+        do {
+            try Data(PPMHeader.text(width: page.width, height: page.height).utf8).write(to: partial)
+            let handle = try FileHandle(forWritingTo: partial)
+            try handle.seekToEnd()
+            try page.withPixels { try handle.write(contentsOf: UnsafeRawBufferPointer($0)) }
+            try handle.close()
+            guard rename(partial.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch {
+            try? FileManager.default.removeItem(at: partial)
+            throw error
+        }
     }
 }

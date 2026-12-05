@@ -30,6 +30,7 @@ import ScanSnapTestSupport
         #expect(ppm.prefix(header.count) == header)
         #expect(ppm.count == header.count + 4 * 3 * 3)
         #expect(ppm[header.count + 12] == 200)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path).allSatisfy { !$0.hasSuffix(".partial") })
 
         let text = try String(contentsOf: folder.url.appending(path: "session.toml"), encoding: .utf8)
         let table = try TOMLReader.parse(text)
