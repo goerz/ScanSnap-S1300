@@ -85,6 +85,12 @@ private final class StandInRecognizer: TextRecognizer, @unchecked Sendable {
     }
 }
 
+/// Fails on every page.
+private struct FailingRecognizer: TextRecognizer {
+    struct Failure: Error {}
+    func recognize(_ page: RasterPage, languages: [String]?) throws -> PageText { throw Failure() }
+}
+
 /// A 100 dpi letter frame on the backing, with bars unless `blank`.
 private func frame(blank: Bool) -> RasterPage {
     let width = 900, height = 1250
@@ -105,9 +111,10 @@ private func frame(blank: Bool) -> RasterPage {
                                      overrides: values.map { Override(path: $0.key, value: $0.value, option: "--set") }).settings
     }
 
-    /// Two duplex sheets, the back of the first blank: returns the folder,
-    /// the queue, its pages, and the recognizer.
-    private func process(_ settings: Settings) async throws -> (URL, ProcessingQueue, [ProcessingQueue.Entry], StandInRecognizer) {
+    /// Two duplex sheets, by default with the back of the first blank:
+    /// returns the folder, the queue, its pages, and the recognizer.
+    private func process(_ settings: Settings, blank: (Int, Side) -> Bool = { $0 == 1 && $1 == .back }) async throws
+        -> (URL, ProcessingQueue, [ProcessingQueue.Entry], StandInRecognizer) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "scansnap-text-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var page = settings.page
@@ -121,7 +128,7 @@ private func frame(blank: Bool) -> RasterPage {
             var pages: [(side: Side, file: URL, resolution: Int)] = []
             for side in [Side.front, .back] {
                 let file = folder.appending(path: SessionFolder.fileName(sheet: sheet, side: side))
-                try ProcessingQueue.writePPM(frame(blank: sheet == 1 && side == .back), to: file)
+                try ProcessingQueue.writePPM(frame(blank: blank(sheet, side)), to: file)
                 pages.append((side, file, 100))
             }
             queue.submit(sheet: sheet, pages: pages)
@@ -137,6 +144,19 @@ private func frame(blank: Bool) -> RasterPage {
         #expect(texts.map { $0 != nil } == [true, false, false])
         // The second sheet was not recognized at all.
         #expect(recognizer.calls == 1)
+    }
+
+    /// A blank sheet before the first page with ink is left out, so the
+    /// first page of the document comes from the second sheet.
+    @Test func aBlankFirstSheetDoesNotUseUpThePagesWithText() async throws {
+        let (folder, queue, entries, recognizer) = try await process(try settings(["ocr.pages": .integer(1)]),
+                                                                     blank: { sheet, _ in sheet == 1 })
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(entries.map(\.sheet) == [2, 2])
+        let texts = await queue.texts(for: entries)
+        #expect(texts.map { $0 != nil } == [true, false])
+        // Both sides of the second sheet: its back could have come first.
+        #expect(recognizer.calls == 2)
     }
 
     @Test func keptPagesGetTextWhichTheSaveAddsAndTheSessionKeeps() async throws {
@@ -169,6 +189,36 @@ private func frame(blank: Bool) -> RasterPage {
         // The processed pages go, the text stays with the session.
         #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "processed").path))
         #expect(FileManager.default.fileExists(atPath: folder.appending(path: "text").path))
+    }
+
+    /// With `output.keep_raw = "never"`, the session folder goes after the
+    /// save only when nothing is left to add from it.
+    @Test(arguments: [false, true])
+    func keepRawNeverKeepsTheFolderWhenTextIsMissing(fails: Bool) async throws {
+        let settings = try settings(["output.keep_raw": .string("never")])
+        let folder = FileManager.default.temporaryDirectory.appending(path: "scansnap-text-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let recognition = ProcessingQueue.Recognition(recognizer: fails ? FailingRecognizer() : StandInRecognizer(),
+                                                      settings: settings.ocr)
+        let queue = ProcessingQueue(processor: PageProcessor(page: settings.page, calibration: .none, orientation: nil),
+                                    folder: folder, console: Console(level: .quiet, sink: Capture()), recognition: recognition)
+        let file = folder.appending(path: SessionFolder.fileName(sheet: 1, side: .front))
+        try ProcessingQueue.writePPM(frame(blank: false), to: file)
+        queue.submit(sheet: 1, pages: [(.front, file, 100)])
+        let entries = await queue.finish(order: .normal, blank: .keep, sides: .front)
+
+        let output = FileManager.default.temporaryDirectory.appending(path: "scansnap-out-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: output) }
+        var finisher = Finisher(settings: settings, output: output.appending(path: "doc.pdf").path, formatIsFixed: false,
+                                workingDirectory: output, encoder: ImageIOEncoder())
+        finisher.recognition = recognition
+        let pages = ScanSnapCommand.Pages(files: entries.map { ($0.file, $0.resolution) }, queue: queue, entries: entries)
+        try await ScanSnapCommand.save(pages, folder: folder, typed: nil, scanDate: nil, finisher: finisher,
+                                       console: Console(level: .quiet, sink: Capture()), stdout: Capture())
+        #expect(FileManager.default.fileExists(atPath: output.appending(path: "doc.pdf").path))
+        #expect(FileManager.default.fileExists(atPath: folder.path) == fails)
     }
 
     @Test func outputOpenOpensTheFilesOnceTheTextIsIn() async throws {

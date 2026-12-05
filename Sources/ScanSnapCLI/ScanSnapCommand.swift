@@ -538,6 +538,9 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         SessionRecord.appendSaved(saved.files, to: folder)
         let files = saved.files.count == 1 ? "" : " in \(saved.files.count) files"
         console.status("saved \(pages.count) page\(pages.count == 1 ? "" : "s")\(files)")
+        // The session folder stays where a warning says how to finish the
+        // files from it.
+        var complete = true
         if finisher.recognition != nil, let queue = pages.queue {
             let started = Date()
             // Ctrl+C while the text is pending keeps the saved files as they
@@ -552,9 +555,11 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             let texts = await queue.texts(for: pages.entries)
             let found = texts.compactMap { $0 }.filter { !$0.isEmpty }.count
             var added = false
+            complete = !queue.isTextMissing
             do throws(Saver.SaveError) {
                 let result = try finisher.addText(texts, pages: pages.files, to: saved, session: session, lock: lock)
                 added = true
+                if !result.failedSidecars.isEmpty { complete = false }
                 if saved.plan.format == .pdf {
                     console.detail("text layer on \(found) of \(pages.count) page\(pages.count == 1 ? "" : "s")"
                         + String(format: ", %.1f s after the save", Date().timeIntervalSince(started)))
@@ -569,6 +574,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                         + "scansnap --reprocess \(shellQuoted(file.path)) --set output.overwrite=true")
                 }
             } catch {
+                complete = false
                 let add = saved.files.map { "scansnap --reprocess \(shellQuoted($0.path)) --set output.overwrite=true" }
                 console.warning("\(error.message); the files have no text layer. To add it: " + add.joined(separator: "; "))
             }
@@ -586,7 +592,11 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         ProcessingQueue.removeProcessed(in: folder)
         MathRefinement.removeGrayPages(in: folder)
         if finisher.settings.output.keepRaw == .never {
-            try? FileManager.default.removeItem(at: folder)
+            if complete {
+                try? FileManager.default.removeItem(at: folder)
+            } else {
+                console.status("the session folder stays for the text: \(folder.path)")
+            }
         }
     }
 

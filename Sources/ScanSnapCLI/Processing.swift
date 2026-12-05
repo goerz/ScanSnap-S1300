@@ -19,8 +19,7 @@ final class ProcessingQueue: @unchecked Sendable {
         var bound = ServiceBound("text recognition", seconds: ServiceBound.recognitionSeconds)
 
         /// The pages that get text are the first `ocr.pages` of the
-        /// document; a kept page k comes from sheet k or earlier, so the
-        /// sheets after the count need none.
+        /// document.
         var limit: Int? {
             switch settings.pages {
             case .all: nil
@@ -82,6 +81,13 @@ final class ProcessingQueue: @unchecked Sendable {
     private var lightColumnsWarned: Set<Side> = []
     /// Sheets already warned about as turned during the feed.
     private var turnedWarned: Set<Int> = []
+    /// For `ocr.pages`: the pages that are not blank, per sheet, and the
+    /// recognitions waiting for the sheets before theirs (`startDueTexts`).
+    private var inkedPages: [Int: Int] = [:]
+    private var pendingTexts: [(sheet: Int, key: String, operation: Operation)] = []
+    /// A page that should have had text has none: the session folder is
+    /// needed to add it.
+    private var textMissing = false
 
     init(processor: PageProcessor, folder: URL, console: Console, recognition: Recognition? = nil,
          waitForFiles: @escaping @Sendable () -> Void = {}) {
@@ -128,6 +134,7 @@ final class ProcessingQueue: @unchecked Sendable {
                 if entry.blank { return (nil, true) }
                 if let text = texts[key] { return (text, false) }
                 if let operation = textOperationsByKey[key], !operation.isFinished { return (nil, false) }
+                if pendingTexts.contains(where: { $0.key == key }) { return (nil, false) }
                 return (Self.noText, false)
             }
         }
@@ -196,6 +203,7 @@ final class ProcessingQueue: @unchecked Sendable {
                 lock.withLock { entries.append(entry) }
             }
             lock.withLock { _ = finishedSheets.insert(sheet) }
+            startDueTexts()
             changed()
         }
     }
@@ -366,7 +374,13 @@ final class ProcessingQueue: @unchecked Sendable {
                 record["white_point"] = .array([white.0, white.1, white.2].map { .float(($0 * 1000).rounded() / 1000) })
             }
         }
-        if let recognition, !result.blank, sheet <= recognition.limit ?? .max {
+        // A page past `ocr.pages` already, counting only the earlier
+        // sheets processed so far, needs no text (see `startDueTexts`).
+        let pastLimit = lock.withLock {
+            if !result.blank { inkedPages[sheet, default: 0] += 1 }
+            return inkedPages.reduce(0) { $0 + ($1.key < sheet ? $1.value : 0) } >= recognition?.limit ?? .max
+        }
+        if let recognition, !result.blank, !pastLimit {
             let key = file.deletingPathExtension().lastPathComponent
             if recognition.settings.refine == .math {
                 // The formulas are read from the gray page, at the size of
@@ -380,8 +394,10 @@ final class ProcessingQueue: @unchecked Sendable {
                     console.detail("\(name): cannot keep the gray page for math (\(error.localizedDescription))")
                 }
             }
-            recognize(written ? .file(output, resolution: resolution) : .page(result.page), key: key, name: name,
-                      recognition: recognition)
+            let operation = textOperation(written ? .file(output, resolution: resolution) : .page(result.page), key: key,
+                                          name: name, recognition: recognition)
+            lock.withLock { pendingTexts.append((sheet, key, operation)) }
+            startDueTexts()
         }
         return Entry(sheet: sheet, side: side, file: output, resolution: resolution, blank: result.blank,
                      faint: result.faintMarks.flatMap { $0 > ColorMode.lostLimit ? $0 : nil }, record: record,
@@ -404,8 +420,31 @@ final class ProcessingQueue: @unchecked Sendable {
         }
     }
 
-    private func recognize(_ source: PageSource, key: String, name: String, recognition: Recognition) {
-        let operation = BlockOperation { [self] in
+    /// Starts the recognitions whose sheets come after only processed
+    /// sheets. The first `ocr.pages` pages of the document get text, and
+    /// blank pages may be left out at the save, so a page is recognized
+    /// when fewer pages of the earlier sheets than that are not blank. (The
+    /// other side of its own sheet is not counted, since it may come after
+    /// it in the document.)
+    private func startDueTexts() {
+        let limit = recognition?.limit ?? .max
+        let due: [Operation] = lock.withLock {
+            var due: [Operation] = []
+            pendingTexts.removeAll { pending in
+                guard submitted.allSatisfy({ $0 >= pending.sheet || finishedSheets.contains($0) }) else { return false }
+                if inkedPages.reduce(0, { $0 + ($1.key < pending.sheet ? $1.value : 0) }) < limit {
+                    textOperationsByKey[pending.key] = pending.operation
+                    due.append(pending.operation)
+                }
+                return true
+            }
+            return due
+        }
+        for operation in due { textOperations.addOperation(operation) }
+    }
+
+    private func textOperation(_ source: PageSource, key: String, name: String, recognition: Recognition) -> Operation {
+        BlockOperation { [self] in
             defer {
                 // A finished operation keeps its block, and with it what
                 // the block holds: it is let go once done.
@@ -420,9 +459,11 @@ final class ProcessingQueue: @unchecked Sendable {
                 case let .done(result):
                     text = try result.get()
                 case .timedOut:
+                    lock.withLock { textMissing = true }
                     console.warning("\(name): \(recognition.bound.timedOutMessage), the page has no text layer; \(again)")
                     return
                 case .skipped:
+                    lock.withLock { textMissing = true }
                     console.warning("\(name): no text, since text recognition stopped answering on an earlier page; \(again)")
                     return
                 }
@@ -435,12 +476,14 @@ final class ProcessingQueue: @unchecked Sendable {
                 let words = text.lines.reduce(0) { $0 + $1.words.count }
                 console.detail("\(name): text, \(text.lines.count) lines, \(words) words")
             } catch {
+                lock.withLock { textMissing = true }
                 console.warning("\(name): text recognition failed (\(error)); the page has no text layer")
             }
         }
-        lock.withLock { textOperationsByKey[key] = operation }
-        textOperations.addOperation(operation)
     }
+
+    /// Whether recognition failed on a page that should have had text.
+    var isTextMissing: Bool { lock.withLock { textMissing } }
 
     /// The recognized text of `entries` (as `finish` returns them), once
     /// recognition is done: the first `ocr.pages` pages have text where it
