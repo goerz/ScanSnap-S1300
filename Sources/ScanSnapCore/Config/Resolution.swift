@@ -38,7 +38,7 @@ public struct Override: Equatable, Sendable {
     /// What `--raw` sets: everything in `[page]` and `[image]` off, except
     /// `image.mode`, `depth`, `binarize`, and `threshold`.
     public static let raw: [Override] = ([
-        ("page.crop", .bool(false)), ("page.deskew", .string("off")),
+        ("page.crop", .bool(false)), ("page.deskew", .string("off")), ("page.dewarp", .bool(false)),
         ("page.rotate", .integer(0)), ("page.rotate_back", .integer(0)), ("page.blank", .string("keep")),
         ("page.snap", .array([])), ("page.size", .string("auto")),
         ("image.background", .string("keep")), ("image.streaks", .bool(false)), ("image.dust", .bool(false)),
