@@ -425,6 +425,7 @@ struct Placement {
             let error = errno
             guard error == EEXIST, replacing else {
                 if replacing && (error == ENOTSUP || error == EINVAL) { break }
+                if error == ENOTSUP || error == EINVAL { return try placeNew(temporary, at: final) }
                 throw Self.failure(final, error)
             }
             // Only a file or a link is exchanged: a folder of the name fails
@@ -443,6 +444,21 @@ struct Placement {
         let existed = access(final.path, F_OK) == 0
         guard rename(temporary.path, final.path) == 0 else { throw Self.failure(final, errno) }
         moves.append(existed ? .replaced(final) : .created(final))
+    }
+
+    /// Moves a file into place where none of the name may be, on a volume
+    /// that cannot rename exclusively (SMB, exFAT): a hard link fails when
+    /// the name is taken, and where links are not supported either, the
+    /// name is checked just before the move.
+    private mutating func placeNew(_ temporary: URL, at final: URL) throws(Saver.SaveError) {
+        if link(temporary.path, final.path) == 0 {
+            unlink(temporary.path)
+            moves.append(.created(final))
+            return
+        }
+        if errno == EEXIST || access(final.path, F_OK) == 0 { throw Self.failure(final, EEXIST) }
+        guard rename(temporary.path, final.path) == 0 else { throw Self.failure(final, errno) }
+        moves.append(.created(final))
     }
 
     private static func failure(_ final: URL, _ error: Int32) -> Saver.SaveError {
