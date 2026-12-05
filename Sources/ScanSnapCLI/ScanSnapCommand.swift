@@ -20,8 +20,8 @@ public struct ScanSnapCommand: AsyncParsableCommand {
 
         Settings come from the built-in defaults, then the profile \
         (~/.config/scansnap/default.toml, or profiles/NAME.toml with --profile), \
-        then the command line: --raw first, then each --set in order, then the \
-        other options.
+        then the command line, in the order typed: a later option overrides an \
+        earlier one.
         """,
         version: "scansnap \(fullVersion), \(firmwareDescription)"
     )
@@ -170,81 +170,108 @@ public struct ScanSnapCommand: AsyncParsableCommand {
         }
     }
 
-    /// The command-line settings in the order they apply. A size name may
-    /// be one of `sizes`.
-    func overrides(sizes: PaperSizes) throws(SettingsError) -> [Override] {
-        var result: [Override] = []
-        if raw { result += Override.raw }
-        for argument in set {
-            result.append(try Override.parseSet(argument, sizes: sizes))
+    /// The command-line settings in the order they apply: the format that
+    /// OUTPUT's extension implies, then the options in the order they were
+    /// typed in `arguments` (the arguments this command was parsed from),
+    /// a later one overriding an earlier one. Of an option given more than
+    /// once, other than `--set`, the last counts. A size name may be one of
+    /// `sizes`.
+    func overrides(sizes: PaperSizes, arguments: [String]) throws(SettingsError) -> [Override] {
+        var byOption: [(option: String, overrides: [Override])] = []
+        func add(_ option: String, _ path: String, _ value: TOMLValue, _ name: String) {
+            byOption.append((option, [Override(path: path, value: value, option: name)]))
         }
-        if let output, format == nil, let f = OutputName.format(of: output) {
-            result.append(Override(path: "output.format", value: .string(f.rawValue), option: "OUTPUT"))
-        }
-        if let sides {
-            result.append(Override(path: "scan.sides", value: .string(sides == .duplex ? "duplex" : "front"), option: "--\(sides.rawValue)"))
-        }
-        if let resolution {
-            result.append(Override(path: "scan.resolution", value: .integer(Int64(resolution)), option: "--resolution"))
-        }
-        if let mode {
-            result.append(Override(path: "image.mode", value: .string(mode.mode), option: mode == .autoColor ? "--auto-color" : "--\(mode.rawValue)"))
-        }
-        if let paper {
-            result.append(Override(path: "page.size", value: .string(paper), option: "--paper"))
-        }
-        if let rotate {
-            let value: TOMLValue = Int64(rotate).map { .integer($0) } ?? .string(rotate)
-            result.append(Override(path: "page.rotate", value: value, option: "--rotate"))
-        }
-        if let blank {
-            result.append(Override(path: "page.blank", value: .string(blank.value), option: "--\(blank.value)-blank"))
-        }
-        if let ocr {
-            result.append(Override(path: "ocr.enabled", value: .bool(ocr), option: ocr ? "--ocr" : "--no-ocr"))
-        }
+        if raw { byOption.append(("raw", Override.raw)) }
+        if let sides { add("sides", "scan.sides", .string(sides == .duplex ? "duplex" : "front"), "--\(sides.rawValue)") }
+        if let resolution { add("resolution", "scan.resolution", .integer(Int64(resolution)), "--resolution") }
+        if let mode { add("mode", "image.mode", .string(mode.mode), mode == .autoColor ? "--auto-color" : "--\(mode.rawValue)") }
+        if let paper { add("paper", "page.size", .string(paper), "--paper") }
+        if let rotate { add("rotate", "page.rotate", Int64(rotate).map { .integer($0) } ?? .string(rotate), "--rotate") }
+        if let blank { add("blank", "page.blank", .string(blank.value), "--\(blank.value)-blank") }
+        if let ocr { add("ocr", "ocr.enabled", .bool(ocr), ocr ? "--ocr" : "--no-ocr") }
         if let lang {
             let value: TOMLValue = lang == "auto"
                 ? .string("auto")
                 : .array(lang.split(separator: ",").map { .string($0.trimmingCharacters(in: .whitespaces)) })
-            result.append(Override(path: "ocr.languages", value: value, option: "--lang"))
+            add("lang", "ocr.languages", value, "--lang")
         }
         if let format {
-            let normalized = Settings.Format(fileExtension: format)?.rawValue ?? format
-            result.append(Override(path: "output.format", value: .string(normalized), option: "--format"))
+            add("format", "output.format", .string(Settings.Format(fileExtension: format)?.rawValue ?? format), "--format")
         }
-        if let directory {
-            result.append(Override(path: "output.directory", value: .string(directory), option: "--directory"))
+        if let directory { add("directory", "output.directory", .string(directory), "--directory") }
+        if let nameTemplate { add("name", "name.template", .string(nameTemplate), "--name") }
+        if open { add("open", "output.open", .bool(true), "--open") }
+        var sets: [Override] = []
+        for argument in set {
+            sets.append(try Override.parseSet(argument, sizes: sizes))
         }
-        if let nameTemplate {
-            result.append(Override(path: "name.template", value: .string(nameTemplate), option: "--name"))
+
+        var result: [Override] = []
+        if let output, format == nil, let f = OutputName.format(of: output) {
+            result.append(Override(path: "output.format", value: .string(f.rawValue), option: "OUTPUT"))
         }
-        if open {
-            result.append(Override(path: "output.open", value: .bool(true), option: "--open"))
+        let typed = Self.settingOptions(in: arguments)
+        for (index, option) in typed.enumerated() {
+            if option == "set" {
+                if !sets.isEmpty { result.append(sets.removeFirst()) }
+            } else if !typed[(index + 1)...].contains(option), let i = byOption.firstIndex(where: { $0.option == option }) {
+                result += byOption.remove(at: i).overrides
+            }
+        }
+        // Not found in `arguments`: only for a command built without them.
+        return result + sets + byOption.flatMap(\.overrides)
+    }
+
+    /// The options that set a setting, in the order they appear in
+    /// `arguments`, each by the name of its group (`--keep-blank` is
+    /// "blank", `-s` is "set"). It follows ArgumentParser's syntax as this
+    /// command uses it: `--name value`, `--name=value`, grouped short flags
+    /// (`-qv`), and `--` before positional arguments only.
+    static func settingOptions(in arguments: [String]) -> [String] {
+        let short: [Character: String] = ["p": "profile", "r": "resolution", "f": "format", "d": "directory", "n": "name",
+                                          "s": "set", "q": "quiet", "v": "verbose", "h": "help"]
+        let takesValue: Set = ["profile", "resolution", "paper", "rotate", "lang", "format", "directory", "name", "set", "reprocess"]
+        let group = ["raw": "raw", "set": "set", "duplex": "sides", "simplex": "sides", "resolution": "resolution",
+                     "color": "mode", "gray": "mode", "mono": "mode", "auto-color": "mode", "paper": "paper", "rotate": "rotate",
+                     "auto-blank": "blank", "keep-blank": "blank", "drop-blank": "blank", "ocr": "ocr", "no-ocr": "ocr",
+                     "lang": "lang", "format": "format", "directory": "directory", "name": "name", "open": "open"]
+        var result: [String] = []
+        var index = arguments.startIndex
+        while index < arguments.endIndex {
+            let argument = arguments[index]
+            index += 1
+            if argument == "--" { break }
+            guard argument.hasPrefix("-"), argument.count > 1 else { continue }
+            let body = argument.drop { $0 == "-" }.prefix { $0 != "=" }
+            let names = argument.hasPrefix("--") ? [String(body)] : body.compactMap { short[$0] }
+            result += names.compactMap { group[$0] }
+            if let last = names.last, takesValue.contains(last), !argument.contains("=") { index += 1 }
         }
         return result
     }
 
     /// Built-in defaults, the profile, and the command line, resolved, with
     /// the size names of `store`.
-    func resolveSettings(store: ProfileStore) throws(SettingsError) -> ResolvedSettings {
+    func resolveSettings(store: ProfileStore, arguments: [String]) throws(SettingsError) -> ResolvedSettings {
         let profile = try store.load(selector: profile.last)
-        return try ResolvedSettings.resolve(profile: profile, overrides: overrides(sizes: store.sizes), sizes: store.sizes)
+        return try ResolvedSettings.resolve(profile: profile, overrides: overrides(sizes: store.sizes, arguments: arguments),
+                                            sizes: store.sizes)
     }
 
     public mutating func run() async throws {
-        try await run(configDirectory: ProfileStore.defaultConfigDirectory)
+        try await run(configDirectory: ProfileStore.defaultConfigDirectory, arguments: Array(CommandLine.arguments.dropFirst()))
     }
 
     /// The run, with the configuration (profiles, names.toml, sizes.toml,
-    /// calibration) from `configDirectory`.
+    /// calibration) from `configDirectory`; `arguments` are those the
+    /// command was parsed from.
     mutating func run(configDirectory: URL, sessionRoot: URL = SessionFolder.defaultRoot,
-                      messages: any TextSink = StandardError.shared) async throws {
+                      messages: any TextSink = StandardError.shared, arguments: [String]) async throws {
         let store = ProfileStore(
             configDirectory: configDirectory,
             workingDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
         )
-        guard let resolved = try execute(store: store, stdout: StandardOutput.shared) else { return }
+        guard let resolved = try execute(store: store, stdout: StandardOutput.shared, arguments: arguments) else { return }
         let console = Console(level: quiet ? .quiet : verbose ? .verbose : .normal, sink: messages)
         // The session folder's log.txt gets every message, with how the run
         // ended.
@@ -472,7 +499,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
 
     /// The modes that need no scanner. Returns the settings when a session
     /// should run, nil when the command is done.
-    func execute(store: ProfileStore, stdout: some TextSink) throws -> ResolvedSettings? {
+    func execute(store: ProfileStore, stdout: some TextSink, arguments: [String]) throws -> ResolvedSettings? {
         // An error in sizes.toml stops every run, as one in names.toml does,
         // and the profiles are read with its names.
         let store = try store.loadingSizes()
@@ -488,7 +515,7 @@ public struct ScanSnapCommand: AsyncParsableCommand {
             }
             return nil
         }
-        let resolved = try resolveSettings(store: store)
+        let resolved = try resolveSettings(store: store, arguments: arguments)
         // An error in names.toml stops every run, as one in a profile does.
         let rules = try Self.loadRules(store: store)
         if showConfig {

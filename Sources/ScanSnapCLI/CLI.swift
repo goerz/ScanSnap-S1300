@@ -20,7 +20,7 @@ public enum CLI {
         do {
             var command = try ScanSnapCommand.parseAsRoot(arguments)
             if var scan = command as? ScanSnapCommand {
-                try await scan.run(configDirectory: configDirectory, sessionRoot: sessionRoot, messages: messages)
+                try await scan.run(configDirectory: configDirectory, sessionRoot: sessionRoot, messages: messages, arguments: arguments)
             } else if var asyncCommand = command as? any AsyncParsableCommand {
                 try await asyncCommand.run()
             } else {

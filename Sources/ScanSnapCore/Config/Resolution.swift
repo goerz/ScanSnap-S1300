@@ -25,27 +25,30 @@ public enum SettingSource: Equatable, Sendable, CustomStringConvertible {
 /// One command-line setting, applied in the order given.
 public struct Override: Equatable, Sendable {
     public let path: String
-    public let value: TOMLValue
+    /// Nil for a key that follows another (`page.rotate_back`): it follows
+    /// again, whatever the profile or an earlier option set.
+    public let value: TOMLValue?
     /// The option, for messages and `--show-config`.
     public let option: String
 
-    public init(path: String, value: TOMLValue, option: String) {
+    public init(path: String, value: TOMLValue?, option: String) {
         self.path = path
         self.value = value
         self.option = option
     }
 
     /// What `--raw` sets: everything in `[page]` and `[image]` off, except
-    /// `image.mode`, `depth`, `binarize`, and `threshold`.
+    /// `image.mode`, `depth`, `binarize`, and `threshold`. The backs follow
+    /// `page.rotate`, so that a later `--rotate` turns both sides.
     public static let raw: [Override] = ([
         ("page.crop", .bool(false)), ("page.deskew", .string("off")), ("page.dewarp", .bool(false)),
-        ("page.rotate", .integer(0)), ("page.rotate_back", .integer(0)), ("page.blank", .string("keep")),
+        ("page.rotate", .integer(0)), ("page.rotate_back", nil), ("page.blank", .string("keep")),
         ("page.snap", .array([])), ("page.size", .string("auto")),
         ("image.background", .string("keep")), ("image.streaks", .bool(false)), ("image.dust", .bool(false)),
         ("image.bleed_through", .bool(false)), ("image.text_contrast", .bool(false)),
         ("image.despeckle", .integer(0)), ("image.edge_fill", .string("0")), ("image.gamma", .float(1.0)),
         ("image.brightness", .integer(0)),
-    ] as [(String, TOMLValue)]).map { Override(path: $0.0, value: $0.1, option: "--raw") }
+    ] as [(String, TOMLValue?)]).map { Override(path: $0.0, value: $0.1, option: "--raw") }
 
     /// Parses `SECTION.KEY=VALUE` from `--set`. The value is read as TOML,
     /// and as a bare string when it is not valid TOML. A size name may be
@@ -92,7 +95,12 @@ public struct ResolvedSettings: Sendable {
             entries[path] = Entry(value: value, source: .profile)
         }
         for o in overrides {
-            let value = try Schema.validate(path: o.path, value: o.value, origin: o.option, sizes: sizes)
+            guard let given = o.value else {
+                precondition(follows[o.path] != nil, "\(o.path) follows no other key")
+                entries[o.path] = nil
+                continue
+            }
+            let value = try Schema.validate(path: o.path, value: given, origin: o.option, sizes: sizes)
             entries[o.path] = Entry(value: value, source: .commandLine(o.option))
         }
         for (path, other) in follows where entries[path] == nil {

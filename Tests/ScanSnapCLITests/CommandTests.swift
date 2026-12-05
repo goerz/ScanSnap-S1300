@@ -21,8 +21,12 @@ func emptyStore() throws -> ProfileStore {
 }
 
 func settings(_ arguments: [String]) throws -> ResolvedSettings {
-    let command = try ScanSnapCommand.parse(arguments)
-    return try command.resolveSettings(store: emptyStore())
+    try ScanSnapCommand.parse(arguments).resolveSettings(store: emptyStore(), arguments: arguments)
+}
+
+/// Parses `arguments` and runs the modes that need no scanner.
+func execute(_ arguments: [String], store: ProfileStore, stdout: some TextSink) throws -> ResolvedSettings? {
+    try ScanSnapCommand.parse(arguments).execute(store: store, stdout: stdout, arguments: arguments)
 }
 
 @Suite struct CommandLineOptions {
@@ -53,13 +57,39 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
         #expect(try settings(["--drop-blank", "--keep-blank"]).settings.page.blank == .keep)
     }
 
-    @Test func applicationOrder() throws {
-        // --raw, then --set in order, then the dedicated options.
-        #expect(try settings(["--keep-blank", "-s", "page.blank=drop"]).settings.page.blank == .keep)
+    @Test func laterOptionsOverrideEarlierOnes() throws {
+        #expect(try settings(["--keep-blank", "-s", "page.blank=drop"]).settings.page.blank == .drop)
+        #expect(try settings(["-s", "page.blank=drop", "--keep-blank"]).settings.page.blank == .keep)
         #expect(try settings(["-s", "scan.sides=back", "--duplex"]).settings.scan.sides == .duplex)
-        #expect(try settings(["-s", "page.crop=true", "--raw"]).settings.page.crop)
-        #expect(try settings(["--drop-blank", "--raw"]).settings.page.blank == .drop)
+        #expect(try settings(["--duplex", "--set=scan.sides=back"]).settings.scan.sides == .back)
+        #expect(!(try settings(["-s", "page.crop=true", "--raw"]).settings.page.crop))
+        #expect(try settings(["--raw", "-s", "page.crop=true"]).settings.page.crop)
+        #expect(try settings(["--drop-blank", "--raw"]).settings.page.blank == .keep)
+        #expect(try settings(["--raw", "--drop-blank"]).settings.page.blank == .drop)
         #expect(try settings(["-s", "image.mode=gray", "-s", "image.mode=mono"]).settings.image.mode == .mono)
+        // Of a repeated option, the last place counts.
+        #expect(try settings(["--rotate", "90", "-s", "page.rotate=0", "--rotate", "180"]).settings.page.rotate == .degrees(180))
+        #expect(try settings(["--mono", "-s", "image.mode=gray", "--auto-color"]).settings.image.mode == .auto)
+        // Values, grouped short flags, and positional arguments after "--"
+        // are not taken for options.
+        #expect(try settings(["-qr", "600", "-s", "scan.resolution=150"]).settings.scan.resolution == 150)
+        #expect(try settings(["-n", "{title}", "-s", "name.template=\"{date}\"", "--name={scan_date}"]).settings.name.template.source
+                == "{scan_date}")
+    }
+
+    @Test func rawThenRotateTurnsBothSides() throws {
+        let raw = try settings(["--raw", "--rotate", "180"])
+        #expect(raw.settings.page.rotate == .degrees(180) && raw.settings.page.rotateBack == .degrees(180))
+        #expect(raw.entries["page.rotate_back"]!.source == .follows("page.rotate"))
+        let turned = try settings(["--rotate", "180", "--raw"]).settings
+        #expect(turned.page.rotate == .degrees(0) && turned.page.rotateBack == .degrees(0))
+    }
+
+    @Test func settingOptionsAreFoundInTheArguments() {
+        #expect(ScanSnapCommand.settingOptions(in: [
+            "--raw", "-p", "photos", "--mono", "-r", "300", "--gray", "--paper=a4", "-vs", "page.crop=true", "--keep-blank", "--no-ocr",
+            "--lang", "de-DE", "-f", "pdf", "-d", "x", "-n", "y", "--open", "--simplex", "out.pdf", "--", "--duplex",
+        ]) == ["raw", "mode", "resolution", "mode", "paper", "set", "blank", "ocr", "lang", "format", "directory", "name", "open", "sides"])
     }
 
     @Test func outputExtensionSelectsFormat() throws {
@@ -85,15 +115,15 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
         let store = try emptyStore()
         try "[scan]\nresolution = 600\n".write(to: store.profilesDirectory.appending(path: "a.toml"), atomically: true, encoding: .utf8)
         try "[scan]\nresolution = 150\n".write(to: store.profilesDirectory.appending(path: "b.toml"), atomically: true, encoding: .utf8)
-        let command = try ScanSnapCommand.parse(["-p", "a", "--profile", "b"])
-        let r = try command.resolveSettings(store: store)
+        let arguments = ["-p", "a", "--profile", "b"]
+        let r = try ScanSnapCommand.parse(arguments).resolveSettings(store: store, arguments: arguments)
         #expect(r.settings.scan.resolution == 150)
         #expect(r.settings.profileName == "b")
     }
 
     @Test func showConfig() throws {
         let out = Capture()
-        _ = try ScanSnapCommand.parse(["--show-config", "--mono"]).execute(store: emptyStore(), stdout: out)
+        _ = try execute(["--show-config", "--mono"], store: emptyStore(), stdout: out)
         #expect(out.text.contains("mode = \"mono\""))
         #expect(out.text.contains("# command line, --mono"))
         #expect(out.text.hasPrefix("# profile \"default\": built-in defaults only"))
@@ -104,7 +134,7 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
         try "description = \"Photo prints\"\n".write(to: store.profilesDirectory.appending(path: "photos.toml"), atomically: true, encoding: .utf8)
         try "bogus = 1\n".write(to: store.profilesDirectory.appending(path: "broken.toml"), atomically: true, encoding: .utf8)
         let out = Capture()
-        _ = try ScanSnapCommand.parse(["--list-profiles"]).execute(store: store, stdout: out)
+        _ = try execute(["--list-profiles"], store: store, stdout: out)
         let lines = out.text.split(separator: "\n")
         #expect(lines.count == 3)
         #expect(lines[0].hasPrefix("default"))
@@ -156,13 +186,12 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
 
     @Test func paperAndSetTakeFileNames() throws {
         let store = try Self.store(Self.file)
-        let resolved = try #require(try ScanSnapCommand.parse(["--paper", "check", "-s", "page.snap=[\"photo-4x6\", \"a4\"]"])
-            .execute(store: store, stdout: Capture()))
+        let resolved = try #require(try execute(["--paper", "check", "-s", "page.snap=[\"photo-4x6\", \"a4\"]"], store: store, stdout: Capture()))
         let check = PaperSize(name: "check", width: Length(parsing: "6in")!, height: Length(parsing: "2.75in")!)
         #expect(resolved.settings.page.size == .fixed(check))
         #expect(resolved.settings.page.snap.map(\.name) == ["photo-4x6", "a4"])
         #expect(resolved.settings.page.snap[1].height.millimeters == 290)
-        let set = try #require(try ScanSnapCommand.parse(["-s", "page.size=photo-4x6"]).execute(store: store, stdout: Capture()))
+        let set = try #require(try execute(["-s", "page.size=photo-4x6"], store: store, stdout: Capture()))
         #expect(set.settings.page.size == .fixed(PaperSize(name: "photo-4x6", width: Length(parsing: "4in")!,
                                                            height: Length(parsing: "6in")!)))
     }
@@ -171,17 +200,17 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
         let store = try Self.store(Self.file)
         try "[page]\nsize = \"check\"\nsnap = [\"photo-4x6\"]\n"
             .write(to: store.profilesDirectory.appending(path: "checks.toml"), atomically: true, encoding: .utf8)
-        let resolved = try #require(try ScanSnapCommand.parse(["-p", "checks"]).execute(store: store, stdout: Capture()))
+        let resolved = try #require(try execute(["-p", "checks"], store: store, stdout: Capture()))
         #expect(resolved.settings.page.size == .fixed(try #require(try store.loadingSizes().sizes.size(named: "check"))))
         let out = Capture()
-        _ = try ScanSnapCommand.parse(["--list-profiles"]).execute(store: store, stdout: out)
+        _ = try execute(["--list-profiles"], store: store, stdout: out)
         #expect(!out.text.contains("invalid"), "\(out.text)")
     }
 
     @Test func unknownNameListsBothKinds() throws {
         let store = try Self.store(Self.file)
         let e = try #require(throws: SettingsError.self) {
-            try ScanSnapCommand.parse(["--paper", "tabloid"]).execute(store: store, stdout: Capture())
+            try execute(["--paper", "tabloid"], store: store, stdout: Capture())
         }
         #expect(e.description.contains("unknown size name \"tabloid\""))
         #expect(e.description.contains("\"letter\""))
@@ -190,7 +219,7 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
 
     @Test func listSizes() throws {
         let out = Capture()
-        _ = try ScanSnapCommand.parse(["--list-sizes"]).execute(store: Self.store(Self.file), stdout: out)
+        _ = try execute(["--list-sizes"], store: Self.store(Self.file), stdout: out)
         let lines = out.text.split(separator: "\n").map(String.init)
         #expect(lines.count == PaperSize.names.count + 2)
         #expect(lines.first == "letter         8.5 x 11 in        215.9 x 279.4 mm  built in")
@@ -201,21 +230,21 @@ func settings(_ arguments: [String]) throws -> ResolvedSettings {
             "photo-4x6      4 x 6 in           101.6 x 152.4 mm  sizes.toml",
         ])
         let plain = Capture()
-        _ = try ScanSnapCommand.parse(["--list-sizes"]).execute(store: emptyStore(), stdout: plain)
+        _ = try execute(["--list-sizes"], store: emptyStore(), stdout: plain)
         #expect(plain.text.split(separator: "\n").count == PaperSize.names.count)
         #expect(!plain.text.contains("sizes.toml"))
     }
 
     @Test func showConfigEndsWithTheCount() throws {
         let out = Capture()
-        _ = try ScanSnapCommand.parse(["--show-config"]).execute(store: Self.store(Self.file), stdout: out)
+        _ = try execute(["--show-config"], store: Self.store(Self.file), stdout: out)
         #expect(out.text.hasSuffix("\n# sizes.toml: 3 sizes, 1 in place of a built-in size\n"))
         #expect(out.text.contains("from sizes.toml: \"check\", \"photo-4x6\""))
         let one = Capture()
-        _ = try ScanSnapCommand.parse(["--show-config"]).execute(store: Self.store("check = \"6in x 2.75in\"\n"), stdout: one)
+        _ = try execute(["--show-config"], store: Self.store("check = \"6in x 2.75in\"\n"), stdout: one)
         #expect(one.text.hasSuffix("\n# sizes.toml: 1 size\n"))
         let none = Capture()
-        _ = try ScanSnapCommand.parse(["--show-config"]).execute(store: emptyStore(), stdout: none)
+        _ = try execute(["--show-config"], store: emptyStore(), stdout: none)
         #expect(none.text.hasSuffix("\n# sizes.toml: no sizes\n"))
     }
 }

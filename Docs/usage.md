@@ -55,7 +55,7 @@ Ctrl+C while the pages are being saved cancels the save: no file is left, under 
 
 ## Options
 
-Settings come from the built-in defaults, then the profile, then the command line; see [configuration.md](configuration.md) for every key. On the command line, `--raw` applies first, then each `--set` in the order given, then the other options, whatever order they were typed in.
+Settings come from the built-in defaults, then the profile, then the command line; see [configuration.md](configuration.md) for every key. On the command line, options apply in the order typed, a later one overriding an earlier one: `--raw --rotate 180` turns the pages, `--rotate 180 --raw` does not.
 
 | Option | What it does | Key |
 |---|---|---|
@@ -67,7 +67,7 @@ Settings come from the built-in defaults, then the profile, then the command lin
 | `--paper SIZE` | `auto`, a size name, or `"WIDTH x HEIGHT"` | `page.size` |
 | `--rotate VALUE` | `auto`, 0, 90, 180, or 270 | `page.rotate` |
 | `--auto-blank`, `--keep-blank`, `--drop-blank` | Which blank pages to leave out | `page.blank` |
-| `--raw` | Turn off all page and image processing except the color mode | `[page]`, `[image]` |
+| `--raw` | Turn off all page and image processing except the color mode; `page.rotate_back` follows `page.rotate` again | `[page]`, `[image]` |
 | `--ocr`, `--no-ocr` | Recognize the text, or not | `ocr.enabled` |
 | `--lang TAG[,TAG]` | Recognition languages, such as `en-US,de-DE` | `ocr.languages` |
 | `-f`, `--format FORMAT` | `pdf`, `jpeg`, `tiff`, or `png` | `output.format` |

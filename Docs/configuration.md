@@ -27,7 +27,7 @@ The value of a key is decided in this order, each step overriding the one before
 
 1. The built-in default.
 2. The profile.
-3. The command line: first `--raw`, then each `--set SECTION.KEY=VALUE` in the order given, then the other options (`--mono`, `-r 600`, `--directory`, ...).
+3. The command line, in the order typed: `--raw`, each `--set SECTION.KEY=VALUE`, and the other options (`--mono`, `-r 600`, `--directory`, ...) each override what comes before them. `--raw --drop-blank` drops blank pages, `--drop-blank --raw` keeps them. When an option other than `--set` is given more than once, its last place counts. The format that the extension of `OUTPUT` implies comes before all options, so `-f` or `--set output.format=...` overrides it.
 
 An unknown key, a key in the wrong section, or a value that is not allowed is an error that names the file or option and the key, and nothing is scanned. Values are never replaced silently by a default.
 

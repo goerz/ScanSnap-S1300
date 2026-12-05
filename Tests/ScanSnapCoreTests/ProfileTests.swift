@@ -214,6 +214,7 @@ template = "{date}_Receipt_{sender}"
     @Test func rawLeavesModeAlone() throws {
         let profile = Profile(name: "p", path: "/p.toml", values: [
             "image.mode": .string("mono"), "image.threshold": .integer(140), "page.crop": .bool(true), "page.dewarp": .bool(true),
+            "page.rotate_back": .integer(180),
         ])
         let s = try ResolvedSettings.resolve(profile: profile, overrides: Override.raw).settings
         #expect(s.image.mode == .mono)
