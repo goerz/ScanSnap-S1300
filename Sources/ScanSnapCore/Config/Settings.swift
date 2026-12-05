@@ -6,18 +6,18 @@ import Foundation
 /// The resolved settings in typed form. Built only from validated values, so
 /// the conversions here cannot fail.
 public struct Settings: Equatable, Sendable {
-    public enum Sides: String, Sendable { case duplex, front, back }
-    public enum DuplexOrder: String, Sendable { case normal, swapped }
-    public enum Multifeed: String, Sendable { case off, length }
-    public enum Deskew: String, Sendable { case off, edges, text, auto }
+    public enum Sides: String, CaseIterable, Sendable { case duplex, front, back }
+    public enum DuplexOrder: String, CaseIterable, Sendable { case normal, swapped }
+    public enum Multifeed: String, CaseIterable, Sendable { case off, length }
+    public enum Deskew: String, CaseIterable, Sendable { case off, edges, text, auto }
     public enum Rotation: Equatable, Sendable {
         case auto
         case degrees(Int)
     }
-    public enum Blank: String, Sendable { case auto, keep, drop }
-    public enum Mode: String, Sendable { case auto, color, gray, mono }
-    public enum Background: String, Sendable { case auto, white, keep }
-    public enum Binarize: String, Sendable { case adaptive, fixed }
+    public enum Blank: String, CaseIterable, Sendable { case auto, keep, drop }
+    public enum Mode: String, CaseIterable, Sendable { case auto, color, gray, mono }
+    public enum Background: String, CaseIterable, Sendable { case auto, white, keep }
+    public enum Binarize: String, CaseIterable, Sendable { case adaptive, fixed }
     public enum Languages: Equatable, Sendable {
         case auto
         case tags([String])
@@ -26,8 +26,8 @@ public struct Settings: Equatable, Sendable {
         case all, first
         case count(Int)
     }
-    public enum Sidecar: String, Sendable { case off, txt, md }
-    public enum Refine: String, Sendable { case off, math }
+    public enum Sidecar: String, CaseIterable, Sendable { case off, txt, md }
+    public enum Refine: String, CaseIterable, Sendable { case off, math }
     public enum Format: String, CaseIterable, Sendable {
         case pdf, jpeg, tiff, png
 
@@ -59,10 +59,10 @@ public struct Settings: Equatable, Sendable {
         case auto
         case fixed(PaperSize)
     }
-    public enum ColorCompression: String, Sendable { case jpeg, flate }
-    public enum MonoCompression: String, Sendable { case g4, flate }
+    public enum ColorCompression: String, CaseIterable, Sendable { case jpeg, flate }
+    public enum MonoCompression: String, CaseIterable, Sendable { case g4, flate }
     /// For gray and color pages; mono pages are always Group 4.
-    public enum TIFFCompression: String, Sendable { case lzw, zip, jpeg, none }
+    public enum TIFFCompression: String, CaseIterable, Sendable { case lzw, zip, jpeg, none }
 
     public struct Scan: Equatable, Sendable {
         public var sides: Sides

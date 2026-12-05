@@ -143,6 +143,17 @@ final class ProcessingQueue: @unchecked Sendable {
 
     static let noText = PageText(width: 1, height: 1, resolution: 1, source: "none", lines: [])
 
+    /// Runs a blocking wait on a global queue: the threads of the
+    /// cooperative pool must not block.
+    private static func blocking(_ wait: @escaping @Sendable () -> Void) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                wait()
+                done.resume()
+            }
+        }
+    }
+
     static func ordered(_ entries: [Entry], order: Settings.DuplexOrder) -> [Entry] {
         entries.sorted { a, b in
             let rank: (Side) -> Int = { side in (side == .front) == (order == .normal) ? 0 : 1 }
@@ -152,13 +163,7 @@ final class ProcessingQueue: @unchecked Sendable {
 
     /// Every page once processed, in reading order, blank ones included.
     func processed(order: Settings.DuplexOrder) async -> [Entry] {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let operations = self.operations
-            DispatchQueue.global(qos: .userInitiated).async {
-                operations.waitUntilAllOperationsAreFinished()
-                done.resume()
-            }
-        }
+        await Self.blocking { [operations] in operations.waitUntilAllOperationsAreFinished() }
         return Self.ordered(lock.withLock { entries }, order: order)
     }
 
@@ -167,12 +172,7 @@ final class ProcessingQueue: @unchecked Sendable {
     func text(for entry: Entry) async -> PageText {
         let key = entry.file.deletingPathExtension().lastPathComponent
         if let operation = lock.withLock({ textOperationsByKey[key] }) {
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    operation.waitUntilFinished()
-                    done.resume()
-                }
-            }
+            await Self.blocking { operation.waitUntilFinished() }
         }
         return lock.withLock { texts[key] } ?? Self.noText
     }
@@ -221,17 +221,8 @@ final class ProcessingQueue: @unchecked Sendable {
     /// ones `page.blank` leaves out, and writes `processing.toml` in the
     /// session folder.
     func finish(order: Settings.DuplexOrder, blank: Settings.Blank, sides: Settings.Sides) async -> [Entry] {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let operations = self.operations
-            DispatchQueue.global(qos: .userInitiated).async {
-                operations.waitUntilAllOperationsAreFinished()
-                done.resume()
-            }
-        }
-        let all = lock.withLock { entries }.sorted { a, b in
-            let rank: (Side) -> Int = { side in (side == .front) == (order == .normal) ? 0 : 1 }
-            return (a.sheet, rank(a.side)) < (b.sheet, rank(b.side))
-        }
+        await Self.blocking { [operations] in operations.waitUntilAllOperationsAreFinished() }
+        let all = Self.ordered(lock.withLock { entries }, order: order)
         let pages = all.map { BlankDecision.Page(sheet: $0.sheet, side: $0.side, blank: $0.blank, faint: $0.faint) }
         let decision = BlankDecision.decide(pages, mode: blank, sides: sides)
         // Notes about a page that is left out matter only with -v.
@@ -490,13 +481,7 @@ final class ProcessingQueue: @unchecked Sendable {
     /// recognition is done: the first `ocr.pages` pages have text where it
     /// was found, the others nil.
     func texts(for entries: [Entry]) async -> [PageText?] {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let operations = textOperations
-            DispatchQueue.global(qos: .userInitiated).async {
-                operations.waitUntilAllOperationsAreFinished()
-                done.resume()
-            }
-        }
+        await Self.blocking { [textOperations] in textOperations.waitUntilAllOperationsAreFinished() }
         let limit = recognition?.limit ?? .max
         let known = lock.withLock { texts }
         return entries.enumerated().map { index, entry in

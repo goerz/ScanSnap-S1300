@@ -226,13 +226,18 @@ public enum Schema {
         SettingKey(path: path, kind: kind, defaultValue: .value(value))
     }
 
+    /// The values of one of the `Settings` enums, in their order.
+    private static func choice<E: CaseIterable & RawRepresentable>(_: E.Type) -> SettingKind where E.RawValue == String {
+        .choice(E.allCases.map(\.rawValue))
+    }
+
     public static let keys: [SettingKey] = [
         key("description", .string, .string("")),
 
-        key("scan.sides", .choice(["duplex", "front", "back"]), .string("duplex")),
+        key("scan.sides", choice(Settings.Sides.self), .string("duplex")),
         key("scan.resolution", .integerChoice([150, 200, 300, 600]), .integer(300)),
-        key("scan.duplex_order", .choice(["normal", "swapped"]), .string("normal")),
-        key("scan.multifeed", .choice(["off", "length"]), .string("length")),
+        key("scan.duplex_order", choice(Settings.DuplexOrder.self), .string("normal")),
+        key("scan.multifeed", choice(Settings.Multifeed.self), .string("length")),
         key("scan.multifeed_tolerance", .length, .string("10mm")),
         key("scan.finish_on_close", .bool, .bool(true)),
 
@@ -240,17 +245,17 @@ public enum Schema {
         key("page.snap", .paperSizeList, .array(["letter", "legal", "a4", "a5"].map { .string($0) })),
         key("page.snap_tolerance", .length, .string("4mm")),
         key("page.crop", .bool, .bool(true)),
-        key("page.deskew", .choice(["off", "edges", "text", "auto"]), .string("auto")),
+        key("page.deskew", choice(Settings.Deskew.self), .string("auto")),
         key("page.dewarp", .bool, .bool(false)),
         key("page.rotate", .rotation, .string("auto")),
         SettingKey(path: "page.rotate_back", kind: .rotation, defaultValue: .follows("page.rotate")),
-        key("page.blank", .choice(["auto", "keep", "drop"]), .string("auto")),
+        key("page.blank", choice(Settings.Blank.self), .string("auto")),
         key("page.blank_threshold", .number(0...1), .float(0.0001)),
 
-        key("image.mode", .choice(["auto", "color", "gray", "mono"]), .string("auto")),
+        key("image.mode", choice(Settings.Mode.self), .string("auto")),
         key("image.depth", .integerChoice([8, 4, 2]), .integer(8)),
-        key("image.background", .choice(["auto", "white", "keep"]), .string("auto")),
-        key("image.binarize", .choice(["adaptive", "fixed"]), .string("adaptive")),
+        key("image.background", choice(Settings.Background.self), .string("auto")),
+        key("image.binarize", choice(Settings.Binarize.self), .string("adaptive")),
         key("image.threshold", .integer(0...255), .integer(165)),
         key("image.brightness", .integer(-5...5), .integer(0)),
         key("image.text_contrast", .bool, .bool(false)),
@@ -264,22 +269,22 @@ public enum Schema {
         key("ocr.enabled", .bool, .bool(true)),
         key("ocr.languages", .languages, .string("auto")),
         key("ocr.pages", .ocrPages, .string("all")),
-        key("ocr.sidecar", .choice(["off", "txt", "md"]), .string("off")),
-        key("ocr.refine", .choice(["off", "math"]), .string("off")),
+        key("ocr.sidecar", choice(Settings.Sidecar.self), .string("off")),
+        key("ocr.refine", choice(Settings.Refine.self), .string("off")),
 
-        key("output.format", .choice(["pdf", "jpeg", "tiff", "png"]), .string("pdf")),
+        key("output.format", choice(Settings.Format.self), .string("pdf")),
         key("output.directory", .path, .string(".")),
         key("output.split", .integer(0...Int64.max), .integer(0)),
         key("output.color_resolution", .storedResolution, .string("scan")),
         key("output.overwrite", .bool, .bool(false)),
         key("output.keep_raw", .keepRaw, .string("30d")),
         key("output.open", .bool, .bool(false)),
-        key("output.pdf.color_compression", .choice(["jpeg", "flate"]), .string("jpeg")),
+        key("output.pdf.color_compression", choice(Settings.ColorCompression.self), .string("jpeg")),
         key("output.pdf.quality", .integer(1...100), .integer(80)),
-        key("output.pdf.mono_compression", .choice(["g4", "flate"]), .string("g4")),
+        key("output.pdf.mono_compression", choice(Settings.MonoCompression.self), .string("g4")),
         key("output.pdf.metadata", .bool, .bool(true)),
         key("output.jpeg.quality", .integer(1...100), .integer(90)),
-        key("output.tiff.compression", .choice(["lzw", "zip", "jpeg", "none"]), .string("lzw")),
+        key("output.tiff.compression", choice(Settings.TIFFCompression.self), .string("lzw")),
 
         key("name.template", .template(alwaysKnown: false), .string("{date}_{title}")),
         key("name.follow", .bool, .bool(true)),
