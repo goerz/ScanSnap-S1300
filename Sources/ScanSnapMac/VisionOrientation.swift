@@ -25,7 +25,7 @@ public struct VisionOrientation: OrientationDetector {
     public init() {}
 
     public func uprightRotation(_ page: RasterPage) -> Int? {
-        guard let image = Self.image(page) else { return nil }
+        guard page.kind != .mono, let image = page.cgImage else { return nil }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
@@ -54,13 +54,5 @@ public struct VisionOrientation: OrientationDetector {
               votes[best] >= Self.majority * total
         else { return nil }
         return best * 90
-    }
-
-    static func image(_ page: RasterPage) -> CGImage? {
-        guard page.kind != .mono, let provider = CGDataProvider(data: Data(page.pixels) as CFData) else { return nil }
-        let space = page.kind == .rgb ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateDeviceGray()
-        return CGImage(width: page.width, height: page.height, bitsPerComponent: 8, bitsPerPixel: 8 * page.components,
-                       bytesPerRow: page.bytesPerRow, space: space, bitmapInfo: CGBitmapInfo(rawValue: 0),
-                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 }

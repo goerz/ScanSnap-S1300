@@ -499,17 +499,3 @@ struct Placement {
         for previous in previousVersions { unlink(previous.path) }
     }
 }
-
-extension RasterPage {
-    /// A 1-bit page as 8-bit gray, black 0 and white 255.
-    func expandedToGray() -> RasterPage {
-        guard kind == .mono else { return self }
-        var gray = [UInt8](repeating: 0, count: width * height)
-        for y in 0..<height {
-            for x in 0..<width where pixels[y * bytesPerRow + x / 8] & (0x80 >> UInt8(x % 8)) != 0 {
-                gray[y * width + x] = 255
-            }
-        }
-        return RasterPage(kind: .gray, width: width, height: height, resolution: resolution, pixels: gray)
-    }
-}

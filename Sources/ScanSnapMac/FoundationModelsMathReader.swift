@@ -47,9 +47,6 @@ public struct FoundationModelsMathReader: MathReader {
         for y in 0..<gray.height {
             for x in 0..<gray.width { pixels[(y + m) * w + x + m] = gray.pixels[y * gray.width + x] }
         }
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
-        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w,
-                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        return RasterPage(kind: .gray, width: w, height: h, resolution: crop.resolution, pixels: pixels).cgImage
     }
 }

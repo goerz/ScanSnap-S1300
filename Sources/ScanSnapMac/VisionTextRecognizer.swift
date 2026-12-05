@@ -17,7 +17,7 @@ public struct VisionTextRecognizer: TextRecognizer {
     }
 
     public func recognize(_ page: RasterPage, languages: [String]?) throws -> PageText {
-        guard let image = Self.image(page) else { throw Failure(description: "cannot make an image of the page") }
+        guard let image = page.cgImage else { throw Failure(description: "cannot make an image of the page") }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         if let languages, !languages.isEmpty {
@@ -61,25 +61,5 @@ public struct VisionTextRecognizer: TextRecognizer {
     public func warmUp() {
         let page = RasterPage(kind: .gray, width: 256, height: 64, resolution: 300, pixels: [UInt8](repeating: 255, count: 256 * 64))
         _ = try? recognize(page, languages: nil)
-    }
-
-    static func image(_ page: RasterPage) -> CGImage? {
-        var page = page
-        if page.kind == .mono {
-            // Vision takes 8-bit images: black 0, white 255.
-            let rowBytes = RasterPage.bytesPerRow(.mono, page.width)
-            var gray = [UInt8](repeating: 0, count: page.width * page.height)
-            for y in 0..<page.height {
-                for x in 0..<page.width where page.pixels[y * rowBytes + x / 8] & (0x80 >> UInt8(x % 8)) != 0 {
-                    gray[y * page.width + x] = 255
-                }
-            }
-            page = RasterPage(kind: .gray, width: page.width, height: page.height, resolution: page.resolution, pixels: gray)
-        }
-        guard let provider = CGDataProvider(data: Data(page.pixels) as CFData) else { return nil }
-        let space = page.kind == .rgb ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateDeviceGray()
-        return CGImage(width: page.width, height: page.height, bitsPerComponent: 8, bitsPerPixel: 8 * page.components,
-                       bytesPerRow: page.bytesPerRow, space: space, bitmapInfo: CGBitmapInfo(rawValue: 0),
-                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 }
