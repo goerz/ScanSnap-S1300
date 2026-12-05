@@ -105,30 +105,11 @@ public struct MathRuns: Sendable {
         let limit = UInt8(max(1, min(255, inkShare * paper)))
         var labels = [Int32](repeating: 0, count: w * h)
         var pieces: [Piece] = []
-        var stack: [Int] = []
-        for start in 0..<(w * h) where page.pixels[start] < limit && labels[start] == 0 {
+        Component.forEach(in: page.pixels.map { $0 < limit }, width: w, height: h) { component in
             let label = Int32(pieces.count + 1)
-            var piece = Piece(x0: start % w, y0: start / w, x1: start % w + 1, y1: start / w + 1, area: 0, label: label)
-            labels[start] = label
-            stack.append(start)
-            while let i = stack.popLast() {
-                let x = i % w, y = i / w
-                piece.area += 1
-                piece.x0 = min(piece.x0, x); piece.x1 = max(piece.x1, x + 1)
-                piece.y0 = min(piece.y0, y); piece.y1 = max(piece.y1, y + 1)
-                for dy in -1...1 {
-                    for dx in -1...1 where dx != 0 || dy != 0 {
-                        let nx = x + dx, ny = y + dy
-                        guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
-                        let j = ny * w + nx
-                        if labels[j] == 0 && page.pixels[j] < limit {
-                            labels[j] = label
-                            stack.append(j)
-                        }
-                    }
-                }
-            }
-            pieces.append(piece)
+            for i in component.pixels { labels[i] = label }
+            pieces.append(Piece(x0: component.minX, y0: component.minY, x1: component.maxX + 1, y1: component.maxY + 1,
+                                area: component.count, label: label))
         }
         return (pieces, labels)
     }

@@ -508,37 +508,14 @@ public enum SheetDetector {
 
     /// The largest 8-connected region of `mask`.
     static func largestRegion(_ mask: [Bool], w: Int, h: Int) -> Region? {
-        var label = [Int32](repeating: 0, count: w * h)
-        var best: (label: Int32, count: Int, box: (Int, Int, Int, Int))?
-        var next: Int32 = 0
-        var stack: [Int] = []
-        for start in 0..<(w * h) where mask[start] && label[start] == 0 {
-            next += 1
-            label[start] = next
-            stack.append(start)
-            var count = 0
-            var minX = w, maxX = 0, minY = h, maxY = 0
-            while let i = stack.popLast() {
-                count += 1
-                let x = i % w, y = i / w
-                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
-                for dy in -1...1 {
-                    for dx in -1...1 where dx != 0 || dy != 0 {
-                        let nx = x + dx, ny = y + dy
-                        guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
-                        let j = ny * w + nx
-                        if mask[j] && label[j] == 0 {
-                            label[j] = next
-                            stack.append(j)
-                        }
-                    }
-                }
-            }
-            if count > (best?.count ?? 0) { best = (next, count, (minX, maxX, minY, maxY)) }
+        var best: Component?
+        Component.forEach(in: mask, width: w, height: h) { component in
+            if component.count > (best?.count ?? 0) { best = component }
         }
         guard let best else { return nil }
-        return Region(mask: label.map { $0 == best.label }, count: best.count,
-                      minX: best.box.0, maxX: best.box.1, minY: best.box.2, maxY: best.box.3)
+        var region = [Bool](repeating: false, count: w * h)
+        for i in best.pixels { region[i] = true }
+        return Region(mask: region, count: best.count, minX: best.minX, maxX: best.maxX, minY: best.minY, maxY: best.maxY)
     }
 
     /// Whether `region` reaches both sides of the frame on one scan line.

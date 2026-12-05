@@ -70,15 +70,10 @@ public enum BleedThrough {
         // Show-through lies on paper: around it, what is not faint is at
         // the paper's level. A fragment of a picture is surrounded by more
         // of the picture.
-        func onPaper(_ component: [Int]) -> Bool {
-            var minX = Int.max, maxX = Int.min, minY = Int.max, maxY = Int.min
-            for i in component {
-                minX = min(minX, i % w); maxX = max(maxX, i % w)
-                minY = min(minY, i / w); maxY = max(maxY, i / w)
-            }
+        func onPaper(_ component: Component) -> Bool {
             var around = 0, paperLike = 0
-            for y in max(0, minY - ringWidth)...min(h - 1, maxY + ringWidth) {
-                for x in max(0, minX - ringWidth)...min(w - 1, maxX + ringWidth) where !faint[y * w + x] {
+            for y in max(0, component.minY - ringWidth)...min(h - 1, component.maxY + ringWidth) {
+                for x in max(0, component.minX - ringWidth)...min(w - 1, component.maxX + ringWidth) where !faint[y * w + x] {
                     around += 1
                     if relative(y * w + x) >= paperLevel { paperLike += 1 }
                 }
@@ -86,36 +81,16 @@ public enum BleedThrough {
             return around > 0 && Double(paperLike) >= paperShare * Double(around)
         }
         var remove = [Bool](repeating: false, count: w * h)
-        var seen = [Bool](repeating: false, count: w * h)
-        var stack: [Int] = [], component: [Int] = []
         var marks = 0
-        for start in 0..<(w * h) where faint[start] && !seen[start] {
-            component.removeAll(keepingCapacity: true)
-            stack.append(start)
-            seen[start] = true
-            while let i = stack.popLast() {
-                component.append(i)
-                let x = i % w, y = i / w
-                for dy in -1...1 {
-                    for dx in -1...1 where dx != 0 || dy != 0 {
-                        let nx = x + dx, ny = y + dy
-                        guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
-                        let j = ny * w + nx
-                        if faint[j] && !seen[j] {
-                            seen[j] = true
-                            stack.append(j)
-                        }
-                    }
-                }
-            }
-            guard component.count <= largest, onPaper(component) else { continue }
-            let onOther = component.reduce(0) { $0 + (mirrored.mask[$1] ? 1 : 0) }
-            guard Double(onOther) >= BlankDetector.showThroughShare * Double(component.count) else { continue }
-            let mine = BlankDetector.darkness(component.map(relative))
-            let behind = mirrored.darkness(component, w: w, radius: radius)
-            guard mine <= BlankDetector.showThroughRatio * behind else { continue }
+        Component.forEach(in: faint, width: w, height: h) { component in
+            guard component.count <= largest, onPaper(component) else { return }
+            let onOther = component.pixels.reduce(0) { $0 + (mirrored.mask[$1] ? 1 : 0) }
+            guard Double(onOther) >= BlankDetector.showThroughShare * Double(component.count) else { return }
+            let mine = BlankDetector.darkness(component.pixels.map(relative))
+            let behind = mirrored.darkness(component, radius: radius)
+            guard mine <= BlankDetector.showThroughRatio * behind else { return }
             marks += 1
-            for i in component { remove[i] = true }
+            for i in component.pixels { remove[i] = true }
         }
         guard marks > 0 else { return (tones, output, none) }
         let ring = Morphology.dilate(remove, w: w, h: h, radius: 1)

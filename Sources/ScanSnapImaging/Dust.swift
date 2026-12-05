@@ -97,12 +97,8 @@ public enum Dust {
             let x0 = max(0, x0), x1 = min(w, x1), y0 = max(0, y0), y1 = min(h, y1)
             return counts[y1 * (w + 1) + x1] - counts[y0 * (w + 1) + x1] - counts[y1 * (w + 1) + x0] + counts[y0 * (w + 1) + x0]
         }
-        func isolated(_ component: [Int]) -> Bool {
-            var minX = Int.max, maxX = Int.min, minY = Int.max, maxY = Int.min
-            for i in component {
-                minX = min(minX, i % w); maxX = max(maxX, i % w)
-                minY = min(minY, i / w); maxY = max(maxY, i / w)
-            }
+        func isolated(_ component: Component) -> Bool {
+            let (minX, maxX, minY, maxY) = (component.minX, component.maxX, component.minY, component.maxY)
             let ring = features(minX - margin, minY - margin, maxX + margin + 1, maxY + margin + 1)
                 - features(minX - 2, minY - 2, maxX + 3, maxY + 3)
             // At the page's border, a speck cannot be told from the sheet's
@@ -113,33 +109,11 @@ public enum Dust {
 
         // Small components only; anything larger is detail.
         var mask = [Bool](repeating: false, count: w * h)
-        var seen = [Bool](repeating: false, count: w * h)
-        var stack: [Int] = [], component: [Int] = []
         var specks = 0
-        for start in 0..<(w * h) where candidate[start] && !seen[start] {
-            component.removeAll(keepingCapacity: true)
-            stack.append(start)
-            seen[start] = true
-            var tooLarge = false
-            while let i = stack.popLast() {
-                component.append(i)
-                if component.count > largest { tooLarge = true }
-                let x = i % w, y = i / w
-                for dy in -1...1 {
-                    for dx in -1...1 where dx != 0 || dy != 0 {
-                        let nx = x + dx, ny = y + dy
-                        guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
-                        let j = ny * w + nx
-                        if candidate[j] && !seen[j] {
-                            seen[j] = true
-                            stack.append(j)
-                        }
-                    }
-                }
-            }
-            guard !tooLarge, component.count >= smallest, isolated(component) else { continue }
+        Component.forEach(in: candidate, width: w, height: h) { component in
+            guard component.count <= largest, component.count >= smallest, isolated(component) else { return }
             specks += 1
-            for i in component { mask[i] = true }
+            for i in component.pixels { mask[i] = true }
         }
         guard specks > 0 else { return (page, Result(specks: 0, pixels: 0)) }
         // The speck's soft rim goes with it.

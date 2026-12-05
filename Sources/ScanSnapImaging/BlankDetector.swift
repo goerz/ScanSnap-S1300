@@ -199,51 +199,29 @@ public enum BlankDetector {
             otherFaint = Morphology.dilate(otherFaint, w: w, h: h, radius: slack)
         }
         var throughSheet = 0
-        var kept: [(pixels: [Int], minX: Int, maxX: Int, minY: Int, maxY: Int)] = []
+        var kept: [Component] = []
         let minimum = Int((lostAt300 * scale * scale).rounded())
-        var seen = [Bool](repeating: false, count: w * h)
-        var stack: [Int] = [], component: [Int] = []
         var area = 0, marks = 0, showThrough = 0
-        for start in 0..<(w * h) where faint[start] && !seen[start] {
-            component.removeAll(keepingCapacity: true)
-            stack.append(start)
-            seen[start] = true
-            var minX = w, maxX = 0, minY = h, maxY = 0
-            while let i = stack.popLast() {
-                component.append(i)
-                let x = i % w, y = i / w
-                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
-                for dy in -1...1 {
-                    for dx in -1...1 where dx != 0 || dy != 0 {
-                        let nx = x + dx, ny = y + dy
-                        guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
-                        let j = ny * w + nx
-                        if faint[j] && !seen[j] {
-                            seen[j] = true
-                            stack.append(j)
-                        }
-                    }
-                }
-            }
-            guard component.count >= minimum else { continue }
-            let bw = maxX - minX + 1, bh = maxY - minY + 1
-            guard Double(component.count) <= 0.5 * Double(bw * bh) || max(bw, bh) >= 4 * min(bw, bh) else { continue }
+        Component.forEach(in: faint, width: w, height: h) { component in
+            guard component.count >= minimum else { return }
+            let bw = component.width, bh = component.height
+            guard Double(component.count) <= 0.5 * Double(bw * bh) || max(bw, bh) >= 4 * min(bw, bh) else { return }
             if let front {
                 let n = Double(component.count)
-                let onInk = Double(component.reduce(0) { $0 + (otherInk[$1] ? 1 : 0) })
+                let onInk = Double(component.pixels.reduce(0) { $0 + (otherInk[$1] ? 1 : 0) })
                 if onInk >= showThroughShare * n {
-                    let mine = darkness(component.map { image[x0 + $0 % w, y0 + $0 / w] / paper[($0 / w / block) * blocksX + ($0 % w) / block] })
-                    if mine <= showThroughRatio * front.darkness(component, w: w, radius: radius) {
+                    let mine = darkness(component.pixels.map { image[x0 + $0 % w, y0 + $0 / w] / paper[($0 / w / block) * blocksX + ($0 % w) / block] })
+                    if mine <= showThroughRatio * front.darkness(component, radius: radius) {
                         showThrough += 1
-                        continue
+                        return
                     }
                 }
-                if Double(component.reduce(0) { $0 + (otherFaint[$1] ? 1 : 0) }) >= showThroughShare * n {
+                if Double(component.pixels.reduce(0) { $0 + (otherFaint[$1] ? 1 : 0) }) >= showThroughShare * n {
                     throughSheet += 1
-                    continue
+                    return
                 }
             }
-            kept.append((component, minX, maxX, minY, maxY))
+            kept.append(component)
         }
         let plain = unflattened.flatMap { $0.width == tones.width && $0.height == tones.height ? Luminance($0) : nil }
         let creases = creaseMarks(kept.map { ($0.minX, $0.maxX, $0.minY, $0.maxY) }, image: plain ?? image, x0: x0, y0: y0,
@@ -399,49 +377,28 @@ public enum BlankDetector {
 
         // Connected marks (8-connected).
         let minimum = Int((speckAt300 * scale * scale).rounded())
-        var seen = [Bool](repeating: false, count: w * h)
         var counted = [Bool](repeating: false, count: w * h)
         var area = 0, marks = 0, showThrough = 0
-        var stack: [Int] = []
-        var component: [Int] = []
-        for start in 0..<(w * h) where ink[start] && !seen[start] {
-            component.removeAll(keepingCapacity: true)
-            stack.append(start)
-            seen[start] = true
-            while let i = stack.popLast() {
-                component.append(i)
-                let x = i % w, y = i / w
-                for dy in -1...1 {
-                    for dx in -1...1 where dx != 0 || dy != 0 {
-                        let nx = x + dx, ny = y + dy
-                        guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
-                        let j = ny * w + nx
-                        if ink[j] && !seen[j] {
-                            seen[j] = true
-                            stack.append(j)
-                        }
-                    }
-                }
-            }
-            guard component.count >= minimum else { continue }
+        Component.forEach(in: ink, width: w, height: h) { component in
+            guard component.count >= minimum else { return }
             if let front {
-                let onFront = component.reduce(0) { $0 + (front.mask[$1] ? 1 : 0) }
+                let onFront = component.pixels.reduce(0) { $0 + (front.mask[$1] ? 1 : 0) }
                 if Double(onFront) >= showThroughShare * Double(component.count) {
                     // Show-through is the front's print seen through the
                     // paper, so it is much fainter than that print; print
                     // on the back that lines up with print on the front is
                     // as dark as the front's.
-                    let back = darkness(component.map { image[x0 + $0 % w, y0 + $0 / w] / paper[($0 / w / block) * blocksX + ($0 % w) / block] })
-                    let behind = front.darkness(component, w: w, radius: radius)
+                    let back = darkness(component.pixels.map { image[x0 + $0 % w, y0 + $0 / w] / paper[($0 / w / block) * blocksX + ($0 % w) / block] })
+                    let behind = front.darkness(component, radius: radius)
                     if back <= showThroughRatio * behind {
                         showThrough += 1
-                        continue
+                        return
                     }
                 }
             }
             marks += 1
             area += component.count
-            for i in component { counted[i] = true }
+            for i in component.pixels { counted[i] = true }
         }
         var faint = 0
         for i in 0..<(w * h) where faintMask[i] && !counted[i] { faint += 1 }
@@ -574,17 +531,14 @@ public enum BlankDetector {
         let relative: [Float]
         let w: Int, h: Int
 
-        /// How dark its print is behind a mark of this page (pixel indices
-        /// in the inset frame), within `radius`.
-        func darkness(_ component: [Int], w: Int, radius: Int) -> Double {
-            var minX = Int.max, maxX = Int.min, minY = Int.max, maxY = Int.min
-            for i in component {
-                minX = min(minX, i % w); maxX = max(maxX, i % w)
-                minY = min(minY, i / w); maxY = max(maxY, i / w)
-            }
+        /// How dark its print is behind a mark of this page (in the inset
+        /// frame), within `radius`.
+        func darkness(_ component: Component, radius: Int) -> Double {
             var values: [Double] = []
-            for y in max(0, minY - radius)...min(h - 1, maxY + radius) {
-                for x in max(0, minX - radius)...min(w - 1, maxX + radius) { values.append(Double(relative[y * w + x])) }
+            for y in max(0, component.minY - radius)...min(h - 1, component.maxY + radius) {
+                for x in max(0, component.minX - radius)...min(w - 1, component.maxX + radius) {
+                    values.append(Double(relative[y * w + x]))
+                }
             }
             return values.isEmpty ? 0 : BlankDetector.darkness(values)
         }

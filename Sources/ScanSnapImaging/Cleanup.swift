@@ -294,40 +294,17 @@ public enum Cleanup {
         for y in 0..<h {
             for x in 0..<w { black[y * w + x] = page.pixels[y * rowBytes + x / 8] & (0x80 >> UInt8(x % 8)) == 0 }
         }
-        var seen = [Bool](repeating: false, count: w * h)
-        var stack: [Int] = [], component: [Int] = []
         var pixels = page.pixels
         var specks = 0, borders = 0
-        for start in 0..<(w * h) where black[start] && !seen[start] {
-            component.removeAll(keepingCapacity: true)
-            stack.append(start)
-            seen[start] = true
-            var minX = w, maxX = 0, minY = h, maxY = 0
-            while let i = stack.popLast() {
-                component.append(i)
-                let x = i % w, y = i / w
-                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
-                for dy in -1...1 {
-                    for dx in -1...1 where dx != 0 || dy != 0 {
-                        let nx = x + dx, ny = y + dy
-                        guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
-                        let j = ny * w + nx
-                        if black[j] && !seen[j] {
-                            seen[j] = true
-                            stack.append(j)
-                        }
-                    }
-                }
-            }
-            let bw = maxX - minX + 1, bh = maxY - minY + 1
-            let speck = Double(component.count) < minimum
+        Component.forEach(in: black, width: w, height: h) { c in
+            let speck = Double(c.count) < minimum
             // Along the left or right edge: thin across, long down; along
             // the top or bottom: the other way round.
-            let border = (minX < reach || maxX >= w - reach) && bw <= thickness && bh >= length
-                || (minY < reach || maxY >= h - reach) && bh <= thickness && bw >= length
-            guard speck || border else { continue }
+            let border = (c.minX < reach || c.maxX >= w - reach) && c.width <= thickness && c.height >= length
+                || (c.minY < reach || c.maxY >= h - reach) && c.height <= thickness && c.width >= length
+            guard speck || border else { return }
             if speck { specks += 1 } else { borders += 1 }
-            for i in component {
+            for i in c.pixels {
                 let x = i % w, y = i / w
                 pixels[y * rowBytes + x / 8] |= 0x80 >> UInt8(x % 8)
             }
