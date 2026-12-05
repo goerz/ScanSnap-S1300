@@ -255,7 +255,6 @@ template = "{date}_Receipt_{sender}"
             #expect(r.renderTOML().split(separator: "\n").first { $0.hasPrefix("dewarp = \(value)") }?
                 .hasSuffix("Allowed: true or false") == true)
         }
-        #expect(Schema.notImplemented.isEmpty)
     }
 }
 

@@ -80,7 +80,7 @@ enum SessionInput: Sendable {
 
 /// One run of `scansnap`: wait for the scanner, connect, and react to the
 /// button, the keyboard, signals, and the chute, as `SessionMachine`
-/// decides. Scans go to the session folder; saving a document arrives in M4.
+/// decides. Scans go to the session folder; `ScanSnapCommand.conclude` saves.
 final class Session: @unchecked Sendable {
     struct Options {
         var noWait = false

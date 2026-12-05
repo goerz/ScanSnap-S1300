@@ -289,11 +289,10 @@ public struct ScanSnapCommand: AsyncParsableCommand {
                 if let reason = FoundationModelsMathReader.unavailability {
                     finisher.mathUnavailable = reason
                 } else {
-                    let words = WordList()
                     finisher.mathRefinement = MathRefinement(
                         reader: BoundedMathReader(base: FoundationModelsMathReader(),
                                                   bound: ServiceBound("the system language model", seconds: ServiceBound.mathSeconds)),
-                        isWord: { words.contains($0) })
+                        isWord: { WordList.english.contains($0) })
                 }
             }
         }

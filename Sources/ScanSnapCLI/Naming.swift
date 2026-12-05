@@ -317,9 +317,6 @@ final class Naming: @unchecked Sendable {
         settle()
     }
 
-    /// Whether the proposal is known: no answer is expected, or it came.
-    var isSettled: Bool { lock.withLock { settled && ruleDecided } }
-
     /// The name a rule gives: its template exactly as written, the date by
     /// the fixed rule, and words from the extractor where the template
     /// asks for them. Nil while those are pending, and when the extractor

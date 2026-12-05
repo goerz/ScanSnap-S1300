@@ -290,7 +290,7 @@ public struct MathRuns: Sendable {
         + "cosh tanh arcsin arccos arctan mod gcd deg ker").split(separator: " ").map(String.init))
 
     /// Plain Latin text: Latin letters, digits, and ASCII punctuation.
-    public static func isPlainLatin(_ token: String) -> Bool {
+    static func isPlainLatin(_ token: String) -> Bool {
         token.unicodeScalars.allSatisfy { isLatinLetter($0) || ($0.isASCII && !$0.properties.isAlphabetic) }
     }
 

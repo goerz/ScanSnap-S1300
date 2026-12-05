@@ -114,10 +114,8 @@ public enum Dewarp {
         /// edge points); `tilt` is empty when no row is tilted.
         let shift: [Double]
         let tilt: [Double]
-        /// The column of the sheet's middle at frame row y:
-        /// `middle + middleSlope * y`.
+        /// The column the rows turn about.
         let middle: Double
-        let middleSlope: Double
 
         @inline(__always)
         static func value(_ table: [Double], _ y: Double) -> Double {
@@ -136,7 +134,7 @@ public enum Dewarp {
         public func apply(_ p: SIMD2<Double>) -> SIMD2<Double> {
             var y = p.y
             if !tilt.isEmpty {
-                let u = p.x - (middle + middleSlope * p.y)
+                let u = p.x - middle
                 y = p.y + Self.value(tilt, p.y + Self.value(tilt, p.y) * u) * u
             }
             return SIMD2(p.x + Self.value(shift, y), y)
@@ -405,7 +403,7 @@ public enum Dewarp {
             (nil, Result(outcome: .refused, source: trace.source, shift: 0, turn: 0, detail: "dewarp: \(why), so the page is only deskewed"))
         }
         let halfWidth = max(abs(middle), abs(Double(frameWidth) - middle))
-        return finish(shift: shift, tilt: tilt, feedScale: k, middle: middle, middleSlope: 0, halfWidth: halfWidth,
+        return finish(shift: shift, tilt: tilt, feedScale: k, middle: middle, halfWidth: halfWidth,
                       scale: scale, source: trace.source, notes: trace.notes,
                       measured: max(0, Int(trace.rows.lowerBound))..<min(n, Int(trace.rows.upperBound) + 1), refuse: refuse)
     }
@@ -436,13 +434,13 @@ public enum Dewarp {
         let rate = (bottom.slope - top.slope) / (yBottom - yTop)
         let tilt = (0..<frameHeight).map { i in k * rate * (Double(i) - middleRow) }
         return finish(shift: [Double](repeating: 0, count: frameHeight), tilt: tilt, feedScale: k, middle: center,
-                      middleSlope: 0, halfWidth: Double(frameWidth) / 2, scale: scale,
+                      halfWidth: Double(frameWidth) / 2, scale: scale,
                       source: String(format: "%@, %.2f° apart", source, apart), notes: [], refuse: refuse)
     }
 
     /// The row map, unless it is implausible or moves nothing.
-    static func finish(shift: [Double], tilt: [Double], feedScale k: Double, middle: Double, middleSlope: Double,
-                       halfWidth: Double, scale: Double, source: String, notes: [String], measured: Range<Int>? = nil,
+    static func finish(shift: [Double], tilt: [Double], feedScale k: Double, middle: Double, halfWidth: Double,
+                       scale: Double, source: String, notes: [String], measured: Range<Int>? = nil,
                        refuse: (String) -> (RowMap?, Result)) -> (rows: RowMap?, result: Result) {
         let notes = notes.map { "; " + $0 }.joined()
         guard shift.count >= 2 else { return refuse("the frame is too short") }
@@ -469,7 +467,7 @@ public enum Dewarp {
         if largestTilt * halfWidth >= negligible * max(1, scale) { parts.append(String(format: "turned by up to %.2f°", turn)) }
         let detail = "dewarp: by the \(source), rows " + parts.joined(separator: " and ") + notes
         let anyTilt = tilt.contains { $0 != 0 }
-        return (RowMap(shift: shift, tilt: anyTilt ? tilt : [], middle: middle, middleSlope: middleSlope),
+        return (RowMap(shift: shift, tilt: anyTilt ? tilt : [], middle: middle),
                 Result(outcome: .corrected, source: source, shift: largestShift, turn: turn, detail: detail))
     }
 }

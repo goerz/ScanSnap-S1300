@@ -51,9 +51,6 @@ public struct ScanMode: Sendable, Equatable {
         maxWidth * resolution / xResolution
     }
 
-    /// Bytes in one full `1b d3` block, without its 8-byte trailer.
-    public var blockBytes: Int { lineStride * blockHeight }
-
     /// The scan window with the number of lines patched in (big-endian at
     /// `0x1a`, epjitsu's `set_SW_ypix`).
     public func scanWindow(lines: Int) -> [UInt8] {

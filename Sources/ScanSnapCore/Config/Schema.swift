@@ -299,15 +299,6 @@ public enum Schema {
     public static let byPath: [String: SettingKey] = Dictionary(uniqueKeysWithValues: keys.map { ($0.path, $0) })
 
     /// The tables a profile may contain, in print order. `""` is the top level.
-    /// Keys whose feature is not built yet (none at present). Any value but
-    /// the default is refused at startup, so that no setting is accepted
-    /// and ignored.
-    public static let notImplemented: Set<String> = []
-
-    /// Keys of the next milestone (names from the content), accepted with
-    /// their shipped defaults and marked by --show-config.
-    public static let notBuilt: Set<String> = []
-
     public static let sections: [String] = {
         var seen: [String] = []
         for k in keys where !seen.contains(k.section) { seen.append(k.section) }

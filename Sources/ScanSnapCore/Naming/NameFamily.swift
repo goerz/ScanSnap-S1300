@@ -274,14 +274,11 @@ public struct NameFamily: Equatable, Sendable {
     public var members: Int
     /// The member with the latest date (then folder, then number).
     public var newest: String
-    /// The lowercase words of the fixed text, letters only.
-    public var words: Set<String>
 
-    public init(pieces: [Piece], members: Int, newest: String, words: Set<String>) {
+    public init(pieces: [Piece], members: Int, newest: String) {
         self.pieces = pieces
         self.members = members
         self.newest = newest
-        self.words = words
     }
 
     public var parts: [Part] { pieces.compactMap { if case let .part(part) = $0 { part } else { nil } } }
@@ -625,7 +622,7 @@ public struct NameFamily: Equatable, Sendable {
         guard pieces.contains(where: { if case .text = $0 { false } else { true } }) else { return nil }
         let fixed = pieces.compactMap { if case let .text(text) = $0 { text } else { nil } }.joined()
         guard fixed.contains(where: \.isLetter) else { return nil }
-        return NameFamily(pieces: pieces, members: members.count, newest: newest.name.stem, words: Set(words(fixed)))
+        return NameFamily(pieces: pieces, members: members.count, newest: newest.name.stem)
     }
 
     /// The first rule that at least two members show and none contradicts:
@@ -679,40 +676,6 @@ public struct NameFamily: Equatable, Sendable {
             default: pair.0 == pair.1
             }
         }
-    }
-
-    /// Lowercase words of letters (two or more), without diacritics.
-    static func words(_ text: String) -> [String] {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .split(whereSeparator: { !$0.isLetter }).map(String.init).filter { $0.count > 1 }
-    }
-
-    /// The words of this family's fixed text that no other family in
-    /// `families` has.
-    public func ownWords(among families: [NameFamily]) -> Set<String> {
-        families.filter { $0 != self }.reduce(words) { $0.subtracting($1.words) }
-    }
-
-    /// The families to offer for a document: ranked by how many of their
-    /// fixed words occur in `text`, then by size, at most `limit`.
-    public static func ranked(_ families: [NameFamily], for text: String, limit: Int = 10) -> [NameFamily] {
-        let present = Set(words(text))
-        return families.enumerated()
-            .map { (family: $0.element, order: $0.offset, score: $0.element.words.intersection(present).count) }
-            .sorted { ($0.score, -$0.order) > ($1.score, -$1.order) }
-            .prefix(limit).map(\.family)
-    }
-
-    /// Whether `text` supports choosing this family: at least one of its
-    /// own words (among `families`) occurs in it, and every other family
-    /// of `offered` has fewer of its own words in it. A wrong family is worse
-    /// than none, and the model's choice alone picks the wrong one of
-    /// similar families too often.
-    public func isSupported(by text: String, among families: [NameFamily], offered: [NameFamily]) -> Bool {
-        let present = Set(Self.words(text))
-        func hits(_ family: NameFamily) -> Int { family.ownWords(among: families).intersection(present).count }
-        let own = hits(self)
-        return own > 0 && offered.allSatisfy { $0 == self || hits($0) < own }
     }
 
     /// A value in a document's text that may fill a part.

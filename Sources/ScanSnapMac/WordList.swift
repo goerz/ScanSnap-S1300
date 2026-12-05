@@ -13,12 +13,9 @@ public final class WordList: @unchecked Sendable {
     /// The English list, loaded on first use.
     public static let english = WordList()
 
-    public init(language: NLLanguage = .english) {
-        embedding = NLEmbedding.wordEmbedding(for: language)
+    public init() {
+        embedding = NLEmbedding.wordEmbedding(for: .english)
     }
-
-    /// Whether the list is there; without it, only long tokens count as words.
-    public var isAvailable: Bool { embedding != nil }
 
     public func contains(_ word: String) -> Bool {
         lock.withLock { embedding?.contains(word.lowercased()) ?? false }

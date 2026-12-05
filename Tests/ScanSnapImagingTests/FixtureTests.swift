@@ -255,7 +255,7 @@ private func writePPM(_ page: RasterPage, to url: URL) throws {
                 report("\(name): \(result.method.rawValue), guarded \(result.guarded), coverage \(String(format: "%.2f", result.coverage)), "
                     + "max gain \(String(format: "%.3f", result.maxGain)), largest deficit \(String(format: "%.1f", worstBefore)) "
                     + "-> \(String(format: "%.1f", worst)) counts, \(String(format: "%.2f", elapsed)) s")
-                if ProcessInfo.processInfo.environment["SCANSNAP_BAND_TABLES"] != nil || name.contains("121546") {
+                if ProcessInfo.processInfo.environment["SCANSNAP_BAND_TABLES"] != nil {
                     report("coverage by band: " + result.gains.map { $0 == nil ? "." : "#" }.joined())
                     report("before, rows by column groups:\n" + table(ahead) + "\nafter:\n" + table(after))
                 }

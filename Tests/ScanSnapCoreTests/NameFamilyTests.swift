@@ -150,31 +150,6 @@ private extension NameFamily {
         #expect(mixed.name(day(2026, 3, 1), folderYear: 2025, [.year: "2025"]) == "2026-03-01_Return_2025")
     }
 
-    @Test func familiesAreRankedAndGuardedByTheirOwnWords() {
-        let families = NameFamily.detect(bills)
-        let water = families[0], electric = families[1]
-        #expect(water.ownWords(among: families) == ["water", "bill"])
-        let text = "PSEG Electric service statement for November 2026, amount due"
-        #expect(NameFamily.ranked(families, for: text).map(\.skeleton) == [electric.skeleton, water.skeleton])
-        #expect(!water.isSupported(by: text, among: families, offered: families))
-        #expect(electric.isSupported(by: text, among: families, offered: families))
-        // No own word at all, or fewer than another family's: not supported.
-        #expect(!water.isSupported(by: "Invoice for consulting", among: families, offered: families))
-        #expect(!water.isSupported(by: "PSEG electric statement, water", among: families, offered: families))
-        #expect(water.isSupported(by: "Water bill, electric", among: families, offered: families))
-        // A tie supports neither.
-        #expect(!water.isSupported(by: "Water, electric", among: families, offered: families))
-        #expect(!electric.isSupported(by: "Water, electric", among: families, offered: families))
-        // A family not offered does not count against it.
-        #expect(water.isSupported(by: "PSEG electric statement, water", among: families, offered: [water]))
-        let letters = (0..<30).map { "kind" + String(UnicodeScalar(97 + $0 % 26)!) + String(repeating: "z", count: $0 / 26) }
-        let many = letters.map { NameFamily(pieces: [.date(DateSlot([.year, .literal("-"), .month])), .text("_" + $0)],
-                                            members: 2, newest: "", words: [$0]) }
-        #expect(NameFamily.ranked(many, for: "\(letters[17]) and \(letters[3])").prefix(2).map(\.skeleton)
-            == ["{date}_" + letters[3], "{date}_" + letters[17]])
-        #expect(NameFamily.ranked(many, for: "").count == 10)
-    }
-
     @Test func candidatesComeFromTheText() {
         let invoice = NameFamily.detect(["2026-03-15_ACME_Invoice_0031570130", "2026-04-15_ACME_Invoice_0031570977"])[0]
         let text = "ACME Supply\nInvoice No. 31570555\nCustomer 4471029\nPO 0099887766, total 1234.50"
